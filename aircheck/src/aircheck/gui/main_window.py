@@ -36,7 +36,7 @@ from aircheck.gui.workers import FunctionWorker
 from aircheck.media.player import RadioPlayer
 from aircheck.media.recorder import RadioRecorder
 from aircheck.services.radiko import RadikoClient
-from aircheck.services.radiru import NHK_BRAND_LOGO, RadiruClient
+from aircheck.services.radiru import NHK_BRAND_LOGO, NHK_GOGAKU_LOGO, RadiruClient
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ def _make_ondemand_stations() -> list[Station]:
             name="NHKゴガク(聴き逃し)",
             service=ServiceType.RADIRU_GOGAKU,
             area_id="tokyo",
-            logo_url=NHK_BRAND_LOGO,
+            logo_url=NHK_GOGAKU_LOGO,
         ),
     ]
 

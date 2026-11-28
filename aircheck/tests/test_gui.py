@@ -646,8 +646,8 @@ def test_image_cache_expires_and_falls_back(tmp_path: Path, monkeypatch):
 def test_radiru_stations_use_channel_logos():
     from aircheck.services import radiru as radiru_mod
 
-    assert radiru_mod.NHK_CHANNEL_LOGOS["r1"].endswith("/r1/am-logo_200x200.png")
-    assert radiru_mod.NHK_CHANNEL_LOGOS["fm"].endswith("/r3/r3-logo_200x200.png")
+    assert radiru_mod.NHK_CHANNEL_LOGOS["r1"].endswith("/badge_2026am.svg")
+    assert radiru_mod.NHK_CHANNEL_LOGOS["fm"].endswith("/badge_2026fm.svg")
 
 
 def test_logo_areas_have_light_background():

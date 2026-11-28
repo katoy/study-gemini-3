@@ -29,11 +29,12 @@ CONFIG_WEB_URL = "https://www.nhk.or.jp/radio/config/config_web.xml"
 ONDEMAND_NEW_ARRIVALS_URL = "https://www.nhk.or.jp/radio-api/app/v1/web/ondemand/corners/new_arrivals"
 ONDEMAND_GOGAKU_URL = "https://www.nhk.or.jp/radio-api/app/v1/web/ondemand/series?genre=language"
 ONDEMAND_SERIES_URL = "https://www.nhk.or.jp/radio-api/app/v1/web/ondemand/series"
-NHK_BRAND_LOGO = "https://www.nhk.or.jp/radio/img/brand.png"
-# NHK 公式のチャンネルロゴ（番組表 API r8 の publishedOn.logo.small。2026-11 確認）
+NHK_BRAND_LOGO = "https://www.nhk.or.jp/radio/img/brand_2026.png"
+NHK_GOGAKU_LOGO = "https://www.nhk.jp/assets/ogp/gogaku.jpg"
+# NHK 公式のチャンネルロゴ（らじる★らじる 2026 公式バッジ）
 NHK_CHANNEL_LOGOS = {
-    "r1": "https://img.nhk.jp/common/broadcastservice/bs/r1/am-logo_200x200.png",
-    "fm": "https://img.nhk.jp/common/broadcastservice/bs/r3/r3-logo_200x200.png",
+    "r1": "https://www.nhk.or.jp/radio/assets/img/badge_2026am.svg",
+    "fm": "https://www.nhk.or.jp/radio/assets/img/badge_2026fm.svg",
 }
 # 番組表 API（r8）。config_web.xml の url_program_day が無い場合の既定値
 PROGRAM_DAY_URL_TEMPLATE = "https://api.nhk.jp/r8/pg/date/{service}/{area}/[YYYY-MM-DD].json"

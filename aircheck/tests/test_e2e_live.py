@@ -204,14 +204,14 @@ def test_live_radiko_schedule_and_timefree_record(tmp_path: Path):
 def test_live_station_logos_reachable():
     """Live: 局カードに使うロゴ（NHK AM / FM・らじる・radiko 各局）がアプリの UA で取得できることを確認する。"""
     from aircheck.gui.widgets.image_cache import USER_AGENT
-    from aircheck.services.radiru import NHK_BRAND_LOGO, NHK_CHANNEL_LOGOS
+    from aircheck.services.radiru import NHK_BRAND_LOGO, NHK_CHANNEL_LOGOS, NHK_GOGAKU_LOGO
 
     client = RadikoClient()
     try:
         radiko_logos = [s.logo_url for s in client.get_stations("all") if s.logo_url]
     finally:
         client.close()
-    urls = [*NHK_CHANNEL_LOGOS.values(), NHK_BRAND_LOGO, *radiko_logos]
+    urls = [*NHK_CHANNEL_LOGOS.values(), NHK_BRAND_LOGO, NHK_GOGAKU_LOGO, *radiko_logos]
     failed = []
     with httpx.Client(timeout=10, follow_redirects=True, headers={"User-Agent": USER_AGENT}) as http:
         for url in urls:

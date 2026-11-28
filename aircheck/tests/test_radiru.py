@@ -79,7 +79,7 @@ def test_radiru_config_stations_and_schedule(httpx_mock: HTTPXMock):
         assert [st.channel_key for st in stations] == ["r1", "fm"]
         assert stations[0].stream_url == "https://nhk.example/tokyo_r1.m3u8"
         # 局カードには NHK AM / NHK FM の公式チャンネルロゴを使う
-        assert "am-logo" in stations[0].logo_url and "r3-logo" in stations[1].logo_url
+        assert "badge_2026am" in stations[0].logo_url and "badge_2026fm" in stations[1].logo_url
 
         progs = client.get_programs_by_date("tokyo", "r1", date(2026, 11, 28))
         assert len(progs) == 1
@@ -200,7 +200,7 @@ def test_radiru_all_area_fallbacks_and_edge_cases(httpx_mock: HTTPXMock):
         all_sts = c.get_stations("all")
         # 東京 R1、大阪 R1、大阪 FM（R2 は放送終了のため除外）
         assert [st.channel_key for st in all_sts] == ["r1", "r1", "fm"]
-        assert ["am-logo" in st.logo_url or "r3-logo" in st.logo_url for st in all_sts] == [True] * 3
+        assert ["badge_2026am" in st.logo_url or "badge_2026fm" in st.logo_url for st in all_sts] == [True] * 3
         assert len(c.get_stations("tokyo")) == 1  # fm は空、r2 は放送終了のため除外
         with pytest.raises(RadiruError):
             c.get_stations("unknown_area")
