@@ -89,12 +89,7 @@ class MainWindow(QMainWindow):
         self.radiko = RadikoClient()
         self.radiru = RadiruClient()
         self.recorder = RadioRecorder(ffmpeg_path=self.settings.ffmpeg_path)
-        self.player = RadioPlayer(
-            backend=self.settings.player_enum,
-            ffplay_path=self.settings.ffplay_path,
-            ffmpeg_path=self.settings.ffmpeg_path,
-            vlc_path=self.settings.vlc_path,
-        )
+        self.player = RadioPlayer.from_settings(self.settings)
         self.thread_pool = QThreadPool.globalInstance()
         self._active_workers: set[FunctionWorker] = set()
         self._recording_dialogs: list[RecordingDialog] = []

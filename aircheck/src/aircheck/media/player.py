@@ -4,9 +4,13 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from aircheck import APP_DISPLAY_NAME
 from aircheck.core.models import PlayerBackend
+
+if TYPE_CHECKING:  # pragma: no cover
+    from aircheck.core.config import AppSettings
 
 
 def _find_executable(candidates: list[str]) -> str | None:
@@ -107,7 +111,14 @@ def _spawn_detached(cmd: list[str]) -> subprocess.Popen[bytes]:
     )
 
 
+def validate_stream_url(stream_url: str) -> None:
+    """ストリーム URL が空またはオプション注入（先頭ハイフン）でないことを検証する。"""
+    if not stream_url or stream_url.startswith("-"):
+        raise ValueError(f"不正なストリーム URL です: {stream_url!r}")
+
+
 def _format_header_lines(headers: dict[str, str]) -> str:
+    """HTTP ヘッダを ffmpeg/ffplay の -headers 用に整形する。CRLF 注入を拒否する。"""
     lines: list[str] = []
     for k, v in headers.items():
         if "\r" in k or "\n" in k or "\r" in v or "\n" in v:
@@ -144,6 +155,16 @@ class RadioPlayer:
         self._current_title: str = ""
         self._active_backend: PlayerBackend | None = None
 
+    @classmethod
+    def from_settings(cls, settings: AppSettings) -> RadioPlayer:
+        """AppSettings から RadioPlayer を構築する。"""
+        return cls(
+            backend=settings.player_enum,
+            ffplay_path=settings.ffplay_path,
+            ffmpeg_path=settings.ffmpeg_path,
+            vlc_path=settings.vlc_path,
+        )
+
     @property
     def current_title(self) -> str:
         with self._lock:
@@ -167,8 +188,7 @@ class RadioPlayer:
         backend: PlayerBackend | None = None,
     ) -> PlayerBackend:
         """Launch the detected player directly on stream_url."""
-        if not stream_url or stream_url.startswith("-"):
-            raise ValueError(f"不正なストリーム URL です: {stream_url!r}")
+        validate_stream_url(stream_url)
         self.stop()
         use_backend, exe = detect_available_player(
             preferred=backend or self.backend,

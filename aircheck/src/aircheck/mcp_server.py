@@ -226,12 +226,7 @@ class AirCheckMCPServer:
         self.radiko = radiko or RadikoClient()
         self.radiru = radiru or RadiruClient()
         self.recorder = recorder or RadioRecorder(ffmpeg_path=self.settings.ffmpeg_path)
-        self.player = player or RadioPlayer(
-            backend=self.settings.player_enum,
-            ffplay_path=self.settings.ffplay_path,
-            ffmpeg_path=self.settings.ffmpeg_path,
-            vlc_path=self.settings.vlc_path,
-        )
+        self.player = player or RadioPlayer.from_settings(self.settings)
         self._tools: dict[str, ToolHandler] = {
             "list_areas": self._tool_list_areas,
             "list_stations": self._tool_list_stations,
@@ -284,45 +279,82 @@ class AirCheckMCPServer:
             return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": _tool_definitions()}}
 
         if method == "tools/call":
-            if not isinstance(params, dict):
-                return self._error_response(req_id, -32602, "params must be an object")
-            name = params.get("name")
-            arguments = params.get("arguments") or {}
-            if not isinstance(name, str) or name not in self._tools:
-                return self._error_response(req_id, -32602, f"Unknown tool: {name!r}")
-            if not isinstance(arguments, dict):
-                return self._error_response(req_id, -32602, "arguments must be an object")
-            try:
-                result = self._tools[name](arguments)
-                return {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": json.dumps(result, ensure_ascii=False, indent=2),
-                            }
-                        ],
-                        "isError": False,
-                    },
-                }
-            except Exception as exc:
-                logger.exception("MCP ツール %s の実行に失敗しました", name)
-                return {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
-                        "content": [{"type": "text", "text": f"エラー: {exc}"}],
-                        "isError": True,
-                    },
-                }
+            return self._handle_tool_call(req_id, params)
 
         return self._error_response(req_id, -32601, f"Method not found: {method!r}")
+
+    def _handle_tool_call(self, req_id: Any, params: Any) -> dict[str, Any]:
+        if not isinstance(params, dict):
+            return self._error_response(req_id, -32602, "params must be an object")
+        name = params.get("name")
+        arguments = params.get("arguments") or {}
+        if not isinstance(name, str) or name not in self._tools:
+            return self._error_response(req_id, -32602, f"Unknown tool: {name!r}")
+        if not isinstance(arguments, dict):
+            return self._error_response(req_id, -32602, "arguments must be an object")
+        try:
+            result = self._tools[name](arguments)
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps(result, ensure_ascii=False, indent=2),
+                        }
+                    ],
+                    "isError": False,
+                },
+            }
+        except Exception as exc:
+            logger.exception("MCP ツール %s の実行に失敗しました", name)
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": f"エラー: {exc}"}],
+                    "isError": True,
+                },
+            }
 
     @staticmethod
     def _error_response(req_id: Any, code: int, message: str) -> dict[str, Any]:
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+    @staticmethod
+    def _write_json(out_stream: TextIO, payload: dict[str, Any]) -> None:
+        out_stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        out_stream.flush()
+
+    @staticmethod
+    def _require_str(args: dict[str, Any], key: str) -> str:
+        val = str(args.get(key, "")).strip()
+        if not val:
+            raise ValueError(f"{key} を指定してください")
+        return val
+
+    def _resolve_output_path(
+        self,
+        args: dict[str, Any],
+        *,
+        station_name: str,
+        title: str,
+        fmt: OutputFormat,
+        timestamp: datetime | None = None,
+        is_timefree: bool = False,
+    ) -> Path:
+        out_raw = str(args.get("output_path", "")).strip()
+        if out_raw:
+            return Path(out_raw).expanduser()
+        return build_recording_path(
+            self.settings.save_path,
+            station_name,
+            title,
+            fmt.value,
+            timestamp=timestamp,
+            is_timefree=is_timefree,
+        )
 
     def serve_stdio(self, stdin: TextIO | None = None, stdout: TextIO | None = None) -> None:
         """stdio 上で newline-delimited JSON-RPC 2.0 ループを実行する。"""
@@ -336,19 +368,14 @@ class AirCheckMCPServer:
                 try:
                     msg = json.loads(line)
                 except json.JSONDecodeError as exc:
-                    resp = self._error_response(None, -32700, f"Parse error: {exc}")
-                    out_stream.write(json.dumps(resp, ensure_ascii=False) + "\n")
-                    out_stream.flush()
+                    self._write_json(out_stream, self._error_response(None, -32700, f"Parse error: {exc}"))
                     continue
                 if not isinstance(msg, dict):
-                    resp = self._error_response(None, -32600, "Invalid Request")
-                    out_stream.write(json.dumps(resp, ensure_ascii=False) + "\n")
-                    out_stream.flush()
+                    self._write_json(out_stream, self._error_response(None, -32600, "Invalid Request"))
                     continue
                 reply = self.handle_message(msg)
                 if reply is not None:
-                    out_stream.write(json.dumps(reply, ensure_ascii=False) + "\n")
-                    out_stream.flush()
+                    self._write_json(out_stream, reply)
         finally:
             self.close()
 
@@ -409,9 +436,7 @@ class AirCheckMCPServer:
 
     def _tool_get_programs(self, args: dict[str, Any]) -> list[dict[str, Any]]:
         service = str(args.get("service", "radiko"))
-        station = str(args.get("station", "")).strip()
-        if not station:
-            raise ValueError("station を指定してください")
+        station = self._require_str(args, "station")
         area = str(args.get("area", ""))
         date_str = str(args.get("date", "")).strip()
         target_date = datetime.strptime(date_str, "%Y%m%d").date() if date_str else today_jst()
@@ -456,9 +481,7 @@ class AirCheckMCPServer:
         ]
 
     def _tool_list_ondemand_episodes(self, args: dict[str, Any]) -> list[dict[str, Any]]:
-        site_id = str(args.get("site_id", "")).strip()
-        if not site_id:
-            raise ValueError("site_id を指定してください")
+        site_id = self._require_str(args, "site_id")
         corner_id = str(args.get("corner_site_id", ""))
         episodes = self.radiru.get_ondemand_episodes(site_id, corner_id)
         return [
@@ -478,20 +501,15 @@ class AirCheckMCPServer:
 
     def _tool_record_live(self, args: dict[str, Any]) -> dict[str, Any]:
         service = str(args.get("service", "radiko"))
-        station = str(args.get("station", "")).strip()
-        if not station:
-            raise ValueError("station を指定してください")
+        station = self._require_str(args, "station")
         area = str(args.get("area", "tokyo"))
         duration = int(args.get("duration_sec", 60))
         if duration < 1 or duration > MAX_DURATION_SEC:
             raise ValueError(f"duration_sec は 1〜{MAX_DURATION_SEC} の範囲で指定してください")
         fmt = OutputFormat(str(args.get("format", "m4a")))
         stream_url, headers, svc, station_name = self._resolve_live(service, area, station)
-        out_raw = str(args.get("output_path", "")).strip()
-        out_path = (
-            Path(out_raw).expanduser()
-            if out_raw
-            else build_recording_path(self.settings.save_path, station_name, f"{station_name}_Live", fmt.value)
+        out_path = self._resolve_output_path(
+            args, station_name=station_name, title=f"{station_name}_Live", fmt=fmt
         )
         job = self.recorder.start_recording(
             title=f"{station_name}_Live",
@@ -508,9 +526,7 @@ class AirCheckMCPServer:
         return _job_to_dict(job)
 
     def _tool_record_timefree(self, args: dict[str, Any]) -> dict[str, Any]:
-        station = str(args.get("station", "")).strip()
-        if not station:
-            raise ValueError("station を指定してください")
+        station = self._require_str(args, "station")
         ft = datetime.strptime(str(args.get("ft", "")), "%Y%m%d%H%M%S")
         to = datetime.strptime(str(args.get("to", "")), "%Y%m%d%H%M%S")
         if ft >= to:
@@ -518,13 +534,8 @@ class AirCheckMCPServer:
         title = str(args.get("title", "TimeFree")) or "TimeFree"
         fmt = OutputFormat(str(args.get("format", "m4a")))
         stream_url, headers = self.radiko.get_timefree_record_source(station, ft, to)
-        out_raw = str(args.get("output_path", "")).strip()
-        out_path = (
-            Path(out_raw).expanduser()
-            if out_raw
-            else build_recording_path(
-                self.settings.save_path, station, title, fmt.value, timestamp=ft, is_timefree=True
-            )
+        out_path = self._resolve_output_path(
+            args, station_name=station, title=title, fmt=fmt, timestamp=ft, is_timefree=True
         )
         job = self.recorder.start_recording(
             title=title,
@@ -544,19 +555,14 @@ class AirCheckMCPServer:
         stream_url = str(args.get("stream_url", "")).strip()
         if not stream_url.startswith(("http://", "https://")):
             raise ValueError("stream_url は http:// または https:// の URL を指定してください")
-        title = str(args.get("title", "")).strip()
-        if not title:
-            raise ValueError("title を指定してください")
+        title = self._require_str(args, "title")
         series_title = str(args.get("series_title", "NHK聞き逃し")) or "NHK聞き逃し"
         fmt = OutputFormat(str(args.get("format", "m4a")))
         duration = int(args.get("duration_sec", 0))
         if duration < 0 or duration > MAX_DURATION_SEC:
             raise ValueError(f"duration_sec は 0〜{MAX_DURATION_SEC} の範囲で指定してください")
-        out_raw = str(args.get("output_path", "")).strip()
-        out_path = (
-            Path(out_raw).expanduser()
-            if out_raw
-            else build_recording_path(self.settings.save_path, series_title, title, fmt.value)
+        out_path = self._resolve_output_path(
+            args, station_name=series_title, title=title, fmt=fmt
         )
         job = self.recorder.start_recording(
             title=title,
@@ -575,18 +581,14 @@ class AirCheckMCPServer:
         return [_job_to_dict(job) for job in self.recorder.list_jobs()]
 
     def _tool_stop_recording(self, args: dict[str, Any]) -> dict[str, Any]:
-        job_id = str(args.get("job_id", "")).strip()
-        if not job_id:
-            raise ValueError("job_id を指定してください")
+        job_id = self._require_str(args, "job_id")
         self.recorder.stop_recording(job_id)
         job = self.recorder.get_job(job_id)
         return _job_to_dict(job) if job is not None else {"job_id": job_id, "status": "not_found"}
 
     def _tool_play_live(self, args: dict[str, Any]) -> dict[str, Any]:
         service = str(args.get("service", "radiko"))
-        station = str(args.get("station", "")).strip()
-        if not station:
-            raise ValueError("station を指定してください")
+        station = self._require_str(args, "station")
         area = str(args.get("area", "tokyo"))
         stream_url, headers, _svc, station_name = self._resolve_live(service, area, station)
         used = self.player.play(stream_url, title=station_name, headers=headers)

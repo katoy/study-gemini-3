@@ -7,13 +7,45 @@ radiko と NHK らじる★らじるを聴いたり録音（エアチェック�
 > **免責事項**: AirCheck は株式会社radiko・日本放送協会とは関係のない非公式ツールです。
 > 各サービスの利用規約の範囲内で、個人的な用途に限ってご利用ください。録音した番組を再配布しないでください。
 
+## 目次
+
+- [主な機能](#主な機能)
+- [必要環境](#必要環境)
+- [セットアップと起動](#セットアップと起動)
+- [MCP サーバー（AI 連携）](#mcp-サーバーai-連携)
+- [ファイル一覧](#ファイル一覧)
+- [テスト](#テスト)
+- [ログ](#ログ)
+- [ライセンス](#ライセンス)
+
 ## 主な機能
 
-- **radiko（ラジコ）**: エリア自動判定・47都道府県エリア切替、全国 109 局の一覧（「全国」エリア）、日別番組表、ライブ聴取・録音、タイムフリー聴取・録音、プレミアム会員ログイン（エリアフリー対応）
-- **NHK らじる★らじる**: 8エリア（札幌・仙台・東京・名古屋・大阪・広島・松山・福岡）の R1 / FM ライブ聴取・録音（ラジオ第 2 は 2026 年 3 月で放送終了のため非対応）、番組表、聞き逃し（新着・語学番組）一覧・エピソード聴取・録音
-- **デスクトップ GUI（PySide6）**: マイラジオ（お気に入り）・放送局を探す・放送局詳細（番組表／聞き逃し）・設定の4タブ構成＋下部ミニプレイヤーバー＋録音マネージャダイアログ
+- **radiko（ラジコ）**: エリア自動判定・47 都道府県エリア切替、全国 109 局の一覧（「全国」エリア）、日別番組表、ライブ聴取・録音、タイムフリー聴取・高速録音、プレミアム会員ログイン（エリアフリー対応）
+- **NHK らじる★らじる**: 8 エリア（札幌・仙台・東京・名古屋・大阪・広島・松山・福岡）の R1 / FM ライブ聴取・録音（ラジオ第 2 は 2026 年 3 月で放送終了のため非対応）、番組表、聴き逃し（新着・語学番組）一覧・エピソード聴取・高速録音
+- **高音質・高速録音**: VOD 番組（タイムフリー・聴き逃し）の HLS セグメント並列プリフェッチによる高速取得、無劣化 M4A（AAC ストリームコピー）および最高品質 MP3（320kbps）出力に対応
+- **デスクトップ GUI（PySide6）**: マイラジオ・ラジオ局を選ぶ・ラジオ局（番組表／聴き逃し）・設定の 4 タブ構成＋録音進捗ダイアログ＋ヘルプダイアログ
 - **CLI（`aircheck <サブコマンド>`）**: ターミナルからの局一覧・番組表・再生・録音（引数なしの `aircheck` は GUI を起動）
 - **MCP サーバー（`aircheck mcp` / `aircheck-mcp`）**: Claude Desktop・Claude Code・Cursor などの AI クライアントから番組検索・お気に入り参照・再生・高速録音を実行可能
+
+## 必要環境
+
+- Python 3.12+ / `uv`
+- `ffmpeg` および `ffplay`（`brew install ffmpeg`）
+- （任意）`VLC` / `IINA` / `mpv`（外部プレイヤーを `VLC → IINA → mpv → ffplay` の順で自動検出して再生）
+
+## セットアップと起動
+
+```bash
+cd aircheck  # リポジトリを clone したディレクトリ
+uv sync --extra dev
+
+# GUI 起動（run.sh）
+./run.sh
+
+# CLI 起動（引数を付けると CLI として動作）
+./run.sh --help
+./run.sh stations --service radiru
+```
 
 ## MCP サーバー（AI 連携）
 
@@ -24,7 +56,7 @@ stdio ベースの MCP サーバーを内蔵しています。AI クライアン
   "mcpServers": {
     "aircheck": {
       "command": "uv",
-      "args": ["run", "--directory", "/path/to/radrec", "aircheck", "mcp"]
+      "args": ["run", "--directory", "/path/to/aircheck", "aircheck", "mcp"]
     }
   }
 }
@@ -32,24 +64,70 @@ stdio ベースの MCP サーバーを内蔵しています。AI クライアン
 
 主な公開ツール: `list_areas`, `list_stations`, `get_programs`, `list_ondemand_series`, `list_ondemand_episodes`, `list_favorites`, `record_live`, `record_timefree`, `record_ondemand`, `list_recordings`, `stop_recording`, `play_live`, `stop_playback`
 
-## 必要環境
+## ファイル一覧
 
-- Python 3.12+ / `uv`
-- `ffmpeg` および `ffplay`（`brew install ffmpeg`）
-- （任意）`vlc`（外部プレイヤー連携を使う場合）
-
-## セットアップ & 起動
-
-```bash
-cd radrec  # リポジトリを clone したディレクトリ
-uv sync --extra dev
-
-# GUI 起動（run.sh）
-./run.sh
-
-# CLI 起動（引数を付けると CLI として動作）
-./run.sh --help
-./run.sh stations --service radiru
+```text
+.
+├── .github/workflows/ci.yml              # GitHub Actions CI（ruff / mypy / pytest）
+├── docs/release-readiness-review.md      # リリース準備レビュー記録
+├── pyproject.toml                        # パッケージ定義・依存関係・pytest/ruff 設定
+├── uv.lock                               # 依存関係ロックファイル
+├── run.sh                                # 起動スクリプト（GUI / CLI）
+├── README.md                             # 本ドキュメント
+├── LICENSE                               # MIT ライセンス
+├── THIRD_PARTY_NOTICES.md                # サードパーティライセンス表記
+├── src/aircheck/
+│   ├── __init__.py                       # アプリ名・バージョン定義
+│   ├── app.py                            # エントリポイント（GUI / CLI ディスパッチ）
+│   ├── cli.py                            # CLI サブコマンド実装
+│   ├── mcp_server.py                     # JSON-RPC 2.0 over stdio MCP サーバー
+│   ├── core/
+│   │   ├── config.py                     # 設定・お気に入り永続化、keyring 連携
+│   │   ├── filename.py                   # 録音ファイル名のサニタイズ・重複回避
+│   │   ├── logging_setup.py              # ローテーション付きファイルログ設定
+│   │   ├── models.py                     # データモデル（Station / Program / RecordingJob 等）
+│   │   └── timeutil.py                   # JST 基準の現在時刻・日付ユーティリティ
+│   ├── services/
+│   │   ├── radiko.py                     # radiko API クライアント（認証・局・番組表・TimeFree）
+│   │   └── radiru.py                     # NHK らじる★らじる API クライアント（ライブ・番組表・聴き逃し）
+│   ├── media/
+│   │   ├── player.py                     # 外部プレイヤー自動検出・再生制御
+│   │   ├── recorder.py                   # ffmpeg 録音プロセス管理・進捗パース
+│   │   └── hls_prefetch.py               # VOD HLS セグメント並列プリフェッチ
+│   ├── gui/
+│   │   ├── main_window.py                # メインウィンドウ（4 タブ統合・非同期実行）
+│   │   ├── recording_dialog.py           # 録音進捗・停止ダイアログ
+│   │   ├── help_dialog.py                # Markdown ヘルプ表示ダイアログ
+│   │   ├── workers.py                    # バックグラウンド実行ワーカー（QRunnable）
+│   │   ├── tabs/
+│   │   │   ├── my_radio_tab.py           # マイラジオ（お気に入り）タブ
+│   │   │   ├── search_tab.py             # ラジオ局を選ぶタブ
+│   │   │   ├── station_detail_tab.py     # ラジオ局詳細（番組表・聴き逃し）タブ
+│   │   │   └── settings_tab.py           # 設定タブ（保存先・プレミアム会員設定）
+│   │   └── widgets/
+│   │       ├── image_cache.py            # 非同期画像取得＋メモリ/ディスクキャッシュ
+│   │       ├── mac_controls.py           # macOS 風スタイル・共通 UI パーツ
+│   │       ├── path_bar.py               # パスバーウィジェット
+│   │       └── station_grid.py           # 放送局カード・フローレイアウトグリッド
+│   └── resources/
+│       ├── app_icon.svg                  # アプリアイコン元データ（SVG）
+│       ├── app_icon.png                  # アプリアイコン（PNG）
+│       ├── AppIcon.icns                  # macOS アプリアイコン（ICNS）
+│       ├── help_howto.md                 # ヘルプ：操作説明
+│       └── help_faq.md                   # ヘルプ：FAQ
+└── tests/
+    ├── test_cli_and_app.py               # CLI・アプリエントリポイントのテスト
+    ├── test_config.py                    # 設定・ファイル名・モデル周りのテスト
+    ├── test_e2e_live.py                  # 実ネットワーク接続ライブ E2E テスト（-m live）
+    ├── test_e2e_offline.py               # オフライン E2E テスト
+    ├── test_gui.py                       # GUI タブ・ウィジェット・ダイアログのテスト
+    ├── test_hardening.py                 # 堅牢性（ログ・JST・再接続・破損設定退避）テスト
+    ├── test_hls_prefetch.py              # HLS 並列プリフェッチのテスト
+    ├── test_mcp_server.py                # MCP サーバーのテスト
+    ├── test_radiko.py                    # radiko クライアントのテスト
+    ├── test_radiru.py                    # らじる★らじるクライアントのテスト
+    ├── test_recorder.py                  # 録音・再生制御のテスト
+    └── test_security_and_errors.py       # セキュリティ・異常系ハンドリングのテスト
 ```
 
 ## テスト

@@ -4,6 +4,7 @@ import argparse
 import signal
 import sys
 import time
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -99,18 +100,12 @@ def _resolve_live_stream(
     service: str, area: str, station: str
 ) -> tuple[str, dict[str, str], ServiceType, str] | None:
     if service == "radiko":
-        rclient = RadikoClient()
-        try:
+        with closing(RadikoClient()) as rclient:
             stream_url, headers = rclient.get_live_stream(station)
-        finally:
-            rclient.close()
         return stream_url, headers, ServiceType.RADIKO, station
 
-    nclient = RadiruClient()
-    try:
+    with closing(RadiruClient()) as nclient:
         stations = nclient.get_stations(area)
-    finally:
-        nclient.close()
     matched = [s for s in stations if s.channel_key == station or s.station_id == station]
     if not matched:
         print(f"放送局が見つかりません: {station}", file=sys.stderr)
@@ -120,23 +115,17 @@ def _resolve_live_stream(
 
 def _cmd_stations(args: argparse.Namespace, _settings: AppSettings) -> int:
     if args.service == "radiko":
-        client = RadikoClient()
-        try:
+        with closing(RadikoClient()) as client:
             area_id = args.area or client.detect_area()
             stations = client.get_stations(area_id)
-        finally:
-            client.close()
         print(f"=== radiko ({area_id}) ===")
         for st in stations:
             print(f"{st.station_id:12s}  {st.name}")
         return 0
 
-    nclient = RadiruClient()
-    try:
+    with closing(RadiruClient()) as nclient:
         area_id = args.area or "tokyo"
         stations = nclient.get_stations(area_id)
-    finally:
-        nclient.close()
     print(f"=== NHK らじる★らじる ({area_id}) ===")
     for st in stations:
         print(f"{st.channel_key:6s}  {st.name}  {st.stream_url}")
@@ -146,19 +135,13 @@ def _cmd_stations(args: argparse.Namespace, _settings: AppSettings) -> int:
 def _cmd_programs(args: argparse.Namespace, _settings: AppSettings) -> int:
     target_date = datetime.strptime(args.date, "%Y%m%d").date() if args.date else today_jst()
     if args.service == "radiko":
-        client = RadikoClient()
-        try:
+        with closing(RadikoClient()) as client:
             area_id = args.area or client.detect_area()
             programs = client.get_programs_by_date(area_id, target_date, station_id=args.station)
-        finally:
-            client.close()
     else:
-        nclient = RadiruClient()
-        try:
+        with closing(RadiruClient()) as nclient:
             area_id = args.area or "tokyo"
             programs = nclient.get_programs_by_date(area_id, args.station, target_date)
-        finally:
-            nclient.close()
 
     for prog in programs:
         tf = "[TF]" if prog.can_timefree else "    "
@@ -167,11 +150,8 @@ def _cmd_programs(args: argparse.Namespace, _settings: AppSettings) -> int:
 
 
 def _cmd_ondemand(args: argparse.Namespace, _settings: AppSettings) -> int:
-    client = RadiruClient()
-    try:
+    with closing(RadiruClient()) as client:
         series_list = client.get_ondemand_series(gogaku=args.gogaku)
-    finally:
-        client.close()
     for s in series_list:
         print(f"{s.site_id:8s}  {s.display_title}")
     return 0
@@ -209,12 +189,9 @@ def _cmd_record_timefree(args: argparse.Namespace, settings: AppSettings) -> int
     to = datetime.strptime(args.to, "%Y%m%d%H%M%S")
     if ft >= to:
         raise ValueError("開始時刻 (--ft) は終了時刻 (--to) より前を指定してください")
-    rclient = RadikoClient()
-    try:
+    with closing(RadikoClient()) as rclient:
         # 番組全体のプレイリストを先に作り、実時間を待たずに高速取得する
         stream_url, headers = rclient.get_timefree_record_source(args.station, ft, to)
-    finally:
-        rclient.close()
 
     out_path = (
         Path(args.output).expanduser()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import logging
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -16,6 +17,8 @@ from aircheck.core.models import (
     Station,
 )
 from aircheck.core.timeutil import today_jst
+
+logger = logging.getLogger(__name__)
 
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -134,71 +137,58 @@ class RadiruClient:
                     for a in cfg.values()
                 )
                 return areas
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("らじる★らじる設定の取得に失敗したため既定エリア一覧を使います: %s", exc)
         areas.extend(
             AreaInfo(area_id=aid, name=name, service=ServiceType.RADIRU, area_key=akey)
             for aid, name, akey in DEFAULT_RADIRU_AREAS
         )
         return areas
 
+    @staticmethod
+    def _stations_for_area(
+        area: RadiruAreaConfig,
+        *,
+        station_id_prefix: str | None = None,
+        compact_name: bool = False,
+        areafree: bool = True,
+    ) -> list[Station]:
+        prefix = station_id_prefix or area.area_id
+        r1_label = f"NHKラジオ第１({area.area_name})" if compact_name else f"NHKラジオ第1 ({area.area_name})"
+        fm_label = f"NHK-FM({area.area_name})" if compact_name else f"NHK-FM ({area.area_name})"
+        channel_defs = (
+            ("r1", f"{prefix}_r1", r1_label, area.r1_hls),
+            ("fm", f"{prefix}_fm", fm_label, area.fm_hls),
+        )
+        return [
+            Station(
+                station_id=sid,
+                name=name,
+                service=ServiceType.RADIRU,
+                area_id=area.area_id,
+                logo_url=NHK_CHANNEL_LOGOS.get(ch_key, NHK_BRAND_LOGO),
+                stream_url=hls_url,
+                areafree=areafree,
+                timefree=False,
+                channel_key=ch_key,
+            )
+            for ch_key, sid, name, hls_url in channel_defs
+            if hls_url
+        ]
+
     def get_stations(self, area_id: str) -> list[Station]:
         cfg = self.fetch_config()
         if area_id.lower() == "all":
             all_stations: list[Station] = []
             for a in cfg.values():
-                if a.r1_hls:
-                    all_stations.append(
-                        Station(
-                            station_id=f"{a.area_id}_r1",
-                            name=f"NHKラジオ第１({a.area_name})",
-                            service=ServiceType.RADIRU,
-                            area_id=a.area_id,
-                            logo_url=NHK_CHANNEL_LOGOS["r1"],
-                            stream_url=a.r1_hls,
-                            channel_key="r1",
-                        )
-                    )
-                if a.fm_hls:
-                    all_stations.append(
-                        Station(
-                            station_id=f"{a.area_id}_fm",
-                            name=f"NHK-FM({a.area_name})",
-                            service=ServiceType.RADIRU,
-                            area_id=a.area_id,
-                            logo_url=NHK_CHANNEL_LOGOS["fm"],
-                            stream_url=a.fm_hls,
-                            channel_key="fm",
-                        )
-                    )
+                all_stations.extend(self._stations_for_area(a, compact_name=True, areafree=False))
             return all_stations
 
         area = cfg.get(area_id.lower())
         if not area:
             raise RadiruError(f"Unknown Radiru area: {area_id}")
 
-        stations: list[Station] = []
-        channel_defs = [
-            ("r1", f"{area_id}_r1", f"NHKラジオ第1 ({area.area_name})", area.r1_hls),
-            ("fm", f"{area_id}_fm", f"NHK-FM ({area.area_name})", area.fm_hls),
-        ]
-        for ch_key, sid, name, hls_url in channel_defs:
-            if not hls_url:
-                continue
-            stations.append(
-                Station(
-                    station_id=sid,
-                    name=name,
-                    service=ServiceType.RADIRU,
-                    area_id=area.area_id,
-                    logo_url=NHK_CHANNEL_LOGOS.get(ch_key, NHK_BRAND_LOGO),
-                    stream_url=hls_url,
-                    areafree=True,
-                    timefree=False,
-                    channel_key=ch_key,
-                )
-            )
-        return stations
+        return self._stations_for_area(area, station_id_prefix=area_id, compact_name=False, areafree=True)
 
     def get_programs_by_date(
         self,

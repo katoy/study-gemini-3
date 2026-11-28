@@ -7,8 +7,9 @@ import subprocess
 import tempfile
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import IO
 
 from aircheck import APP_DISPLAY_NAME
 from aircheck.core.models import (
@@ -25,6 +26,7 @@ from aircheck.media.hls_prefetch import (
     format_size_kb,
     prefetch_hls_vod,
 )
+from aircheck.media.player import _format_header_lines, validate_stream_url
 
 logger = logging.getLogger(__name__)
 
@@ -40,16 +42,6 @@ MP3_BITRATE = "320k"  # MP3 規格上の最大ビットレート
 MP3_ENCODER_QUALITY = 0  # LAME の -q 0（最も高品質なアルゴリズム）
 
 
-def _format_ffmpeg_headers(headers: dict[str, str]) -> str:
-    """HTTP ヘッダを ffmpeg -headers 用に整形する。CRLF 注入を拒否する。"""
-    lines: list[str] = []
-    for k, v in headers.items():
-        if "\r" in k or "\n" in k or "\r" in v or "\n" in v:
-            raise ValueError(f"不正な HTTP ヘッダが含まれています: {k!r}")
-        lines.append(f"{k}: {v}\r\n")
-    return "".join(lines)
-
-
 def build_ffmpeg_command(
     ffmpeg_path: str,
     stream_url: str,
@@ -62,12 +54,11 @@ def build_ffmpeg_command(
     album: str = "",
 ) -> list[str]:
     """Construct the ffmpeg command line for recording HLS streams to m4a or mp3."""
-    if not stream_url or stream_url.startswith("-"):
-        raise ValueError(f"不正なストリーム URL です: {stream_url!r}")
+    validate_stream_url(stream_url)
     cmd: list[str] = [ffmpeg_path, "-y", "-nostats", "-stats_period", "0.5"]
 
     if headers:
-        cmd.extend(["-headers", _format_ffmpeg_headers(headers)])
+        cmd.extend(["-headers", _format_header_lines(headers)])
 
     # 長時間録音中の一時的な回線断で録音が終了しないよう再接続を有効にする
     # （reconnect 系は http プロトコルのオプションなのでローカル入力には付けない）
@@ -161,6 +152,25 @@ def _cleanup_temp_playlist(stream_url: str) -> None:
         resolved.unlink(missing_ok=True)
 
 
+def _iter_stderr_lines(stderr: IO[bytes]) -> Iterator[str]:
+    """ffmpeg の stderr 出力を \\r / \\n 区切りで 1 行ずつ返す。"""
+    buf = b""
+    while True:
+        chunk = stderr.read(256)
+        if not chunk:
+            break
+        buf += chunk
+        while b"\r" in buf or b"\n" in buf:
+            idx_r = buf.find(b"\r")
+            idx_n = buf.find(b"\n")
+            split_at = min(i for i in (idx_r, idx_n) if i != -1)
+            raw_line = buf[:split_at]
+            buf = buf[split_at + 1 :]
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if line:
+                yield line
+
+
 class RadioRecorder:
     """Manages one or more concurrent ffmpeg recording processes."""
 
@@ -179,6 +189,30 @@ class RadioRecorder:
     def get_job(self, job_id: str) -> RecordingJob | None:
         with self._lock:
             return self._jobs.get(job_id)
+
+    def _spawn_ffmpeg(
+        self,
+        job: RecordingJob,
+        stream_url: str,
+        headers: dict[str, str] | None,
+    ) -> subprocess.Popen[bytes]:
+        cmd = build_ffmpeg_command(
+            ffmpeg_path=self.ffmpeg_path,
+            stream_url=stream_url,
+            output_path=job.output_path,
+            output_format=job.output_format,
+            headers=headers,
+            duration_sec=job.duration_sec,
+            title=job.title,
+            artist=job.station_name,
+            album=APP_DISPLAY_NAME,
+        )
+        return subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
 
     def start_recording(
         self,
@@ -223,24 +257,7 @@ class RadioRecorder:
             worker.start()
             return job
 
-        cmd = build_ffmpeg_command(
-            ffmpeg_path=self.ffmpeg_path,
-            stream_url=stream_url,
-            output_path=output_path,
-            output_format=output_format,
-            headers=headers,
-            duration_sec=duration_sec,
-            title=title,
-            artist=station_name,
-            album=APP_DISPLAY_NAME,
-        )
-
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
+        proc = self._spawn_ffmpeg(job, stream_url, headers)
 
         with self._lock:
             self._jobs[job_id] = job
@@ -299,24 +316,8 @@ class RadioRecorder:
             effective_url = str(prefetched.playlist_path) if prefetched else job.stream_url
             effective_headers = None if prefetched else (job.headers or None)
 
-            cmd = build_ffmpeg_command(
-                ffmpeg_path=self.ffmpeg_path,
-                stream_url=effective_url,
-                output_path=job.output_path,
-                output_format=job.output_format,
-                headers=effective_headers,
-                duration_sec=job.duration_sec,
-                title=job.title,
-                artist=job.station_name,
-                album=APP_DISPLAY_NAME,
-            )
             try:
-                proc = subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
-                )
+                proc = self._spawn_ffmpeg(job, effective_url, effective_headers)
             except OSError as exc:
                 logger.exception("ffmpeg の起動に失敗しました")
                 self._finish_job(job, RecordingStatus.ERROR, f"ffmpeg の起動に失敗しました: {exc}", on_progress)
@@ -394,33 +395,17 @@ class RadioRecorder:
         on_progress: ProgressCallback | None,
     ) -> None:
         last_error_lines: list[str] = []
-        stderr = proc.stderr
-        if stderr is not None:
-            buf = b""
-            while True:
-                chunk = stderr.read(256)
-                if not chunk:
-                    break
-                buf += chunk
-                while b"\r" in buf or b"\n" in buf:
-                    idx_r = buf.find(b"\r")
-                    idx_n = buf.find(b"\n")
-                    candidates = [i for i in (idx_r, idx_n) if i != -1]
-                    split_at = min(candidates)
-                    raw_line = buf[:split_at]
-                    buf = buf[split_at + 1 :]
-                    line = raw_line.decode("utf-8", errors="replace").strip()
-                    if not line:
-                        continue
-                    progress = parse_ffmpeg_progress(line, job.job_id, job.output_path)
-                    if progress is not None:
-                        job.progress = progress
-                        if on_progress:
-                            on_progress(progress)
-                    else:
-                        last_error_lines.append(line)
-                        if len(last_error_lines) > 10:
-                            last_error_lines.pop(0)
+        if proc.stderr is not None:
+            for line in _iter_stderr_lines(proc.stderr):
+                progress = parse_ffmpeg_progress(line, job.job_id, job.output_path)
+                if progress is not None:
+                    job.progress = progress
+                    if on_progress:
+                        on_progress(progress)
+                else:
+                    last_error_lines.append(line)
+                    if len(last_error_lines) > 10:
+                        last_error_lines.pop(0)
 
         returncode = proc.wait()
         with self._lock:

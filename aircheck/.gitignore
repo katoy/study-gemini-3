@@ -1,18 +1,41 @@
-# Python
+# Python / Build
 __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
-dist/
+.eggs/
 build/
+dist/
 
-# Virtual environments & caches
+# Virtual environments
 .venv/
+venv/
+
+# Test, lint & coverage
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
+
+# Environment & logs
+.env
+.env.*
+*.log
+
+# Recorded audio & temporary playlists
+*.m4a
+*.mp3
+*.m3u8
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
 
 # macOS
 .DS_Store
+._*

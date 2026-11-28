@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -182,6 +183,7 @@ class RadikoClient:
             headers={"User-Agent": USER_AGENT},
         )
         self._auth: RadikoAuthResult | None = None
+        self._auth_lock = threading.Lock()
         self._is_premium = False
 
     def close(self) -> None:
@@ -220,7 +222,8 @@ class RadikoClient:
         if resp.status_code != 200:
             self._is_premium = False
             return False
-        self._auth = None
+        with self._auth_lock:
+            self._auth = None
         return self.check_login()
 
     def check_login(self) -> bool:
@@ -242,7 +245,8 @@ class RadikoClient:
         except httpx.HTTPError as exc:
             logger.warning("radiko のログアウト要求に失敗しました（ローカル状態はクリアします）: %s", exc)
         self._is_premium = False
-        self._auth = None
+        with self._auth_lock:
+            self._auth = None
 
     def detect_area(self) -> str:
         """Detect current radiko area ID (e.g., 'JP13') via radiko.jp/area."""
@@ -259,61 +263,62 @@ class RadikoClient:
 
     def authenticate(self, force: bool = False) -> RadikoAuthResult:
         """Execute radiko auth1 -> partialkey -> auth2 flow."""
-        if (
-            not force
-            and self._auth is not None
-            and (time.monotonic() - self._auth.authenticated_at) < self.TOKEN_TTL_SEC
-        ):
+        with self._auth_lock:
+            if (
+                not force
+                and self._auth is not None
+                and (time.monotonic() - self._auth.authenticated_at) < self.TOKEN_TTL_SEC
+            ):
+                return self._auth
+
+            r1 = self._client.get(
+                "https://radiko.jp/v2/api/auth1",
+                headers={
+                    "X-Radiko-App": "pc_html5",
+                    "X-Radiko-App-Version": "0.0.1",
+                    "X-Radiko-User": "dummy_user",
+                    "X-Radiko-Device": "pc",
+                },
+            )
+            r1.raise_for_status()
+
+            token = r1.headers.get("x-radiko-authtoken", "")
+            offset_raw = r1.headers.get("x-radiko-keyoffset", "")
+            length_raw = r1.headers.get("x-radiko-keylength", "")
+            if not token or not offset_raw or not length_raw:
+                raise RadikoError("radiko auth1 did not return required headers")
+
+            try:
+                offset = int(offset_raw)
+                length = int(length_raw)
+            except ValueError as exc:
+                raise RadikoError("radiko auth1 returned invalid key offset/length") from exc
+            if offset < 0 or length <= 0 or offset + length > len(RADIKO_AUTH_KEY):
+                raise RadikoError("radiko auth1 returned out-of-range key offset/length")
+            partial_key = base64.b64encode(RADIKO_AUTH_KEY[offset : offset + length]).decode("ascii")
+
+            r2 = self._client.get(
+                "https://radiko.jp/v2/api/auth2",
+                headers={
+                    "X-Radiko-User": "dummy_user",
+                    "X-Radiko-Device": "pc",
+                    "X-Radiko-AuthToken": token,
+                    "X-Radiko-PartialKey": partial_key,
+                },
+            )
+            r2.raise_for_status()
+
+            body_line = r2.text.strip().splitlines()[0] if r2.text.strip() else ""
+            area_id = body_line.split(",")[0].strip() if body_line else DEFAULT_AREA_ID
+            if not area_id.startswith("JP"):
+                area_id = DEFAULT_AREA_ID
+
+            self._auth = RadikoAuthResult(
+                auth_token=token,
+                area_id=area_id,
+                authenticated_at=time.monotonic(),
+            )
             return self._auth
-
-        r1 = self._client.get(
-            "https://radiko.jp/v2/api/auth1",
-            headers={
-                "X-Radiko-App": "pc_html5",
-                "X-Radiko-App-Version": "0.0.1",
-                "X-Radiko-User": "dummy_user",
-                "X-Radiko-Device": "pc",
-            },
-        )
-        r1.raise_for_status()
-
-        token = r1.headers.get("x-radiko-authtoken", "")
-        offset_raw = r1.headers.get("x-radiko-keyoffset", "")
-        length_raw = r1.headers.get("x-radiko-keylength", "")
-        if not token or not offset_raw or not length_raw:
-            raise RadikoError("radiko auth1 did not return required headers")
-
-        try:
-            offset = int(offset_raw)
-            length = int(length_raw)
-        except ValueError as exc:
-            raise RadikoError("radiko auth1 returned invalid key offset/length") from exc
-        if offset < 0 or length <= 0 or offset + length > len(RADIKO_AUTH_KEY):
-            raise RadikoError("radiko auth1 returned out-of-range key offset/length")
-        partial_key = base64.b64encode(RADIKO_AUTH_KEY[offset : offset + length]).decode("ascii")
-
-        r2 = self._client.get(
-            "https://radiko.jp/v2/api/auth2",
-            headers={
-                "X-Radiko-User": "dummy_user",
-                "X-Radiko-Device": "pc",
-                "X-Radiko-AuthToken": token,
-                "X-Radiko-PartialKey": partial_key,
-            },
-        )
-        r2.raise_for_status()
-
-        body_line = r2.text.strip().splitlines()[0] if r2.text.strip() else ""
-        area_id = body_line.split(",")[0].strip() if body_line else "JP13"
-        if not area_id.startswith("JP"):
-            area_id = "JP13"
-
-        self._auth = RadikoAuthResult(
-            auth_token=token,
-            area_id=area_id,
-            authenticated_at=time.monotonic(),
-        )
-        return self._auth
 
     def get_stations(self, area_id: str) -> list[Station]:
         """エリアの放送局一覧を取得する。

@@ -178,6 +178,123 @@ def _download_one(
     raise last_exc
 
 
+def _load_playlist_text(
+    http: httpx.Client,
+    stream_url: str,
+    headers: dict[str, str] | None,
+) -> tuple[str, str | None, str | None] | None:
+    """プレイリスト本文・基準 URL・オリジンホストを取得する（マスターなら最高帯域バリアントを解決）。"""
+    if not stream_url.startswith(("http://", "https://")):
+        local_path = Path(stream_url)
+        if not local_path.is_file():
+            return None
+        return local_path.read_text(encoding="utf-8"), None, None
+
+    origin_host = urlparse(stream_url).hostname
+    try:
+        resp = http.get(stream_url, headers=headers)
+        resp.raise_for_status()
+    except httpx.HTTPError as exc:
+        logger.warning("プレイリストの先読み取得に失敗したため通常録音に切り替えます: %s", exc)
+        return None
+
+    playlist_text = resp.text
+    base_url = str(resp.url)
+    if "#EXT-X-STREAM-INF" in playlist_text:
+        variant_url = _select_best_variant(playlist_text, base_url)
+        if not variant_url:
+            return None
+        try:
+            vresp = http.get(variant_url, headers=_headers_for_url(variant_url, origin_host, headers))
+            vresp.raise_for_status()
+        except httpx.HTTPError as exc:
+            logger.warning("メディアプレイリストの取得に失敗したため通常録音に切り替えます: %s", exc)
+            return None
+        playlist_text = vresp.text
+        base_url = str(vresp.url)
+    return playlist_text, base_url, origin_host
+
+
+def _download_segments(
+    http: httpx.Client,
+    segments: list[tuple[str, str, float]],
+    temp_dir: Path,
+    *,
+    origin_host: str | None,
+    headers: dict[str, str] | None,
+    max_workers: int,
+    cancel: threading.Event,
+    on_progress: Callable[[PrefetchProgress], None] | None,
+) -> tuple[list[tuple[str, Path]], int] | None:
+    """全セグメントを並列ダウンロードし、(ローカルエントリ一覧, 合計バイト数) を返す。キャンセル時は None。"""
+    started_at = time.monotonic()
+    total = len(segments)
+    total_bytes = 0
+    completed = 0
+    downloaded_sec = 0.0
+    last_emit = 0.0
+    local_entries: list[tuple[str, Path]] = []
+    tasks: list[tuple[str, Path, float]] = []
+
+    for idx, (extinf, url, dur) in enumerate(segments):
+        dest = temp_dir / f"seg_{idx:05d}{_segment_suffix(url)}"
+        local_entries.append((extinf, dest))
+        tasks.append((url, dest, dur))
+
+    workers = min(max_workers, total)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        future_map = {
+            pool.submit(
+                _download_one,
+                http,
+                url,
+                dest,
+                _headers_for_url(url, origin_host, headers),
+                cancel,
+            ): dur
+            for url, dest, dur in tasks
+        }
+        for fut in as_completed(future_map):
+            if cancel.is_set():
+                for f in future_map:
+                    f.cancel()
+                return None
+            total_bytes += fut.result()
+            completed += 1
+            downloaded_sec += future_map[fut]
+            now = time.monotonic()
+            if on_progress and (completed == total or (now - last_emit) >= PROGRESS_INTERVAL_SEC):
+                last_emit = now
+                on_progress(
+                    PrefetchProgress(
+                        completed_segments=completed,
+                        total_segments=total,
+                        downloaded_bytes=total_bytes,
+                        downloaded_seconds=downloaded_sec,
+                        elapsed_seconds=max(0.01, now - started_at),
+                    )
+                )
+    return local_entries, total_bytes
+
+
+def _write_local_playlist(
+    temp_dir: Path,
+    local_entries: list[tuple[str, Path]],
+    segments: list[tuple[str, str, float]],
+) -> Path:
+    """ダウンロード済みセグメントを参照するローカル VOD .m3u8 を書き出す。"""
+    max_dur = max(1, int(max(dur for _, _, dur in segments)) + 1)
+    body = "".join(f"{extinf}\n{dest.name}\n" for extinf, dest in local_entries)
+    local_m3u8 = temp_dir / "playlist.m3u8"
+    local_m3u8.write_text(
+        f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{max_dur}\n"
+        "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n"
+        f"{body}#EXT-X-ENDLIST\n",
+        encoding="utf-8",
+    )
+    return local_m3u8
+
+
 def prefetch_hls_vod(
     stream_url: str,
     *,
@@ -217,36 +334,10 @@ def prefetch_hls_vod(
     )
 
     try:
-        origin_host: str | None = None
-        if stream_url.startswith(("http://", "https://")):
-            origin_host = urlparse(stream_url).hostname
-            try:
-                resp = http.get(stream_url, headers=headers)
-                resp.raise_for_status()
-            except httpx.HTTPError as exc:
-                logger.warning("プレイリストの先読み取得に失敗したため通常録音に切り替えます: %s", exc)
-                return None
-            playlist_text = resp.text
-            resolved_url = str(resp.url)
-            base_url: str | None = resolved_url
-            if "#EXT-X-STREAM-INF" in playlist_text:
-                variant_url = _select_best_variant(playlist_text, resolved_url)
-                if not variant_url:
-                    return None
-                try:
-                    vresp = http.get(variant_url, headers=_headers_for_url(variant_url, origin_host, headers))
-                    vresp.raise_for_status()
-                except httpx.HTTPError as exc:
-                    logger.warning("メディアプレイリストの取得に失敗したため通常録音に切り替えます: %s", exc)
-                    return None
-                playlist_text = vresp.text
-                base_url = str(vresp.url)
-        else:
-            local_path = Path(stream_url)
-            if not local_path.is_file():
-                return None
-            playlist_text = local_path.read_text(encoding="utf-8")
-            base_url = None
+        loaded = _load_playlist_text(http, stream_url, headers)
+        if loaded is None:
+            return None
+        playlist_text, base_url, origin_host = loaded
 
         segments = _parse_vod_segments(playlist_text, base_url, duration_sec=duration_sec)
         if not segments:
@@ -254,69 +345,25 @@ def prefetch_hls_vod(
 
         temp_dir = Path(tempfile.mkdtemp(prefix="aircheck-seg-"))
         try:
-            started_at = time.monotonic()
-            total = len(segments)
-            total_bytes = 0
-            completed = 0
-            downloaded_sec = 0.0
-            last_emit = 0.0
-            local_entries: list[tuple[str, Path]] = []
-
-            tasks: list[tuple[int, str, Path, float]] = []
-            for idx, (extinf, url, dur) in enumerate(segments):
-                dest = temp_dir / f"seg_{idx:05d}{_segment_suffix(url)}"
-                local_entries.append((extinf, dest))
-                tasks.append((idx, url, dest, dur))
-
-            workers = min(max_workers, total)
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                future_map = {
-                    pool.submit(
-                        _download_one,
-                        http,
-                        url,
-                        dest,
-                        _headers_for_url(url, origin_host, headers),
-                        cancel,
-                    ): dur
-                    for _idx, url, dest, dur in tasks
-                }
-                for fut in as_completed(future_map):
-                    if cancel.is_set():
-                        for f in future_map:
-                            f.cancel()
-                        shutil.rmtree(temp_dir, ignore_errors=True)
-                        return None
-                    size = fut.result()
-                    completed += 1
-                    total_bytes += size
-                    downloaded_sec += future_map[fut]
-                    now = time.monotonic()
-                    if on_progress and (completed == total or (now - last_emit) >= PROGRESS_INTERVAL_SEC):
-                        last_emit = now
-                        on_progress(
-                            PrefetchProgress(
-                                completed_segments=completed,
-                                total_segments=total,
-                                downloaded_bytes=total_bytes,
-                                downloaded_seconds=downloaded_sec,
-                                elapsed_seconds=max(0.01, now - started_at),
-                            )
-                        )
-
-            max_dur = max(1, int(max(dur for _, _, dur in segments)) + 1)
-            body = "".join(f"{extinf}\n{dest.name}\n" for extinf, dest in local_entries)
-            local_m3u8 = temp_dir / "playlist.m3u8"
-            local_m3u8.write_text(
-                f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{max_dur}\n"
-                "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n"
-                f"{body}#EXT-X-ENDLIST\n",
-                encoding="utf-8",
+            downloaded = _download_segments(
+                http,
+                segments,
+                temp_dir,
+                origin_host=origin_host,
+                headers=headers,
+                max_workers=max_workers,
+                cancel=cancel,
+                on_progress=on_progress,
             )
+            if downloaded is None:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                return None
+            local_entries, total_bytes = downloaded
+            local_m3u8 = _write_local_playlist(temp_dir, local_entries, segments)
             return PrefetchResult(
                 playlist_path=local_m3u8,
                 temp_dir=temp_dir,
-                segment_count=total,
+                segment_count=len(segments),
                 total_bytes=total_bytes,
             )
         except Exception:
