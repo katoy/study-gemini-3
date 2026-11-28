@@ -1,0 +1,327 @@
+"""VOD HLS プレイリストのセグメントを並列ダウンロードしてローカル化する。
+
+ffmpeg の HLS デマクサはセグメントを 1 つずつ直列に取得するため、
+タイムフリーや聞き逃し番組（数百〜数千セグメント）の録音に時間がかかる。
+このモジュールは配信されたセグメントのバイナリをそのまま並列取得して
+ローカルプレイリストに組み替えることで、録音品質を一切落とさずに
+録音時間を大幅に短縮する。
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urljoin, urlparse
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MAX_WORKERS = 16
+SEGMENT_RETRY_COUNT = 2
+SEGMENT_TIMEOUT_SEC = 15.0
+PROGRESS_INTERVAL_SEC = 0.2
+DURATION_MARGIN_SEC = 10.0
+MAX_SEGMENTS = 10_000
+MAX_SEGMENT_BYTES = 20 * 1024 * 1024
+
+_EXTINF_DURATION_RE = re.compile(r"#EXTINF:\s*([0-9]+(?:\.[0-9]+)?)")
+_BANDWIDTH_RE = re.compile(r"BANDWIDTH=(\d+)")
+_SAFE_SUFFIX_RE = re.compile(r"\.[a-zA-Z0-9]{1,5}")
+
+
+@dataclass(slots=True)
+class PrefetchProgress:
+    """並列ダウンロード中の進捗情報。"""
+
+    completed_segments: int
+    total_segments: int
+    downloaded_bytes: int
+    downloaded_seconds: float
+    elapsed_seconds: float
+
+
+@dataclass(slots=True)
+class PrefetchResult:
+    """並列ダウンロードの結果。"""
+
+    playlist_path: Path
+    temp_dir: Path
+    segment_count: int
+    total_bytes: int
+
+
+def format_seconds_hms(seconds: float) -> str:
+    """秒数を HH:MM:SS.xx 形式に整形する。"""
+    total = max(0.0, seconds)
+    hours = int(total // 3600)
+    minutes = int((total % 3600) // 60)
+    secs = total % 60
+    return f"{hours:02d}:{minutes:02d}:{secs:05.2f}"
+
+
+def format_size_kb(num_bytes: int) -> str:
+    """バイト数を ffmpeg 風の kB 表記に整形する。"""
+    return f"{max(0, num_bytes) // 1024}kB"
+
+
+def _select_best_variant(master_text: str, base_url: str) -> str | None:
+    """マスタープレイリストから最大帯域幅（最高品質）のバリアント URL を選ぶ。"""
+    lines = [ln.strip() for ln in master_text.splitlines() if ln.strip()]
+    best_bw = -1
+    best_url: str | None = None
+    for i, line in enumerate(lines):
+        if line.startswith("#EXT-X-STREAM-INF"):
+            m = _BANDWIDTH_RE.search(line)
+            bw = int(m.group(1)) if m else 0
+            if i + 1 < len(lines) and not lines[i + 1].startswith("#"):
+                candidate = urljoin(base_url, lines[i + 1])
+                if bw > best_bw:
+                    best_bw = bw
+                    best_url = candidate
+    return best_url
+
+
+def _parse_vod_segments(
+    playlist_text: str,
+    base_url: str | None,
+    duration_sec: int | None = None,
+) -> list[tuple[str, str, float]] | None:
+    """VOD プレイリストから (extinf_line, segment_url, duration) の一覧を抽出する。
+
+    暗号化プレイリストやライブプレイリスト（#EXT-X-ENDLIST なし）、
+    またはリモート URL を含まない場合は None を返し、ffmpeg の直接処理に委ねる。
+    """
+    lines = [ln.strip() for ln in playlist_text.splitlines() if ln.strip()]
+    if "#EXT-X-ENDLIST" not in lines:
+        return None
+    if any(ln.startswith("#EXT-X-KEY") and "METHOD=NONE" not in ln for ln in lines):
+        return None
+
+    segments: list[tuple[str, str, float]] = []
+    acc_sec = 0.0
+    limit_sec = (duration_sec + DURATION_MARGIN_SEC) if (duration_sec and duration_sec > 0) else None
+    pending_extinf: str | None = None
+    pending_dur = 0.0
+
+    for line in lines:
+        if line.startswith("#EXTINF"):
+            pending_extinf = line
+            m = _EXTINF_DURATION_RE.match(line)
+            pending_dur = float(m.group(1)) if m else 0.0
+        elif not line.startswith("#") and pending_extinf is not None:
+            url = urljoin(base_url, line) if base_url else line
+            if url.startswith(("http://", "https://")):
+                segments.append((pending_extinf, url, pending_dur))
+                acc_sec += pending_dur
+                pending_extinf = None
+                if limit_sec is not None and acc_sec >= limit_sec:
+                    break
+            else:
+                return None
+
+    return segments if (segments and len(segments) <= MAX_SEGMENTS) else None
+
+
+def _segment_suffix(url: str) -> str:
+    """セグメント URL の拡張子を返す（安全な形式以外は .ts）。"""
+    path = urlparse(url).path
+    suffix = Path(path).suffix
+    return suffix if _SAFE_SUFFIX_RE.fullmatch(suffix) else ".ts"
+
+
+def _headers_for_url(
+    target_url: str,
+    origin_host: str | None,
+    headers: dict[str, str] | None,
+) -> dict[str, str] | None:
+    """認証ヘッダを同一ホストへのリクエストに限定し、別オリジンへの漏洩を防ぐ。"""
+    if not headers or not origin_host:
+        return None
+    target_host = urlparse(target_url).hostname
+    return headers if target_host == origin_host else None
+
+
+def _download_one(
+    client: httpx.Client,
+    url: str,
+    dest: Path,
+    headers: dict[str, str] | None,
+    cancel_event: threading.Event,
+) -> int:
+    """1 セグメントをダウンロードして保存する。一時エラー時はリトライする。"""
+    last_exc: Exception | None = None
+    for attempt in range(SEGMENT_RETRY_COUNT + 1):
+        if cancel_event.is_set():
+            return 0
+        try:
+            resp = client.get(url, headers=headers)
+            resp.raise_for_status()
+            data = resp.content
+            if len(data) > MAX_SEGMENT_BYTES:
+                raise ValueError(f"セグメントサイズが上限を超えています: {len(data)} bytes")
+            dest.write_bytes(data)
+            return len(data)
+        except httpx.HTTPError as exc:
+            last_exc = exc
+            if attempt < SEGMENT_RETRY_COUNT and not cancel_event.is_set():
+                time.sleep(0.2 * (attempt + 1))
+    assert last_exc is not None
+    raise last_exc
+
+
+def prefetch_hls_vod(
+    stream_url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    duration_sec: int | None = None,
+    max_workers: int = DEFAULT_MAX_WORKERS,
+    cancel_event: threading.Event | None = None,
+    on_progress: Callable[[PrefetchProgress], None] | None = None,
+    client: httpx.Client | None = None,
+) -> PrefetchResult | None:
+    """VOD HLS プレイリストのセグメントを並列ダウンロードし、ローカル .m3u8 を返す。
+
+    対象外（ライブ・暗号化・ローカルセグメントのみ・取得失敗）の場合は None を返し、
+    呼び出し元が従来の ffmpeg 直接読み込みへフォールバックできるようにする。
+
+    Args:
+        stream_url: ローカル .m3u8 パスまたはリモート .m3u8 URL。
+        headers: HTTP リクエストヘッダ。
+        duration_sec: 録音秒数上限（指定時は必要区間のみ取得）。
+        max_workers: 並列ダウンロード数。
+        cancel_event: キャンセル通知用イベント。
+        on_progress: 進捗コールバック。
+        client: テスト・再利用用の httpx.Client。
+
+    Returns:
+        成功時は PrefetchResult、対象外またはキャンセル時は None。
+    """
+    cancel = cancel_event or threading.Event()
+    owns_client = client is None
+    http = client or httpx.Client(
+        timeout=SEGMENT_TIMEOUT_SEC,
+        follow_redirects=True,
+        limits=httpx.Limits(
+            max_connections=max_workers + 4,
+            max_keepalive_connections=max_workers,
+        ),
+    )
+
+    try:
+        origin_host: str | None = None
+        if stream_url.startswith(("http://", "https://")):
+            origin_host = urlparse(stream_url).hostname
+            try:
+                resp = http.get(stream_url, headers=headers)
+                resp.raise_for_status()
+            except httpx.HTTPError as exc:
+                logger.warning("プレイリストの先読み取得に失敗したため通常録音に切り替えます: %s", exc)
+                return None
+            playlist_text = resp.text
+            resolved_url = str(resp.url)
+            base_url: str | None = resolved_url
+            if "#EXT-X-STREAM-INF" in playlist_text:
+                variant_url = _select_best_variant(playlist_text, resolved_url)
+                if not variant_url:
+                    return None
+                try:
+                    vresp = http.get(variant_url, headers=_headers_for_url(variant_url, origin_host, headers))
+                    vresp.raise_for_status()
+                except httpx.HTTPError as exc:
+                    logger.warning("メディアプレイリストの取得に失敗したため通常録音に切り替えます: %s", exc)
+                    return None
+                playlist_text = vresp.text
+                base_url = str(vresp.url)
+        else:
+            local_path = Path(stream_url)
+            if not local_path.is_file():
+                return None
+            playlist_text = local_path.read_text(encoding="utf-8")
+            base_url = None
+
+        segments = _parse_vod_segments(playlist_text, base_url, duration_sec=duration_sec)
+        if not segments:
+            return None
+
+        temp_dir = Path(tempfile.mkdtemp(prefix="aircheck-seg-"))
+        try:
+            started_at = time.monotonic()
+            total = len(segments)
+            total_bytes = 0
+            completed = 0
+            downloaded_sec = 0.0
+            last_emit = 0.0
+            local_entries: list[tuple[str, Path]] = []
+
+            tasks: list[tuple[int, str, Path, float]] = []
+            for idx, (extinf, url, dur) in enumerate(segments):
+                dest = temp_dir / f"seg_{idx:05d}{_segment_suffix(url)}"
+                local_entries.append((extinf, dest))
+                tasks.append((idx, url, dest, dur))
+
+            workers = min(max_workers, total)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                future_map = {
+                    pool.submit(
+                        _download_one,
+                        http,
+                        url,
+                        dest,
+                        _headers_for_url(url, origin_host, headers),
+                        cancel,
+                    ): dur
+                    for _idx, url, dest, dur in tasks
+                }
+                for fut in as_completed(future_map):
+                    if cancel.is_set():
+                        for f in future_map:
+                            f.cancel()
+                        shutil.rmtree(temp_dir, ignore_errors=True)
+                        return None
+                    size = fut.result()
+                    completed += 1
+                    total_bytes += size
+                    downloaded_sec += future_map[fut]
+                    now = time.monotonic()
+                    if on_progress and (completed == total or (now - last_emit) >= PROGRESS_INTERVAL_SEC):
+                        last_emit = now
+                        on_progress(
+                            PrefetchProgress(
+                                completed_segments=completed,
+                                total_segments=total,
+                                downloaded_bytes=total_bytes,
+                                downloaded_seconds=downloaded_sec,
+                                elapsed_seconds=max(0.01, now - started_at),
+                            )
+                        )
+
+            max_dur = max(1, int(max(dur for _, _, dur in segments)) + 1)
+            body = "".join(f"{extinf}\n{dest.name}\n" for extinf, dest in local_entries)
+            local_m3u8 = temp_dir / "playlist.m3u8"
+            local_m3u8.write_text(
+                f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{max_dur}\n"
+                "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n"
+                f"{body}#EXT-X-ENDLIST\n",
+                encoding="utf-8",
+            )
+            return PrefetchResult(
+                playlist_path=local_m3u8,
+                temp_dir=temp_dir,
+                segment_count=total,
+                total_bytes=total_bytes,
+            )
+        except Exception:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
+    finally:
+        if owns_client:
+            http.close()

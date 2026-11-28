@@ -1,0 +1,551 @@
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime
+from pathlib import Path
+
+from PySide6.QtCore import QThreadPool
+from PySide6.QtGui import QAction, QIcon, QKeySequence
+from PySide6.QtWidgets import (
+    QMainWindow,
+    QMessageBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from aircheck import APP_DISPLAY_NAME, __version__
+from aircheck.core.config import AppSettings, ConfigStore
+from aircheck.core.filename import build_recording_path
+from aircheck.core.models import (
+    AreaInfo,
+    OnDemandEpisode,
+    OnDemandSeries,
+    Program,
+    ServiceType,
+    Station,
+)
+from aircheck.gui.help_dialog import HelpDialog
+from aircheck.gui.recording_dialog import RecordingDialog
+from aircheck.gui.tabs.my_radio_tab import MyRadioTab
+from aircheck.gui.tabs.search_tab import SearchStationTab
+from aircheck.gui.tabs.settings_tab import SettingsTab
+from aircheck.gui.tabs.station_detail_tab import StationDetailTab
+from aircheck.gui.widgets.image_cache import ImageLoader
+from aircheck.gui.workers import FunctionWorker
+from aircheck.media.player import RadioPlayer
+from aircheck.media.recorder import RadioRecorder
+from aircheck.services.radiko import RadikoClient
+from aircheck.services.radiru import NHK_BRAND_LOGO, RadiruClient
+
+logger = logging.getLogger(__name__)
+
+RESOURCES_DIR = Path(__file__).resolve().parent.parent / "resources"
+APP_ICON_PATH = RESOURCES_DIR / "app_icon.png"
+HELP_HOWTO_PATH = RESOURCES_DIR / "help_howto.md"
+HELP_FAQ_PATH = RESOURCES_DIR / "help_faq.md"
+
+
+def _make_ondemand_stations() -> list[Station]:
+    """らじる★らじるの局一覧に追加する NHK 聞き逃し用の仮想カード。"""
+    return [
+        Station(
+            station_id="ondemand",
+            name="聴き逃しサービス",
+            service=ServiceType.RADIRU_ONDEMAND,
+            area_id="tokyo",
+            logo_url=NHK_BRAND_LOGO,
+        ),
+        Station(
+            station_id="gogakuondemand",
+            name="NHKゴガク(聴き逃し)",
+            service=ServiceType.RADIRU_GOGAKU,
+            area_id="tokyo",
+            logo_url=NHK_BRAND_LOGO,
+        ),
+    ]
+
+
+class MainWindow(QMainWindow):
+    """メインウィンドウ（800x600、4 タブ構成）。"""
+
+    def __init__(
+        self,
+        config_store: ConfigStore | None = None,
+        auto_load: bool = True,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(APP_DISPLAY_NAME)
+        self.resize(800, 600)
+        self.setMinimumSize(760, 540)
+        if APP_ICON_PATH.exists():
+            self.setWindowIcon(QIcon(str(APP_ICON_PATH)))
+
+        self.store = config_store or ConfigStore()
+        self.settings = self.store.load_settings()
+        self.radiko_password = self.store.get_radiko_password(self.settings.radiko_email)
+
+        self.radiko = RadikoClient()
+        self.radiru = RadiruClient()
+        self.recorder = RadioRecorder(ffmpeg_path=self.settings.ffmpeg_path)
+        self.player = RadioPlayer(
+            backend=self.settings.player_enum,
+            ffplay_path=self.settings.ffplay_path,
+            ffmpeg_path=self.settings.ffmpeg_path,
+            vlc_path=self.settings.vlc_path,
+        )
+        self.thread_pool = QThreadPool.globalInstance()
+        self._active_workers: set[FunctionWorker] = set()
+        self._recording_dialogs: list[RecordingDialog] = []
+        self.image_loader = ImageLoader(parent=self)
+
+        self._build_menu_bar()
+        self._build_ui()
+        self._connect_signals()
+        self._refresh_favorites_ui()
+
+        # お気に入りがあればマイラジオ、なければ放送局を探すタブで開始する
+        self.tabs.setCurrentIndex(0 if self.my_radio_tab.count() > 0 else 1)
+
+        if auto_load:
+            self._init_load()
+
+    def _build_menu_bar(self) -> None:
+        """メニューバー（アプリ名 / Window / ヘルプ）を構築する。"""
+        menu_bar = self.menuBar()
+
+        # アプリメニュー
+        app_menu = menu_bar.addMenu(APP_DISPLAY_NAME)
+        about_act = QAction(f"{APP_DISPLAY_NAME} について", self)
+        about_act.setMenuRole(QAction.MenuRole.AboutRole)
+        about_act.triggered.connect(self._show_about)
+        app_menu.addAction(about_act)
+
+        app_menu.addSeparator()
+
+        pref_act = QAction("プレファレンス…", self)
+        pref_act.setMenuRole(QAction.MenuRole.PreferencesRole)
+        pref_act.setShortcut(QKeySequence("Ctrl+,"))
+        pref_act.triggered.connect(lambda: self.tabs.setCurrentWidget(self.settings_tab))
+        app_menu.addAction(pref_act)
+
+        app_menu.addSeparator()
+
+        quit_act = QAction("終了", self)
+        quit_act.setMenuRole(QAction.MenuRole.QuitRole)
+        quit_act.setShortcut(QKeySequence("Ctrl+Q"))
+        quit_act.triggered.connect(self.close)
+        app_menu.addAction(quit_act)
+
+        # Window menu
+        window_menu = menu_bar.addMenu("Window")
+        minimize_act = QAction("しまう", self)
+        minimize_act.setShortcut(QKeySequence("Ctrl+M"))
+        minimize_act.triggered.connect(self.showMinimized)
+        window_menu.addAction(minimize_act)
+
+        # Help menu (ヘルプ)
+        help_menu = menu_bar.addMenu("ヘルプ")
+        howto_act = QAction("操作説明", self)
+        howto_act.triggered.connect(lambda: self._show_help("操作説明", HELP_HOWTO_PATH))
+        help_menu.addAction(howto_act)
+
+        faq_act = QAction("FAQ", self)
+        faq_act.triggered.connect(lambda: self._show_help("FAQ", HELP_FAQ_PATH))
+        help_menu.addAction(faq_act)
+
+    def _build_ui(self) -> None:
+        central = QWidget(self)
+        self.setCentralWidget(central)
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(6, 6, 6, 6)
+        main_layout.setSpacing(0)
+
+        # 4 タブ構成
+        self.tabs = QTabWidget(self)
+        self.my_radio_tab = MyRadioTab(image_loader=self.image_loader, parent=self)
+        self.search_tab = SearchStationTab(image_loader=self.image_loader, parent=self)
+        self.detail_tab = StationDetailTab(image_loader=self.image_loader, parent=self)
+        self.detail_tab.apply_column_widths(self.settings.table_column_widths)
+        self.settings_tab = SettingsTab(self.settings, self.radiko_password, parent=self)
+
+        self.tabs.addTab(self.my_radio_tab, "マイラジオ")
+        self.tabs.addTab(self.search_tab, "ラジオ局を選ぶ")
+        self.tabs.addTab(self.detail_tab, "ラジオ局")
+        self.tabs.addTab(self.settings_tab, "設定")
+        main_layout.addWidget(self.tabs)
+
+    def _connect_signals(self) -> None:
+        self.my_radio_tab.station_selected.connect(self._open_station_detail)
+        self.my_radio_tab.favorite_removed.connect(self._toggle_favorite)
+
+        self.search_tab.service_changed.connect(self._on_service_changed)
+        self.search_tab.area_changed.connect(self._on_area_changed)
+        self.search_tab.station_selected.connect(self._open_station_detail)
+
+        self.detail_tab.favorite_toggled.connect(self._toggle_favorite)
+        self.detail_tab.date_changed.connect(self._load_station_programs)
+        self.detail_tab.live_play_requested.connect(self._play_live_station)
+        self.detail_tab.live_record_requested.connect(self._record_live_station)
+        self.detail_tab.program_play_requested.connect(self._play_program)
+        self.detail_tab.program_record_requested.connect(self._record_program)
+        self.detail_tab.ondemand_series_selected.connect(self._load_ondemand_episodes)
+        self.detail_tab.ondemand_play_requested.connect(self._play_ondemand_episode)
+        self.detail_tab.ondemand_record_requested.connect(self._record_ondemand_episode)
+        self.detail_tab.open_ondemand_requested.connect(self._open_ondemand_shortcut)
+        self.detail_tab.column_widths_changed.connect(self._on_column_widths_changed)
+
+        self.settings_tab.settings_saved.connect(self._on_settings_saved)
+        self.settings_tab.radiko_login_test_requested.connect(self._test_radiko_login)
+
+    def _run_async(self, fn, on_success, on_error=None) -> None:
+        worker = FunctionWorker(fn)
+        self._active_workers.add(worker)
+
+        def _cleanup_success(res):
+            self._active_workers.discard(worker)
+            on_success(res)
+
+        def _cleanup_error(msg):
+            self._active_workers.discard(worker)
+            if on_error:
+                on_error(msg)
+            else:
+                # 失敗を黙って空表示にせず、原因をユーザーに知らせる（詳細はログに記録済み）
+                self.search_tab.set_loading(False)
+                QMessageBox.warning(self, "通信エラー", f"データを取得できませんでした。\n\n{msg}")
+
+        worker.signals.finished.connect(_cleanup_success)
+        worker.signals.error.connect(_cleanup_error)
+        self.thread_pool.start(worker)
+
+    def _init_load(self) -> None:
+        if self.settings.radiko_email and self.radiko_password:
+            self._run_async(
+                lambda: self.radiko.login(self.settings.radiko_email, self.radiko_password),
+                lambda _ok: None,
+                # 起動のたびにダイアログが出ないよう、自動ログインの失敗はログのみに残す
+                lambda _msg: None,
+            )
+        self._on_service_changed(ServiceType.RADIKO)
+
+    def _refresh_favorites_ui(self) -> None:
+        self.my_radio_tab.set_favorites(self.store.load_favorites())
+
+    def _toggle_favorite(self, station: Station) -> None:
+        is_fav = self.store.toggle_favorite(station)
+        self._refresh_favorites_ui()
+        self.detail_tab.set_favorite_state(is_fav)
+
+    def _on_service_changed(self, service: ServiceType) -> None:
+        if service == ServiceType.RADIKO:
+            self.search_tab.set_loading(True)
+            areas = self.radiko.list_areas(include_all=True)
+
+            def _detect():
+                try:
+                    return self.radiko.detect_area()
+                except Exception:
+                    logger.exception("radiko のエリア判定に失敗したため JP13 を使用します")
+                    return "JP13"
+
+            def _after_detect(area_id: str) -> None:
+                self.search_tab.set_areas(areas, select_area_id=area_id)
+                cur = self.search_tab.current_area()
+                if cur is not None:
+                    self._on_area_changed(cur)
+
+            self._run_async(_detect, _after_detect)
+        elif service == ServiceType.RADIRU:
+            self.search_tab.set_loading(True)
+
+            def _after_areas(areas: list[AreaInfo]) -> None:
+                self.search_tab.set_areas(areas, select_area_id="all")
+                cur = self.search_tab.current_area()
+                if cur is not None:
+                    self._on_area_changed(cur)
+
+            self._run_async(lambda: self.radiru.list_areas(include_all=True), _after_areas)
+
+    def _on_area_changed(self, area: AreaInfo) -> None:
+        self.search_tab.set_loading(True)
+        if area.service == ServiceType.RADIKO:
+            self._run_async(
+                lambda: self.radiko.get_stations(area.area_id),
+                self.search_tab.set_stations,
+            )
+        elif area.service == ServiceType.RADIRU:
+            def _fetch_radiru_with_ondemand() -> list[Station]:
+                stations = self.radiru.get_stations(area.area_id)
+                return [*stations, *_make_ondemand_stations()]
+
+            self._run_async(_fetch_radiru_with_ondemand, self.search_tab.set_stations)
+
+    def _open_ondemand_shortcut(self) -> None:
+        self._open_station_detail(_make_ondemand_stations()[0])
+
+    def _open_station_detail(self, station: Station) -> None:
+        if station.service in (ServiceType.RADIRU_ONDEMAND, ServiceType.RADIRU_GOGAKU):
+            self._load_ondemand_series(
+                station=station,
+                gogaku=(station.service == ServiceType.RADIRU_GOGAKU),
+            )
+            return
+
+        dates = (
+            self.radiko.available_dates()
+            if station.service == ServiceType.RADIKO
+            else self.radiru.available_dates()
+        )
+        is_fav = self.store.is_favorite(station)
+        self.detail_tab.show_station(station, dates, is_fav)
+        self.tabs.setCurrentWidget(self.detail_tab)
+        self._load_station_programs(station, self.detail_tab.selected_date())
+
+    def _load_station_programs(self, station: Station, target_date: date) -> None:
+        if station.service == ServiceType.RADIKO:
+            self._run_async(
+                lambda: self.radiko.get_programs_by_date(
+                    station.area_id or "JP13", target_date, station_id=station.station_id
+                ),
+                self.detail_tab.set_programs,
+                self.detail_tab.show_programs_error,
+            )
+        else:
+            self._run_async(
+                lambda: self.radiru.get_programs_by_date(
+                    station.area_id or "tokyo", station.channel_key or "r1", target_date
+                ),
+                self.detail_tab.set_programs,
+                self.detail_tab.show_programs_error,
+            )
+
+    def _load_ondemand_series(self, station: Station, gogaku: bool) -> None:
+        is_fav = self.store.is_favorite(station)
+        self.detail_tab.show_ondemand_series(
+            [], station=station, gogaku=gogaku, is_favorite=is_fav, loading=True
+        )
+        self.tabs.setCurrentWidget(self.detail_tab)
+
+        def _done(series_list: list[OnDemandSeries]) -> None:
+            self.detail_tab.show_ondemand_series(
+                series_list,
+                station=station,
+                gogaku=gogaku,
+                is_favorite=self.store.is_favorite(station),
+                loading=False,
+            )
+
+        self._run_async(lambda: self.radiru.get_ondemand_series(gogaku=gogaku), _done)
+
+    def _load_ondemand_episodes(self, series: OnDemandSeries) -> None:
+        self._run_async(
+            lambda: self.radiru.get_ondemand_episodes(series.site_id, series.corner_site_id),
+            self.detail_tab.set_ondemand_episodes,
+        )
+
+    def _start_playback(
+        self,
+        stream_url: str,
+        title: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        try:
+            self.player.play(stream_url, title=title, headers=headers)
+        except Exception as exc:
+            logger.exception("再生の開始に失敗しました: %s", title)
+            QMessageBox.warning(self, "再生出来ません", f"再生を開始できませんでした:\n{exc}")
+
+    def _resolve_live_stream(self, station: Station, on_ready) -> None:
+        if station.service == ServiceType.RADIKO:
+            self._run_async(
+                lambda: self.radiko.get_live_stream(station.station_id),
+                lambda res: on_ready(res[0], res[1]),
+            )
+            return
+        if not station.stream_url:
+            QMessageBox.warning(self, "再生出来ません", "ストリーム URL が取得できませんでした。")
+            return
+        on_ready(station.stream_url, None)
+
+    def _play_live_station(self, station: Station) -> None:
+        self._resolve_live_stream(
+            station,
+            lambda url, headers: self._start_playback(url, f"{station.name} (ライブ)", headers),
+        )
+
+    def _play_program(self, station: Station, program: Program) -> None:
+        if program.is_on_air:
+            self._play_live_station(station)
+            return
+        if station.service == ServiceType.RADIKO and program.can_timefree:
+            self._run_async(
+                lambda: self.radiko.get_timefree_stream(
+                    station.station_id, program.start_time, program.end_time
+                ),
+                lambda res: self._start_playback(res[0], f"{program.title} (TimeFree)", res[1]),
+            )
+
+    def _play_ondemand_episode(self, ep: OnDemandEpisode) -> None:
+        self._start_playback(ep.stream_url, f"{ep.series_title} - {ep.episode_title}")
+
+    def _start_recording_job(
+        self,
+        *,
+        title: str,
+        station_name: str,
+        service: ServiceType,
+        stream_url: str,
+        headers: dict[str, str] | None = None,
+        timestamp: datetime | None = None,
+        duration_sec: int | None = None,
+        is_timefree: bool = False,
+    ) -> None:
+        fmt = self.settings.format_enum
+        out_path = build_recording_path(
+            self.settings.save_path,
+            station_name=station_name,
+            title=title,
+            ext=fmt.value,
+            timestamp=timestamp,
+            is_timefree=is_timefree,
+        )
+
+        dlg_holder: list[RecordingDialog] = []
+
+        def _forward_progress(progress) -> None:
+            if dlg_holder:
+                dlg_holder[0].handle_progress_from_thread(progress)
+
+        try:
+            job = self.recorder.start_recording(
+                title=title,
+                station_name=station_name,
+                service=service,
+                stream_url=stream_url,
+                output_path=out_path,
+                output_format=fmt,
+                headers=headers,
+                duration_sec=duration_sec,
+                is_timefree=is_timefree,
+                on_progress=_forward_progress,
+            )
+        except Exception as exc:
+            logger.exception("録音の開始に失敗しました")
+            QMessageBox.warning(self, "録音開始出来ません", f"録音を開始できませんでした:\n{exc}")
+            return
+
+        dlg = RecordingDialog(self.recorder, job, self)
+        dlg_holder.append(dlg)
+        self._recording_dialogs.append(dlg)
+        dlg.finished.connect(
+            lambda _res, d=dlg: self._recording_dialogs.remove(d)
+            if d in self._recording_dialogs
+            else None
+        )
+        dlg.show()
+        dlg.raise_()
+
+    def _record_live_station(self, station: Station) -> None:
+        self._resolve_live_stream(
+            station,
+            lambda url, headers: self._start_recording_job(
+                title=f"{station.name}_Live",
+                station_name=station.name,
+                service=station.service,
+                stream_url=url,
+                headers=headers,
+            ),
+        )
+
+    def _record_program(self, station: Station, program: Program) -> None:
+        if program.is_on_air:
+            self._resolve_live_stream(
+                station,
+                lambda url, headers: self._start_recording_job(
+                    title=program.title,
+                    station_name=station.name,
+                    service=station.service,
+                    stream_url=url,
+                    headers=headers,
+                    timestamp=program.start_time,
+                ),
+            )
+            return
+        if station.service == ServiceType.RADIKO and program.can_timefree:
+            duration = max(0, int((program.end_time - program.start_time).total_seconds()))
+            self._run_async(
+                # 録音は番組全体のプレイリストを先に作って高速取得する（再生は従来どおり）
+                lambda: self.radiko.get_timefree_record_source(
+                    station.station_id, program.start_time, program.end_time
+                ),
+                lambda res: self._start_recording_job(
+                    title=program.title,
+                    station_name=station.name,
+                    service=station.service,
+                    stream_url=res[0],
+                    headers=res[1],
+                    timestamp=program.start_time,
+                    duration_sec=duration or None,
+                    is_timefree=True,
+                ),
+            )
+
+    def _record_ondemand_episode(self, ep: OnDemandEpisode) -> None:
+        self._start_recording_job(
+            title=ep.episode_title,
+            station_name=ep.series_title or "NHK聞き逃し",
+            service=ServiceType.RADIRU_ONDEMAND,
+            stream_url=ep.stream_url,
+            duration_sec=ep.duration_sec or None,
+        )
+
+    def _on_column_widths_changed(self, table_key: str, widths: list[int]) -> None:
+        self.settings.table_column_widths[table_key] = list(widths)
+        self.store.save_settings(self.settings)
+
+    def _on_settings_saved(self, new_settings: AppSettings, password: str) -> None:
+        new_settings.table_column_widths = dict(self.settings.table_column_widths)
+        self.settings = new_settings
+        self.radiko_password = password
+        self.store.save_settings(new_settings)
+        if new_settings.radiko_email:
+            self.store.set_radiko_password(new_settings.radiko_email, password)
+
+        self.recorder.ffmpeg_path = new_settings.ffmpeg_path
+        self.player.backend = new_settings.player_enum
+        self.player.ffplay_path = new_settings.ffplay_path
+        self.player.ffmpeg_path = new_settings.ffmpeg_path
+        self.player.vlc_path = new_settings.vlc_path
+
+    def _test_radiko_login(self, email: str, password: str) -> None:
+        if not email or not password:
+            self.settings_tab.show_login_result(False)
+            return
+
+        self._run_async(
+            lambda: self.radiko.login(email, password),
+            lambda ok: self.settings_tab.show_login_result(ok),
+            lambda err: self.settings_tab.show_login_result(False, detail=err),
+        )
+
+    def _show_help(self, title: str, markdown_path: Path) -> None:
+        dlg = HelpDialog(title, markdown_path, self)
+        dlg.exec()
+
+    def _show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            f"{APP_DISPLAY_NAME} について",
+            f"{APP_DISPLAY_NAME}\nバージョン {__version__}\n\nMIT License",
+        )
+
+    def closeEvent(self, event) -> None:  # type: ignore[override]
+        self.player.stop()
+        self.recorder.stop_all()
+        for dlg in list(self._recording_dialogs):
+            dlg.close()
+        self.radiko.close()
+        self.radiru.close()
+        super().closeEvent(event)

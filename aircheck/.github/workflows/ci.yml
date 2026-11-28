@@ -1,0 +1,28 @@
+# オフラインで完結するチェック（lint・型・テスト）を push / PR ごとに実行する。
+# 実ネットワークのライブテスト（-m live）は radiko が国内 IP 限定のため、
+# GitHub ホストランナー（海外）では実行できない。国内のマシンで定期実行すること。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: ffmpeg をインストール（オフライン E2E テストで使用）
+        run: brew install ffmpeg
+      - name: 依存関係をインストール
+        run: uv sync --extra dev
+      - name: ruff
+        run: uv run ruff check src tests
+      - name: mypy
+        run: uv run mypy src
+      - name: pytest（カバレッジ 100% 必須）
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run pytest --cov=aircheck --cov-fail-under=100

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- AirCheck アプリアイコン: 波間に浮かぶ月（MIT License） -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22336E"/>
+      <stop offset="1" stop-color="#0A1230"/>
+    </linearGradient>
+    <linearGradient id="moon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFF6DC"/>
+      <stop offset="1" stop-color="#F3CF7A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFE9A8" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#FFE9A8" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#sky)"/>
+    <circle cx="250" cy="250" r="5" fill="#FFF8E7" opacity="0.85"/>
+    <circle cx="340" cy="190" r="3.5" fill="#FFF8E7" opacity="0.85"/>
+    <circle cx="720" cy="230" r="4.5" fill="#FFF8E7" opacity="0.85"/>
+    <circle cx="800" cy="330" r="3" fill="#FFF8E7" opacity="0.85"/>
+    <circle cx="640" cy="170" r="3" fill="#FFF8E7" opacity="0.85"/>
+    <circle cx="200" cy="400" r="3" fill="#FFF8E7" opacity="0.85"/>
+    <circle cx="860" cy="450" r="3.5" fill="#FFF8E7" opacity="0.85"/>
+    <circle cx="420" cy="290" r="2.5" fill="#FFF8E7" opacity="0.85"/>
+    <circle cx="512" cy="590" r="330" fill="url(#glow)"/>
+    <circle cx="512" cy="590" r="185" fill="url(#moon)"/>
+    <path d="M100.0,625 Q168.5,599 237.0,625 Q305.5,651 374.0,625 Q442.5,599 511.0,625 Q579.5,651 648.0,625 Q716.5,599 785.0,625 Q853.5,651 922.0,625 Q990.5,599 1059.0,625 Q1127.5,651 1196.0,625 Q1264.5,599 1333.0,625 L1333.0,960 L-174.0,960 Z" fill="#2F6FB5"/>
+    <rect x="452" y="660" width="120" height="9" rx="4.5" fill="#FFF1C9" opacity="0.75"/>
+    <path d="M-5.0,712 Q70.0,682 145.0,712 Q220.0,742 295.0,712 Q370.0,682 445.0,712 Q520.0,742 595.0,712 Q670.0,682 745.0,712 Q820.0,742 895.0,712 Q970.0,682 1045.0,712 Q1120.0,742 1195.0,712 Q1270.0,682 1345.0,712 L1345.0,960 L-200.0,960 Z" fill="#1F4F8F"/>
+    <rect x="412" y="745" width="200" height="9" rx="4.5" fill="#FFF1C9" opacity="0.5"/>
+    <path d="M50.5,800 Q133.0,768 215.5,800 Q298.0,832 380.5,800 Q463.0,768 545.5,800 Q628.0,832 710.5,800 Q793.0,768 875.5,800 Q958.0,832 1040.5,800 Q1123.0,768 1205.5,800 Q1288.0,832 1370.5,800 L1370.5,960 L-230.0,960 Z" fill="#14396B"/>
+    <rect x="472" y="835" width="80" height="8" rx="4" fill="#FFF1C9" opacity="0.35"/>
+  </g>
+</svg>
