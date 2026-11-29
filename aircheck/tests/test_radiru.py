@@ -214,3 +214,24 @@ def test_radiru_all_area_fallbacks_and_edge_cases(httpx_mock: HTTPXMock):
 
     owned = RadiruClient()
     owned.close()
+
+
+def test_parse_ondemand_start_time():
+    from datetime import datetime
+
+    from aircheck.services.radiru import parse_ondemand_start_time
+
+    assert parse_ondemand_start_time(
+        onair_date="8月11日(月)午後7:25放送",
+        closing_date="2025年8月18日(月)午後7:40配信終了",
+    ) == datetime(2025, 8, 11, 19, 25, 0)
+    assert parse_ondemand_start_time(
+        aa_contents_id="[radio]r1;20250811192500;001",
+    ) == datetime(2025, 8, 11, 19, 25, 0)
+    assert parse_ondemand_start_time(
+        start_time_raw="2025-08-11T19:25:00+09:00",
+    ) == datetime(2025, 8, 11, 19, 25, 0)
+    assert parse_ondemand_start_time(onair_date="2025年8月11日 午前0:05放送") == datetime(
+        2025, 8, 11, 0, 5, 0
+    )
+    assert parse_ondemand_start_time(onair_date="") is None

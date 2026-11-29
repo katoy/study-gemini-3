@@ -35,6 +35,7 @@ PROGRESS_RE = re.compile(
 )
 
 ProgressCallback = Callable[[RecordingProgress], None]
+PostUploadCallback = Callable[[Path], None]
 
 RECONNECT_DELAY_MAX_SEC = 30
 LOCAL_PLAYLIST_PROTOCOLS = "file,http,https,tcp,tls,crypto"
@@ -55,7 +56,7 @@ def build_ffmpeg_command(
 ) -> list[str]:
     """Construct the ffmpeg command line for recording HLS streams to m4a or mp3."""
     validate_stream_url(stream_url)
-    cmd: list[str] = [ffmpeg_path, "-y", "-nostats", "-stats_period", "0.5"]
+    cmd: list[str] = [ffmpeg_path, "-y", "-stats", "-stats_period", "0.5"]
 
     if headers:
         cmd.extend(["-headers", _format_header_lines(headers)])
@@ -227,6 +228,8 @@ class RadioRecorder:
         duration_sec: int | None = None,
         is_timefree: bool = False,
         on_progress: ProgressCallback | None = None,
+        post_upload: PostUploadCallback | None = None,
+        on_recorded: PostUploadCallback | None = None,
     ) -> RecordingJob:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         job_id = uuid.uuid4().hex[:8]
@@ -251,7 +254,7 @@ class RadioRecorder:
                 self._cancel_events[job_id] = cancel_event
             worker = threading.Thread(
                 target=self._run_prefetch_and_record,
-                args=(job, cancel_event, on_progress),
+                args=(job, cancel_event, on_progress, post_upload, on_recorded),
                 daemon=True,
             )
             worker.start()
@@ -265,7 +268,7 @@ class RadioRecorder:
 
         worker = threading.Thread(
             target=self._monitor_process,
-            args=(job, proc, on_progress),
+            args=(job, proc, on_progress, post_upload, on_recorded),
             daemon=True,
         )
         worker.start()
@@ -276,6 +279,8 @@ class RadioRecorder:
         job: RecordingJob,
         cancel_event: threading.Event,
         on_progress: ProgressCallback | None,
+        post_upload: PostUploadCallback | None = None,
+        on_recorded: PostUploadCallback | None = None,
     ) -> None:
         prefetched: PrefetchResult | None = None
         try:
@@ -324,7 +329,7 @@ class RadioRecorder:
                 return
             with self._lock:
                 self._procs[job.job_id] = proc
-            self._monitor_process(job, proc, on_progress)
+            self._monitor_process(job, proc, on_progress, post_upload, on_recorded)
         finally:
             with self._lock:
                 self._cancel_events.pop(job.job_id, None)
@@ -393,6 +398,8 @@ class RadioRecorder:
         job: RecordingJob,
         proc: subprocess.Popen[bytes],
         on_progress: ProgressCallback | None,
+        post_upload: PostUploadCallback | None = None,
+        on_recorded: PostUploadCallback | None = None,
     ) -> None:
         last_error_lines: list[str] = []
         if proc.stderr is not None:
@@ -412,11 +419,35 @@ class RadioRecorder:
             was_canceled = job.job_id in self._canceled
             self._procs.pop(job.job_id, None)
 
-        if was_canceled:
-            final_status = RecordingStatus.CANCELED
+        has_saved_output = (
+            returncode == 0
+            and job.output_path.is_file()
+            and job.output_path.stat().st_size > 0
+        )
+
+        if returncode == 0 and (not was_canceled or has_saved_output):
+            if post_upload is not None:
+                self._finish_job(job, RecordingStatus.UPLOADING, "", on_progress)
+                try:
+                    post_upload(job.output_path)
+                except Exception as exc:
+                    logger.exception("録音後のアップロードに失敗しました: %s", job.output_path)
+                    self._finish_job(
+                        job,
+                        RecordingStatus.ERROR,
+                        f"Google Drive へのアップロードに失敗しました（ローカルに保存済み）: {exc}",
+                        on_progress,
+                    )
+                    return
+            elif on_recorded is not None:
+                try:
+                    on_recorded(job.output_path)
+                except Exception:
+                    logger.exception("録音後処理（一覧更新など）に失敗しました: %s", job.output_path)
+            final_status = RecordingStatus.CANCELED if was_canceled else RecordingStatus.FINISHED
             err_msg = ""
-        elif returncode == 0:
-            final_status = RecordingStatus.FINISHED
+        elif was_canceled:
+            final_status = RecordingStatus.CANCELED
             err_msg = ""
         else:
             final_status = RecordingStatus.ERROR

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -19,6 +20,68 @@ from aircheck.core.models import (
 from aircheck.core.timeutil import today_jst
 
 logger = logging.getLogger(__name__)
+
+_AA_TS14_RE = re.compile(r"(?<!\d)(20\d{12})(?!\d)")
+_JP_ONAIR_RE = re.compile(
+    r"(?:(?P<year>20\d{2})[年/\-])?"
+    r"(?P<month>\d{1,2})[月/\-](?P<day>\d{1,2})日?"
+    r"(?:[^0-9午前午後]*)"
+    r"(?:(?P<ampm>午前|午後)\s*)?"
+    r"(?:(?P<hour>\d{1,2})[:時](?P<minute>\d{2})(?:[:分](?P<second>\d{2}))?)?"
+)
+
+
+def parse_ondemand_start_time(
+    *,
+    start_time_raw: str = "",
+    aa_contents_id: str = "",
+    onair_date: str = "",
+    closing_date: str = "",
+) -> datetime | None:
+    """NHK 聴き逃しエピソードのメタデータから放送開始時刻（JST naive datetime）を抽出する。"""
+    raw = (start_time_raw or "").strip()
+    if raw:
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+        except ValueError:
+            pass
+
+    m14 = _AA_TS14_RE.search(aa_contents_id or "")
+    if m14:
+        try:
+            return datetime.strptime(m14.group(1), "%Y%m%d%H%M%S")
+        except ValueError:
+            pass
+
+    text = (onair_date or "").strip()
+    if not text:
+        return None
+    m = _JP_ONAIR_RE.search(text)
+    if not m:
+        return None
+
+    year_s = m.group("year")
+    if year_s:
+        year = int(year_s)
+    else:
+        year_match = re.search(r"(20\d{2})", closing_date or "")
+        year = int(year_match.group(1)) if year_match else today_jst().year
+
+    month = int(m.group("month"))
+    day = int(m.group("day"))
+    hour = int(m.group("hour")) if m.group("hour") else 0
+    minute = int(m.group("minute")) if m.group("minute") else 0
+    second = int(m.group("second")) if m.group("second") else 0
+    ampm = m.group("ampm")
+    if ampm == "午後" and hour < 12:
+        hour += 12
+    elif ampm == "午前" and hour == 12:
+        hour = 0
+
+    try:
+        return datetime(year, month, day, hour, minute, second)
+    except ValueError:
+        return None
 
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -318,14 +381,23 @@ class RadiruClient:
             if not stream_url:
                 continue
             ep_title = html.unescape(str(ep.get("program_title") or ep.get("title") or "").strip())
+            onair_str = str(ep.get("onair_date") or "")
+            closing_str = str(ep.get("closed_at") or ep.get("closing_date") or "")
+            start_dt = parse_ondemand_start_time(
+                start_time_raw=str(ep.get("start_time") or ""),
+                aa_contents_id=str(ep.get("aa_contents_id") or ""),
+                onair_date=onair_str,
+                closing_date=closing_str,
+            )
             episodes.append(
                 OnDemandEpisode(
                     series_title=series_title,
                     episode_title=ep_title or series_title,
                     stream_url=stream_url,
-                    onair_date=str(ep.get("onair_date") or ""),
-                    closing_date=str(ep.get("closed_at") or ep.get("closing_date") or ""),
+                    onair_date=onair_str,
+                    closing_date=closing_str,
                     duration_sec=int(ep.get("duration") or 0),
+                    start_time=start_dt,
                 )
             )
         return episodes

@@ -39,6 +39,7 @@ def test_build_ffmpeg_command_m4a_with_headers(tmp_path: Path):
         artist="TBSラジオ",
     )
     assert cmd[0] == "/opt/homebrew/bin/ffmpeg"
+    assert "-stats" in cmd and "-nostats" not in cmd
     assert "-headers" in cmd
     assert "X-Radiko-AuthToken: abc123\r\n" in cmd
     assert "-t" in cmd and "120" in cmd
@@ -414,3 +415,85 @@ def test_recorder_lifecycle_finish_cancel_and_error(tmp_path: Path, monkeypatch)
     rec2._canceled.add(dummy_job.job_id)
     rec2._monitor_process(dummy_job, CancelProc(), None)
     assert dummy_job.status == RecordingStatus.CANCELED
+
+    # Post-upload success and failure branches
+    uploaded_paths: list[Path] = []
+    upload_events: list[RecordingStatus] = []
+    job_up = rec2.start_recording(
+        title="Up",
+        station_name="TBS",
+        service=ServiceType.RADIKO,
+        stream_url="https://example.com/up.m3u8",
+        output_path=tmp_path / "up.m4a",
+        on_progress=lambda p: upload_events.append(p.status),
+        post_upload=uploaded_paths.append,
+    )
+    for _ in range(50):
+        if job_up.status == RecordingStatus.FINISHED:
+            break
+        time.sleep(0.02)
+    assert job_up.status == RecordingStatus.FINISHED
+    assert uploaded_paths == [tmp_path / "up.m4a"]
+    assert RecordingStatus.UPLOADING in upload_events
+
+    job_up_err = rec2.start_recording(
+        title="UpErr",
+        station_name="TBS",
+        service=ServiceType.RADIKO,
+        stream_url="https://example.com/uperr.m3u8",
+        output_path=tmp_path / "uperr.m4a",
+        post_upload=lambda _p: (_ for _ in ()).throw(RuntimeError("upload boom")),
+    )
+    for _ in range(50):
+        if job_up_err.status == RecordingStatus.ERROR:
+            break
+        time.sleep(0.02)
+    assert job_up_err.status == RecordingStatus.ERROR
+    assert job_up_err.progress is not None and "upload boom" in job_up_err.progress.error_message
+
+    # on_recorded hook: success & exception swallowed without failing recording
+    hook_called: list[Path] = []
+    job_hook = rec2.start_recording(
+        title="Hook",
+        station_name="TBS",
+        service=ServiceType.RADIKO,
+        stream_url="https://example.com/hook.m3u8",
+        output_path=tmp_path / "hook.m4a",
+        on_recorded=hook_called.append,
+    )
+    for _ in range(50):
+        if job_hook.status == RecordingStatus.FINISHED:
+            break
+        time.sleep(0.02)
+    assert job_hook.status == RecordingStatus.FINISHED
+    assert hook_called == [tmp_path / "hook.m4a"]
+
+    job_hook_err = rec2.start_recording(
+        title="HookErr",
+        station_name="TBS",
+        service=ServiceType.RADIKO,
+        stream_url="https://example.com/hookerr.m3u8",
+        output_path=tmp_path / "hookerr.m4a",
+        on_recorded=lambda _p: (_ for _ in ()).throw(RuntimeError("xlsx err")),
+    )
+    for _ in range(50):
+        if job_hook_err.status == RecordingStatus.FINISHED:
+            break
+        time.sleep(0.02)
+    assert job_hook_err.status == RecordingStatus.FINISHED
+
+    # 手動「録音終了」で正常終了しファイルが存在する場合は post_upload が実行される
+    stopped_file = tmp_path / "manual_stop.m4a"
+    stopped_file.write_bytes(b"recorded-audio")
+    manual_uploads: list[Path] = []
+    manual_job = rec2.start_recording(
+        title="LiveManual",
+        station_name="NHK",
+        service=ServiceType.RADIRU,
+        stream_url="https://example.com/live.m3u8",
+        output_path=stopped_file,
+    )
+    rec2._canceled.add(manual_job.job_id)
+    rec2._monitor_process(manual_job, CancelProc(), None, post_upload=manual_uploads.append)
+    assert manual_job.status == RecordingStatus.CANCELED
+    assert manual_uploads == [stopped_file]

@@ -8,6 +8,11 @@ _INVALID_CHARS_RE = re.compile(r'[\x00-\x1f\x7f\\/:*?"<>|]+')
 _MULTI_SPACE_RE = re.compile(r"\s+")
 _SAFE_EXT_RE = re.compile(r"[^a-z0-9]+")
 
+# 特定のサービス・局に対する複数階層のフォルダ分類マップ
+_STATION_SUBFOLDER_MAP: dict[str, tuple[str, ...]] = {
+    "らじる★らじる 聴き逃しサービス": ("らじる★らじる", "聴き逃しサービス"),
+}
+
 
 def sanitize_filename(name: str, max_length: int = 120) -> str:
     """Replace OS-unsafe characters and trim whitespace."""
@@ -20,6 +25,19 @@ def sanitize_filename(name: str, max_length: int = 120) -> str:
     return cleaned
 
 
+def station_subfolder_parts(station_name: str) -> tuple[str, ...]:
+    """放送局名に対応する保存先サブフォルダの階層タプルを返す。"""
+    mapped = _STATION_SUBFOLDER_MAP.get(station_name)
+    if mapped:
+        return tuple(sanitize_filename(part, max_length=40) for part in mapped)
+    return (sanitize_filename(station_name, max_length=40),)
+
+
+def station_subfolder_rel(station_name: str) -> str:
+    """放送局名に対応する '/' 区切りの保存先サブフォルダパスを返す。"""
+    return "/".join(station_subfolder_parts(station_name))
+
+
 def build_recording_path(
     save_dir: Path,
     station_name: str,
@@ -28,17 +46,18 @@ def build_recording_path(
     timestamp: datetime | None = None,
     is_timefree: bool = False,
 ) -> Path:
-    """Build a collision-free recording output path （[局名]_日時_番組名 形式）."""
+    """Build a collision-free recording output path（<分類フォルダ>/[局名]番組名_日時 形式）."""
     ts = (timestamp or datetime.now()).strftime("%Y%m%d%H%M%S")
     safe_station = sanitize_filename(station_name, max_length=40)
     safe_title = sanitize_filename(title, max_length=100)
     tf_suffix = "(TimeFree)" if is_timefree else ""
     clean_ext = _SAFE_EXT_RE.sub("", (ext or "").lower()) or "m4a"
 
-    base_name = f"[{safe_station}]_{ts}_{safe_title}{tf_suffix}"
-    candidate = save_dir / f"{base_name}.{clean_ext}"
+    station_dir = save_dir.joinpath(*station_subfolder_parts(station_name))
+    base_name = f"[{safe_station}]{safe_title}{tf_suffix}_{ts}"
+    candidate = station_dir / f"{base_name}.{clean_ext}"
     counter = 1
     while candidate.exists():
-        candidate = save_dir / f"{base_name}_{counter}.{clean_ext}"
+        candidate = station_dir / f"{base_name}_{counter}.{clean_ext}"
         counter += 1
     return candidate

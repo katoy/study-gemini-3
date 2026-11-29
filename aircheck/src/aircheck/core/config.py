@@ -12,9 +12,10 @@ from pathlib import Path
 import keyring
 from keyring.errors import KeyringError
 
-from aircheck.core.models import OutputFormat, PlayerBackend, Station
+from aircheck.core.models import OutputFormat, PlayerBackend, SaveTarget, Station
 
 KEYRING_SERVICE = "aircheck"
+MAX_SAVE_DIR_HISTORY = 10
 
 logger = logging.getLogger(__name__)
 
@@ -88,21 +89,58 @@ def _sanitize_column_widths(raw: object) -> dict[str, list[int]]:
     return cleaned
 
 
+def _sanitize_save_dir_history(raw: object) -> list[str]:
+    """保存先履歴リストを検証し、空文字・重複を除いた最新順リストを返す。"""
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        val = item.strip()
+        if not val or val in seen:
+            continue
+        seen.add(val)
+        cleaned.append(val)
+        if len(cleaned) >= MAX_SAVE_DIR_HISTORY:
+            break
+    return cleaned
+
+
+def record_save_dir_history(history: list[str], path: str) -> list[str]:
+    """指定パスを保存先履歴の先頭へ追加し、重複除去・上限トリムしたリストを返す。"""
+    val = path.strip()
+    items = [val, *history] if val else list(history)
+    return _sanitize_save_dir_history(items)
+
+
 @dataclass
 class AppSettings:
     save_dir: str = ""
+    save_dir_history: list[str] = field(default_factory=list)
+    save_target: str = SaveTarget.LOCAL.value
+    gdrive_folder_name: str = "AirCheck"
+    gdrive_keep_local: bool = False
     output_format: str = OutputFormat.M4A.value
     player_backend: str = PlayerBackend.AUTO.value
     radiko_email: str = ""
     ffmpeg_path: str = ""
     ffplay_path: str = ""
     vlc_path: str = ""
+    rclone_path: str = ""
     table_column_widths: dict[str, list[int]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.table_column_widths = _sanitize_column_widths(self.table_column_widths)
         if not self.save_dir:
             self.save_dir = str(default_save_dir())
+        self.save_dir_history = record_save_dir_history(
+            _sanitize_save_dir_history(self.save_dir_history),
+            self.save_dir,
+        )
+        if not self.gdrive_folder_name:
+            self.gdrive_folder_name = "AirCheck"
         if not self.ffmpeg_path:
             self.ffmpeg_path = _detect_binary("ffmpeg", ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"])
         if not self.ffplay_path:
@@ -115,10 +153,19 @@ class AppSettings:
                     "/opt/homebrew/bin/vlc",
                 ],
             )
+        if not self.rclone_path:
+            self.rclone_path = _detect_binary("rclone", ["/opt/homebrew/bin/rclone", "/usr/local/bin/rclone"])
 
     @property
     def save_path(self) -> Path:
         return Path(self.save_dir).expanduser()
+
+    @property
+    def save_target_enum(self) -> SaveTarget:
+        try:
+            return SaveTarget(self.save_target)
+        except ValueError:
+            return SaveTarget.LOCAL
 
     @property
     def format_enum(self) -> OutputFormat:
@@ -140,6 +187,7 @@ class ConfigStore:
         self.config_dir = config_dir or default_config_dir()
         self.settings_file = self.config_dir / "settings.json"
         self.favorites_file = self.config_dir / "favorites.json"
+        self.rclone_config_file = self.config_dir / "rclone.conf"
 
     def ensure_dir(self) -> None:
         self.config_dir.mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ radiko と NHK らじる★らじるを聴いたり録音（エアチェック�
 - [主な機能](#主な機能)
 - [必要環境](#必要環境)
 - [セットアップと起動](#セットアップと起動)
+- [録音一覧ファイル（Excel / Google スプレッドシート）](#録音一覧ファイルexcel--google-スプレッドシート)
 - [MCP サーバー（AI 連携）](#mcp-サーバーai-連携)
 - [ファイル一覧](#ファイル一覧)
 - [テスト](#テスト)
@@ -23,7 +24,8 @@ radiko と NHK らじる★らじるを聴いたり録音（エアチェック�
 - **radiko（ラジコ）**: エリア自動判定・47 都道府県エリア切替、全国 109 局の一覧（「全国」エリア）、日別番組表、ライブ聴取・録音、タイムフリー聴取・高速録音、プレミアム会員ログイン（エリアフリー対応）
 - **NHK らじる★らじる**: 8 エリア（札幌・仙台・東京・名古屋・大阪・広島・松山・福岡）の R1 / FM ライブ聴取・録音（ラジオ第 2 は 2026 年 3 月で放送終了のため非対応）、番組表、聴き逃し（新着・語学番組）一覧・エピソード聴取・高速録音
 - **高音質・高速録音**: VOD 番組（タイムフリー・聴き逃し）の HLS セグメント並列プリフェッチによる高速取得、無劣化 M4A（AAC ストリームコピー）および最高品質 MP3（320kbps）出力に対応
-- **デスクトップ GUI（PySide6）**: マイラジオ・ラジオ局を選ぶ・ラジオ局（番組表／聴き逃し）・設定の 4 タブ構成＋録音進捗ダイアログ＋ヘルプダイアログ
+- **録音一覧の自動生成・再構築マクロ**: 録音完了ごとに「一覧（すべて）」＋ラジオ局ごとのシートを新しい順で自動作成・更新（ローカル保存時は VBA マクロ＆実行ボタン付き Excel `.xlsm`、Google Drive 保存時は Google スプレッドシート＋Apps Script マクロ `.gs`）
+- **デスクトップ GUI（PySide6）**: マイラジオ・ラジオ局を選ぶ・ラジオ局（番組表／聴き逃し）・設定（ローカル保存／rclone 経由の Google Drive 直接アップロード）の 4 タブ構成＋録音進捗ダイアログ＋ヘルプダイアログ
 - **CLI（`aircheck <サブコマンド>`）**: ターミナルからの局一覧・番組表・再生・録音（引数なしの `aircheck` は GUI を起動）
 - **MCP サーバー（`aircheck mcp` / `aircheck-mcp`）**: Claude Desktop・Claude Code・Cursor などの AI クライアントから番組検索・お気に入り参照・再生・高速録音を実行可能
 
@@ -32,6 +34,7 @@ radiko と NHK らじる★らじるを聴いたり録音（エアチェック�
 - Python 3.12+ / `uv`
 - `ffmpeg` および `ffplay`（`brew install ffmpeg`）
 - （任意）`VLC` / `IINA` / `mpv`（外部プレイヤーを `VLC → IINA → mpv → ffplay` の順で自動検出して再生）
+- （任意）`rclone`（`brew install rclone` — Google Drive 直接アップロード機能を使う場合のみ）
 
 ## セットアップと起動
 
@@ -46,6 +49,23 @@ uv sync --extra dev
 ./run.sh --help
 ./run.sh stations --service radiru
 ```
+
+## 録音一覧ファイル（Excel / Google スプレッドシート）
+
+録音完了時、保存先フォルダ直下に「一覧（すべて）」＋ラジオ局ごとのシート（録音日時の新しい順）で構成された録音一覧ファイルが自動で作成・更新されます。手動でファイルを整理・削除したあとでも、一覧ファイル側からフォルダの現在内容で作り直せます。
+
+### ローカル保存時（マクロ付き Excel: `AirCheck_録音一覧.xlsm`）
+
+- フォルダ内容を再帰走査して全シートを作り直す VBA マクロ（`CatalogMacro.RebuildCatalog`、macOS / Windows 両対応）が組み込まれています。
+- 先頭シート（`一覧（すべて）`）右上の **「一覧を再構築」** ボタンを押すと、現在のフォルダ内容から一覧を再生成できます（初回は Excel で「マクロを有効にする」を選択してください）。
+
+### Google Drive 保存時（Google スプレッドシート + Apps Script）
+
+- Google Drive の指定フォルダ直下に、ネイティブの **Google スプレッドシート（`AirCheck_録音一覧`）** と、Google スプレッドシート用の Apps Script マクロ **`AirCheck_録音一覧_GAS.gs`** が自動で作成・更新されます。
+- **初回のみマクロ登録手順**:
+  1. Google Drive 上の `AirCheck_録音一覧` スプレッドシートを開く
+  2. 上部メニュー **「拡張機能」→「Apps Script」** を開き、同じフォルダの `AirCheck_録音一覧_GAS.gs` の内容を貼り付けて保存する
+  3. スプレッドシートを再読み込みすると、メニュー **「AirCheck」→「フォルダから一覧を再構築」** から Google Drive フォルダの現在内容で全シートを再構築できます（先頭シートに「挿入」→「図形描画」でボタンを配置し、`rebuildCatalog` を割り当てることも可能です）
 
 ## MCP サーバー（AI 連携）
 
@@ -82,12 +102,15 @@ stdio ベースの MCP サーバーを内蔵しています。AI クライアン
 │   ├── cli.py                            # CLI サブコマンド実装
 │   ├── mcp_server.py                     # JSON-RPC 2.0 over stdio MCP サーバー
 │   ├── core/
+│   │   ├── catalog.py                    # 録音一覧（Excel .xlsm / Google スプレッドシート用 .xlsx）作成・更新
+│   │   ├── vba_builder.py                # MS-OVBA (vbaProject.bin) およびボタン VML 生成
 │   │   ├── config.py                     # 設定・お気に入り永続化、keyring 連携
 │   │   ├── filename.py                   # 録音ファイル名のサニタイズ・重複回避
 │   │   ├── logging_setup.py              # ローテーション付きファイルログ設定
 │   │   ├── models.py                     # データモデル（Station / Program / RecordingJob 等）
 │   │   └── timeutil.py                   # JST 基準の現在時刻・日付ユーティリティ
 │   ├── services/
+│   │   ├── gdrive.py                     # rclone 経由の Google Drive 直接アップロード
 │   │   ├── radiko.py                     # radiko API クライアント（認証・局・番組表・TimeFree）
 │   │   └── radiru.py                     # NHK らじる★らじる API クライアント（ライブ・番組表・聴き逃し）
 │   ├── media/
@@ -114,12 +137,16 @@ stdio ベースの MCP サーバーを内蔵しています。AI クライアン
 │       ├── app_icon.png                  # アプリアイコン（PNG）
 │       ├── AppIcon.icns                  # macOS アプリアイコン（ICNS）
 │       ├── help_howto.md                 # ヘルプ：操作説明
-│       └── help_faq.md                   # ヘルプ：FAQ
+│       ├── help_faq.md                   # ヘルプ：FAQ
+│       ├── catalog_macro.bas             # 録音一覧 Excel 埋め込み用 VBA マクロ
+│       └── catalog_macro.gs              # 録音一覧 Google スプレッドシート用 Apps Script マクロ
 └── tests/
+    ├── test_catalog.py                   # 録音一覧（Excel マクロ・ボタン / Google シート / GAS）のテスト
     ├── test_cli_and_app.py               # CLI・アプリエントリポイントのテスト
     ├── test_config.py                    # 設定・ファイル名・モデル周りのテスト
     ├── test_e2e_live.py                  # 実ネットワーク接続ライブ E2E テスト（-m live）
     ├── test_e2e_offline.py               # オフライン E2E テスト
+    ├── test_gdrive.py                    # Google Drive（rclone / スプレッドシート / GAS）のテスト
     ├── test_gui.py                       # GUI タブ・ウィジェット・ダイアログのテスト
     ├── test_hardening.py                 # 堅牢性（ログ・JST・再接続・破損設定退避）テスト
     ├── test_hls_prefetch.py              # HLS 並列プリフェッチのテスト

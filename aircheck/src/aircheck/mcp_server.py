@@ -24,7 +24,7 @@ from aircheck.core.timeutil import today_jst
 from aircheck.media.player import RadioPlayer
 from aircheck.media.recorder import RadioRecorder
 from aircheck.services.radiko import RadikoClient
-from aircheck.services.radiru import RadiruClient
+from aircheck.services.radiru import RadiruClient, parse_ondemand_start_time
 
 logger = logging.getLogger(__name__)
 
@@ -556,17 +556,27 @@ class AirCheckMCPServer:
         if not stream_url.startswith(("http://", "https://")):
             raise ValueError("stream_url は http:// または https:// の URL を指定してください")
         title = self._require_str(args, "title")
-        series_title = str(args.get("series_title", "NHK聞き逃し")) or "NHK聞き逃し"
+        series_title = str(args.get("series_title", "")).strip()
+        station_name = "らじる★らじる 聴き逃しサービス"
+        full_title = (
+            f"{series_title} {title}"
+            if series_title and series_title != "NHK聞き逃し" and series_title not in title
+            else title
+        )
         fmt = OutputFormat(str(args.get("format", "m4a")))
         duration = int(args.get("duration_sec", 0))
         if duration < 0 or duration > MAX_DURATION_SEC:
             raise ValueError(f"duration_sec は 0〜{MAX_DURATION_SEC} の範囲で指定してください")
+        start_dt = parse_ondemand_start_time(
+            start_time_raw=str(args.get("start_time", "")),
+            onair_date=str(args.get("onair_date", "")),
+        )
         out_path = self._resolve_output_path(
-            args, station_name=series_title, title=title, fmt=fmt
+            args, station_name=station_name, title=full_title, fmt=fmt, timestamp=start_dt
         )
         job = self.recorder.start_recording(
-            title=title,
-            station_name=series_title,
+            title=full_title,
+            station_name=station_name,
             service=ServiceType.RADIRU_ONDEMAND,
             stream_url=stream_url,
             output_path=out_path,

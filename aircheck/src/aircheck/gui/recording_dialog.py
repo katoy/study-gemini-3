@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
@@ -27,6 +29,12 @@ def _parse_time_seconds(time_str: str) -> float | None:
         return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
     except ValueError:
         return None
+
+
+def _format_duration_hms(seconds: int) -> str:
+    h, rem = divmod(max(0, seconds), 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{s:02d}"
 
 
 class RecordingDialog(QDialog):
@@ -64,7 +72,7 @@ class RecordingDialog(QDialog):
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setFixedHeight(18)
         self.progress_bar.setTextVisible(False)
-        if job.is_timefree and job.duration_sec and job.duration_sec > 0:
+        if job.duration_sec and job.duration_sec > 0:
             self.progress_bar.setRange(0, 100)
             self.progress_bar.setValue(0)
         else:
@@ -98,17 +106,27 @@ class RecordingDialog(QDialog):
         if progress.status == RecordingStatus.RECORDING:
             time_str = progress.time or "00:00:00"
             speed_str = progress.speed or "-"
-            self.info_label.setText(f"時間 : {time_str} | 速度 : {speed_str}")
-            if self.job.is_timefree and self.job.duration_sec and self.job.duration_sec > 0:
+            if self.job.duration_sec and self.job.duration_sec > 0:
+                total_str = _format_duration_hms(self.job.duration_sec)
+                self.info_label.setText(f"{time_str.split('.')[0]} / {total_str} ({speed_str})")
                 sec = _parse_time_seconds(time_str)
                 if sec is not None:
                     pct = max(0, min(100, int((sec / self.job.duration_sec) * 100)))
                     self.progress_bar.setValue(pct)
+            else:
+                self.info_label.setText(f"時間 : {time_str} | 速度 : {speed_str}")
+        elif progress.status == RecordingStatus.UPLOADING:
+            self.progress_bar.setRange(0, 0)
+            self.info_label.setText("Google Drive にアップロード中...")
+            self.cancel_btn.setEnabled(False)
         elif progress.status == RecordingStatus.FINISHED:
+            self.cancel_btn.setEnabled(True)
             self._mark_done("録音を終了しました。")
         elif progress.status == RecordingStatus.CANCELED:
+            self.cancel_btn.setEnabled(True)
             self._mark_done("キャンセルされました")
         elif progress.status == RecordingStatus.ERROR:
+            self.cancel_btn.setEnabled(True)
             msg = progress.error_message or "録音できませんでした。"
             self._mark_done("録音できませんでした。")
             self.info_label.setToolTip(msg)
@@ -126,7 +144,11 @@ class RecordingDialog(QDialog):
         else:
             self.cancel_btn.setEnabled(False)
             self.info_label.setText("録音を終了しています...")
-            self.recorder.stop_recording(self.job.job_id)
+            threading.Thread(
+                target=self.recorder.stop_recording,
+                args=(self.job.job_id,),
+                daemon=True,
+            ).start()
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         if not self._finished:

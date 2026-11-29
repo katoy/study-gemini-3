@@ -6,7 +6,15 @@ from pathlib import Path
 from keyring.errors import KeyringError
 
 from aircheck.core import config as config_mod
-from aircheck.core.config import AppSettings, ConfigStore, _detect_binary, default_config_dir
+from aircheck.core.config import (
+    MAX_SAVE_DIR_HISTORY,
+    AppSettings,
+    ConfigStore,
+    _detect_binary,
+    _sanitize_save_dir_history,
+    default_config_dir,
+    record_save_dir_history,
+)
 from aircheck.core.filename import build_recording_path, sanitize_filename
 from aircheck.core.models import (
     OnDemandSeries,
@@ -27,14 +35,28 @@ def test_sanitize_filename():
 def test_build_recording_path_collision(tmp_path: Path):
     ts = datetime(2026, 11, 28, 12, 30, 0)
     p1 = build_recording_path(tmp_path, "TBSラジオ", "テスト番組", "m4a", timestamp=ts)
-    assert p1.name == "[TBSラジオ]_20261128123000_テスト番組.m4a"
+    assert p1.parent == tmp_path / "TBSラジオ"
+    assert p1.name == "[TBSラジオ]テスト番組_20261128123000.m4a"
+    p1.parent.mkdir(parents=True, exist_ok=True)
     p1.write_text("dummy", encoding="utf-8")
 
     p2 = build_recording_path(tmp_path, "TBSラジオ", "テスト番組", "m4a", timestamp=ts)
-    assert p2.name == "[TBSラジオ]_20261128123000_テスト番組_1.m4a"
+    assert p2.parent == tmp_path / "TBSラジオ"
+    assert p2.name == "[TBSラジオ]テスト番組_20261128123000_1.m4a"
 
     p_tf = build_recording_path(tmp_path, "TBSラジオ", "過去回", "mp3", timestamp=ts, is_timefree=True)
-    assert p_tf.name == "[TBSラジオ]_20261128123000_過去回(TimeFree).mp3"
+    assert p_tf.parent == tmp_path / "TBSラジオ"
+    assert p_tf.name == "[TBSラジオ]過去回(TimeFree)_20261128123000.mp3"
+
+    p_od = build_recording_path(
+        tmp_path,
+        "らじる★らじる 聴き逃しサービス",
+        "朗読・音風景 やなせたかし 第5回 晩年の詩",
+        "m4a",
+        timestamp=datetime(2025, 8, 15, 19, 25, 0),
+    )
+    assert p_od.parent == tmp_path / "らじる★らじる" / "聴き逃しサービス"
+    assert p_od.name == "[らじる★らじる 聴き逃しサービス]朗読・音風景 やなせたかし 第5回 晩年の詩_20250815192500.m4a"
 
 
 def test_config_store_settings_and_favorites(tmp_path: Path):
@@ -95,8 +117,16 @@ def test_config_edge_cases_and_keyring(tmp_path: Path, monkeypatch):
     assert _detect_binary("nope", [str(tmp_path / "missing")]) == "nope"
 
     # AppSettings invalid enum values & save_path
-    bad = AppSettings(save_dir=str(tmp_path), output_format="wav", player_backend="unknown")
+    bad = AppSettings(
+        save_dir=str(tmp_path),
+        save_target="invalid",
+        gdrive_folder_name="",
+        output_format="wav",
+        player_backend="unknown",
+    )
     assert bad.save_path == tmp_path
+    assert bad.save_target_enum.value == "local"
+    assert bad.gdrive_folder_name == "AirCheck"
     assert bad.format_enum == OutputFormat.M4A
     assert bad.player_enum == PlayerBackend.AUTO
 
@@ -143,3 +173,11 @@ def test_config_edge_cases_and_keyring(tmp_path: Path, monkeypatch):
     )
     assert prog.time_range_str == "08:00 - 09:00"
     assert OnDemandSeries(site_id="1", corner_site_id="", title="番組X").display_title == "番組X"
+
+    # save_dir_history sanitization & recording
+    assert _sanitize_save_dir_history("not-a-list") == []
+    assert _sanitize_save_dir_history([123, "", "  ", "/a", "/b", "/a"]) == ["/a", "/b"]
+    many = [f"/dir/{i}" for i in range(MAX_SAVE_DIR_HISTORY + 5)]
+    assert len(_sanitize_save_dir_history(many)) == MAX_SAVE_DIR_HISTORY
+    assert record_save_dir_history(["/a", "/b"], "/b") == ["/b", "/a"]
+    assert record_save_dir_history(["/a"], "  ") == ["/a"]

@@ -1,21 +1,37 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QRadioButton,
     QVBoxLayout,
     QWidget,
 )
 
 from aircheck import APP_DISPLAY_NAME, __version__
-from aircheck.core.config import AppSettings
+from aircheck.core.config import AppSettings, default_save_dir, record_save_dir_history
+from aircheck.core.models import SaveTarget
 from aircheck.gui.widgets.mac_controls import SectionHeader
 from aircheck.gui.widgets.path_bar import MacPathBar
+
+
+def _existing_dialog_start_dir(path_str: str) -> str:
+    """フォルダ選択ダイアログの初期位置として存在する最寄りの親ディレクトリを返す。"""
+    p = Path(path_str).expanduser()
+    for candidate in (p, *p.parents):
+        if candidate.is_dir():
+            return str(candidate)
+    return str(Path.home())  # pragma: no cover
 
 
 class SettingsTab(QWidget):
@@ -23,20 +39,47 @@ class SettingsTab(QWidget):
 
     settings_saved = Signal(object, str)  # (AppSettings, radiko_password)
     radiko_login_test_requested = Signal(str, str)  # (email, password)
+    gdrive_auth_requested = Signal()
+    gdrive_disconnect_requested = Signal()
 
-    def __init__(self, settings: AppSettings, radiko_password: str = "", parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        settings: AppSettings,
+        radiko_password: str = "",
+        parent: QWidget | None = None,
+        gdrive_connected: bool = False,
+    ) -> None:
         super().__init__(parent)
         self._settings = settings
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 12, 10, 12)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
         # Section 1: ファイル保存場所
         layout.addWidget(SectionHeader("ファイル保存場所", bold=False, font_size=13))
 
+        target_row = QHBoxLayout()
+        target_row.setContentsMargins(16, 2, 0, 2)
+        target_row.setSpacing(16)
+
+        self.rb_local = QRadioButton("ローカルフォルダ", self)
+        self.rb_gdrive = QRadioButton("Google Drive（直接アップロード）", self)
+        self.target_group = QButtonGroup(self)
+        self.target_group.addButton(self.rb_local)
+        self.target_group.addButton(self.rb_gdrive)
+        if settings.save_target_enum == SaveTarget.GDRIVE:
+            self.rb_gdrive.setChecked(True)
+        else:
+            self.rb_local.setChecked(True)
+        self.rb_local.toggled.connect(self._on_target_toggled)
+        target_row.addWidget(self.rb_local)
+        target_row.addWidget(self.rb_gdrive)
+        target_row.addStretch()
+        layout.addLayout(target_row)
+
         save_row = QHBoxLayout()
-        save_row.setContentsMargins(16, 4, 0, 26)
+        save_row.setContentsMargins(16, 2, 0, 2)
         save_row.setSpacing(10)
 
         self.change_dir_btn = QPushButton("変更")
@@ -47,6 +90,81 @@ class SettingsTab(QWidget):
         self.path_bar = MacPathBar(settings.save_dir, self)
         save_row.addWidget(self.path_bar, stretch=1)
         layout.addLayout(save_row)
+
+        path_text_row = QHBoxLayout()
+        path_text_row.setContentsMargins(16, 0, 0, 2)
+        path_text_row.setSpacing(8)
+
+        path_lbl = QLabel("現在のパス")
+        path_lbl.setFixedWidth(96)
+        path_text_row.addWidget(path_lbl)
+
+        self.save_path_edit = QLineEdit(settings.save_dir, self)
+        self.save_path_edit.setReadOnly(True)
+        self.save_path_edit.setToolTip(settings.save_dir)
+        path_text_row.addWidget(self.save_path_edit, stretch=1)
+
+        self.reset_dir_btn = QPushButton("既定に戻す", self)
+        self.reset_dir_btn.setFixedWidth(84)
+        self.reset_dir_btn.clicked.connect(self._reset_default_save_dir)
+        path_text_row.addWidget(self.reset_dir_btn)
+        layout.addLayout(path_text_row)
+
+        history_row = QHBoxLayout()
+        history_row.setContentsMargins(16, 0, 0, 6)
+        history_row.setSpacing(8)
+
+        history_lbl = QLabel("保存先履歴")
+        history_lbl.setFixedWidth(96)
+        history_row.addWidget(history_lbl)
+
+        self.save_history_combo = QComboBox(self)
+        self.save_history_combo.setMinimumWidth(260)
+        self._save_dir_history = list(settings.save_dir_history)
+        self._refresh_save_history_combo(settings.save_dir)
+        self.save_history_combo.currentIndexChanged.connect(self._on_save_history_selected)
+        history_row.addWidget(self.save_history_combo, stretch=1)
+        layout.addLayout(history_row)
+
+        # Google Drive 直接アップロード設定（rclone 連携: ボタン 1 回でブラウザログイン）
+        folder_row = QHBoxLayout()
+        folder_row.setContentsMargins(16, 2, 0, 0)
+        folder_row.setSpacing(8)
+
+        folder_lbl = QLabel("Drive フォルダ")
+        folder_lbl.setFixedWidth(96)
+        folder_row.addWidget(folder_lbl)
+
+        self.gdrive_folder_edit = QLineEdit(settings.gdrive_folder_name, self)
+        self.gdrive_folder_edit.setFixedWidth(180)
+        self.gdrive_folder_edit.setPlaceholderText("AirCheck")
+        self.gdrive_folder_edit.editingFinished.connect(self._emit_settings_saved)
+        folder_row.addWidget(self.gdrive_folder_edit)
+
+        self.gdrive_auth_btn = QPushButton("Google Drive に接続", self)
+        self.gdrive_auth_btn.clicked.connect(self._on_gdrive_auth_clicked)
+        folder_row.addWidget(self.gdrive_auth_btn)
+
+        self.gdrive_disconnect_btn = QPushButton("解除", self)
+        self.gdrive_disconnect_btn.setFixedWidth(56)
+        self.gdrive_disconnect_btn.clicked.connect(self._on_gdrive_disconnect_clicked)
+        folder_row.addWidget(self.gdrive_disconnect_btn)
+
+        self.gdrive_status_label = QLabel("", self)
+        folder_row.addWidget(self.gdrive_status_label)
+        folder_row.addStretch()
+        layout.addLayout(folder_row)
+
+        keep_row = QHBoxLayout()
+        keep_row.setContentsMargins(120, 0, 0, 14)
+        self.gdrive_keep_local_cb = QCheckBox("アップロード後にローカルの録音ファイルも残す", self)
+        self.gdrive_keep_local_cb.setChecked(settings.gdrive_keep_local)
+        self.gdrive_keep_local_cb.toggled.connect(lambda _checked: self._emit_settings_saved())
+        keep_row.addWidget(self.gdrive_keep_local_cb)
+        keep_row.addStretch()
+        layout.addLayout(keep_row)
+
+        self.set_gdrive_connected(gdrive_connected)
 
         # Section 2: バージョン
         layout.addWidget(SectionHeader(f"{APP_DISPLAY_NAME} バージョン", bold=False, font_size=13))
@@ -66,7 +184,7 @@ class SettingsTab(QWidget):
         layout.addLayout(ver_row)
 
         self.version_status_label = QLabel("")
-        self.version_status_label.setContentsMargins(22, 0, 0, 28)
+        self.version_status_label.setContentsMargins(22, 0, 0, 18)
         layout.addWidget(self.version_status_label)
 
         # Section 3: ラジコプレミアムサービス会員設定
@@ -111,22 +229,98 @@ class SettingsTab(QWidget):
     def set_version_message(self, message: str) -> None:
         self.version_status_label.setText(message)
 
-    def _browse_save_dir(self) -> None:
-        chosen = QFileDialog.getExistingDirectory(self, "保存先選択", self.path_bar.path())
-        if not chosen:
-            return
-        self.path_bar.set_path(chosen)
+    def set_gdrive_connected(self, connected: bool) -> None:
+        if connected:
+            self.gdrive_status_label.setText("接続済み")
+            self.gdrive_status_label.setStyleSheet("color: #2e7d32; font-size: 12px;")
+        else:
+            self.gdrive_status_label.setText("未接続")
+            self.gdrive_status_label.setStyleSheet("color: palette(mid); font-size: 12px;")
+        self.gdrive_disconnect_btn.setEnabled(connected)
+
+    def _on_target_toggled(self, _checked: bool) -> None:
         self._emit_settings_saved()
 
+    def _refresh_save_history_combo(self, current_path: str) -> None:
+        default_dir = str(default_save_dir())
+        entries = list(self._save_dir_history)
+        if default_dir not in entries:
+            entries.append(default_dir)
+
+        self.save_history_combo.blockSignals(True)
+        self.save_history_combo.clear()
+        selected_idx = 0
+        for idx, path_str in enumerate(entries):
+            label = f"{path_str}（デフォルト）" if path_str == default_dir else path_str
+            self.save_history_combo.addItem(label, path_str)
+            if path_str == current_path:
+                selected_idx = idx
+        self.save_history_combo.setCurrentIndex(selected_idx)
+        self.save_history_combo.blockSignals(False)
+
+    def _apply_save_dir(self, new_dir: str) -> None:
+        cleaned = new_dir.strip()
+        if not cleaned:
+            return
+        self._save_dir_history = record_save_dir_history(self._save_dir_history, cleaned)
+        self.path_bar.set_path(cleaned)
+        self.save_path_edit.setText(cleaned)
+        self.save_path_edit.setToolTip(cleaned)
+        self._refresh_save_history_combo(cleaned)
+        self._emit_settings_saved()
+
+    def _on_save_history_selected(self, index: int) -> None:
+        chosen = self.save_history_combo.itemData(index)
+        if isinstance(chosen, str) and chosen and chosen != self.path_bar.path():
+            self._apply_save_dir(chosen)
+
+    def _reset_default_save_dir(self) -> None:
+        self._apply_save_dir(str(default_save_dir()))
+
+    def _browse_save_dir(self) -> None:
+        start_dir = _existing_dialog_start_dir(self.path_bar.path())
+        chosen = QFileDialog.getExistingDirectory(self, "保存先選択", start_dir)
+        if not chosen:
+            return
+        self._apply_save_dir(chosen)
+
+    def _on_gdrive_auth_clicked(self) -> None:
+        self._emit_settings_saved()
+        self.gdrive_auth_requested.emit()
+
+    def _on_gdrive_disconnect_clicked(self) -> None:
+        self.gdrive_disconnect_requested.emit()
+
+    def show_gdrive_auth_result(self, ok: bool, detail: str = "") -> None:
+        self.set_gdrive_connected(ok)
+        if ok:
+            QMessageBox.information(
+                self,
+                "Google Drive に接続しました",
+                "録音完了後、指定した Google Drive フォルダへ自動的にアップロードされます。",
+            )
+        else:
+            QMessageBox.warning(
+                self,
+                "Google Drive に接続できませんでした",
+                detail or "Google Drive へのログインを完了できませんでした。",
+            )
+
     def _build_settings(self) -> AppSettings:
+        target = SaveTarget.GDRIVE.value if self.rb_gdrive.isChecked() else SaveTarget.LOCAL.value
         return AppSettings(
             save_dir=self.path_bar.path().strip(),
+            save_dir_history=list(self._save_dir_history),
+            save_target=target,
+            gdrive_folder_name=self.gdrive_folder_edit.text().strip() or "AirCheck",
+            gdrive_keep_local=self.gdrive_keep_local_cb.isChecked(),
             output_format=self._settings.output_format,
             player_backend=self._settings.player_backend,
             radiko_email=self.email_edit.text().strip(),
             ffmpeg_path=self._settings.ffmpeg_path,
             ffplay_path=self._settings.ffplay_path,
             vlc_path=self._settings.vlc_path,
+            rclone_path=self._settings.rclone_path,
             table_column_widths=dict(self._settings.table_column_widths),
         )
 

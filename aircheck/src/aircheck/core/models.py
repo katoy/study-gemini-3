@@ -28,9 +28,15 @@ class PlayerBackend(StrEnum):
     FFPLAY = "ffplay"
 
 
+class SaveTarget(StrEnum):
+    LOCAL = "local"
+    GDRIVE = "gdrive"
+
+
 class RecordingStatus(StrEnum):
     PENDING = "pending"
     RECORDING = "recording"
+    UPLOADING = "uploading"
     FINISHED = "finished"
     CANCELED = "canceled"
     ERROR = "error"
@@ -142,6 +148,7 @@ class OnDemandEpisode:
     onair_date: str = ""
     closing_date: str = ""
     duration_sec: int = 0
+    start_time: datetime | None = None
 
 
 @dataclass(slots=True)

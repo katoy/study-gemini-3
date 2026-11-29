@@ -29,10 +29,12 @@ from aircheck.services.radiko import RadikoClient, RadikoError
 def test_filename_security_sanitization(tmp_path: Path):
     # 制御文字・ヌルバイトを除去する
     assert sanitize_filename("番組\x00名\x1fテスト") == "番組_名_テスト"
-    # 拡張子からのパストラバーサルを防止する
+    # 拡張子・局名からのパストラバーサルを防止する
     out = build_recording_path(tmp_path, "TBS", "番組", "../../evil.sh", timestamp=datetime(2026, 11, 28, 10, 0))
-    assert out.parent == tmp_path
+    assert out.parent == tmp_path / "TBS"
     assert out.suffix == ".evilsh"
+    out_trav = build_recording_path(tmp_path, "../../evil", "番組", "m4a", timestamp=datetime(2026, 11, 28, 10, 0))
+    assert out_trav.parent.parent == tmp_path
     out_empty = build_recording_path(tmp_path, "TBS", "番組", "...", timestamp=datetime(2026, 11, 28, 10, 0))
     assert out_empty.suffix == ".m4a"
 

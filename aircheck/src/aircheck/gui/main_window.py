@@ -15,16 +15,19 @@ from PySide6.QtWidgets import (
 )
 
 from aircheck import APP_DISPLAY_NAME, __version__
+from aircheck.core.catalog import probe_audio_duration, update_local_catalog
 from aircheck.core.config import AppSettings, ConfigStore
-from aircheck.core.filename import build_recording_path
+from aircheck.core.filename import build_recording_path, station_subfolder_rel
 from aircheck.core.models import (
     AreaInfo,
     OnDemandEpisode,
     OnDemandSeries,
     Program,
+    SaveTarget,
     ServiceType,
     Station,
 )
+from aircheck.core.timeutil import now_jst
 from aircheck.gui.help_dialog import HelpDialog
 from aircheck.gui.recording_dialog import RecordingDialog
 from aircheck.gui.tabs.my_radio_tab import MyRadioTab
@@ -35,6 +38,7 @@ from aircheck.gui.widgets.image_cache import ImageLoader
 from aircheck.gui.workers import FunctionWorker
 from aircheck.media.player import RadioPlayer
 from aircheck.media.recorder import RadioRecorder
+from aircheck.services.gdrive import GoogleDriveClient
 from aircheck.services.radiko import RadikoClient
 from aircheck.services.radiru import NHK_BRAND_LOGO, NHK_GOGAKU_LOGO, RadiruClient
 
@@ -163,7 +167,12 @@ class MainWindow(QMainWindow):
         self.search_tab = SearchStationTab(image_loader=self.image_loader, parent=self)
         self.detail_tab = StationDetailTab(image_loader=self.image_loader, parent=self)
         self.detail_tab.apply_column_widths(self.settings.table_column_widths)
-        self.settings_tab = SettingsTab(self.settings, self.radiko_password, parent=self)
+        self.settings_tab = SettingsTab(
+            self.settings,
+            self.radiko_password,
+            parent=self,
+            gdrive_connected=self._make_gdrive_client().is_connected(),
+        )
 
         self.tabs.addTab(self.my_radio_tab, "マイラジオ")
         self.tabs.addTab(self.search_tab, "ラジオ局を選ぶ")
@@ -193,6 +202,8 @@ class MainWindow(QMainWindow):
 
         self.settings_tab.settings_saved.connect(self._on_settings_saved)
         self.settings_tab.radiko_login_test_requested.connect(self._test_radiko_login)
+        self.settings_tab.gdrive_auth_requested.connect(self._connect_gdrive)
+        self.settings_tab.gdrive_disconnect_requested.connect(self._disconnect_gdrive)
 
     def _run_async(self, fn, on_success, on_error=None) -> None:
         worker = FunctionWorker(fn)
@@ -413,6 +424,29 @@ class MainWindow(QMainWindow):
             if dlg_holder:
                 dlg_holder[0].handle_progress_from_thread(progress)
 
+        post_upload = None
+        on_recorded = None
+        if self.settings.save_target_enum == SaveTarget.GDRIVE:
+            if not self._make_gdrive_client().is_connected():
+                QMessageBox.warning(
+                    self,
+                    "Google Drive 未接続",
+                    "Google Drive へ直接アップロードするには、設定タブの「Google Drive に接続」ボタンからログインしてください。",
+                )
+                return
+
+            def _do_gdrive_upload(path: Path) -> None:
+                self._upload_recording_to_gdrive(path, station_name=station_name)
+
+            post_upload = _do_gdrive_upload
+        else:
+            save_root = self.settings.save_path
+
+            def _do_local_catalog(_path: Path) -> None:
+                update_local_catalog(save_root)
+
+            on_recorded = _do_local_catalog
+
         try:
             job = self.recorder.start_recording(
                 title=title,
@@ -425,6 +459,8 @@ class MainWindow(QMainWindow):
                 duration_sec=duration_sec,
                 is_timefree=is_timefree,
                 on_progress=_forward_progress,
+                post_upload=post_upload,
+                on_recorded=on_recorded,
             )
         except Exception as exc:
             logger.exception("録音の開始に失敗しました")
@@ -456,6 +492,7 @@ class MainWindow(QMainWindow):
 
     def _record_program(self, station: Station, program: Program) -> None:
         if program.is_on_air:
+            remaining = max(1, int((program.end_time - now_jst()).total_seconds()))
             self._resolve_live_stream(
                 station,
                 lambda url, headers: self._start_recording_job(
@@ -465,6 +502,7 @@ class MainWindow(QMainWindow):
                     stream_url=url,
                     headers=headers,
                     timestamp=program.start_time,
+                    duration_sec=remaining,
                 ),
             )
             return
@@ -488,11 +526,19 @@ class MainWindow(QMainWindow):
             )
 
     def _record_ondemand_episode(self, ep: OnDemandEpisode) -> None:
+        current_station = self.detail_tab._station
+        is_gogaku = current_station is not None and current_station.service == ServiceType.RADIRU_GOGAKU
+        station_name = "NHKゴガク(聴き逃し)" if is_gogaku else "らじる★らじる 聴き逃しサービス"
+        service = ServiceType.RADIRU_GOGAKU if is_gogaku else ServiceType.RADIRU_ONDEMAND
+        title = ep.episode_title
+        if ep.series_title and ep.series_title not in title:
+            title = f"{ep.series_title} {title}"
         self._start_recording_job(
-            title=ep.episode_title,
-            station_name=ep.series_title or "NHK聞き逃し",
-            service=ServiceType.RADIRU_ONDEMAND,
+            title=title,
+            station_name=station_name,
+            service=service,
             stream_url=ep.stream_url,
+            timestamp=ep.start_time,
             duration_sec=ep.duration_sec or None,
         )
 
@@ -524,6 +570,45 @@ class MainWindow(QMainWindow):
             lambda ok: self.settings_tab.show_login_result(ok),
             lambda err: self.settings_tab.show_login_result(False, detail=err),
         )
+
+    def _make_gdrive_client(self) -> GoogleDriveClient:
+        return GoogleDriveClient(
+            config_path=self.store.rclone_config_file,
+            rclone_path=self.settings.rclone_path,
+        )
+
+    def _connect_gdrive(self) -> None:
+        self._run_async(
+            lambda: self._make_gdrive_client().connect(),
+            lambda _res: self.settings_tab.show_gdrive_auth_result(True),
+            lambda err: self.settings_tab.show_gdrive_auth_result(False, detail=err),
+        )
+
+    def _disconnect_gdrive(self) -> None:
+        self._make_gdrive_client().disconnect()
+        self.settings_tab.set_gdrive_connected(False)
+
+    def _upload_recording_to_gdrive(self, file_path: Path, *, station_name: str = "") -> None:
+        subfolder = station_subfolder_rel(station_name) if station_name else ""
+        dur = probe_audio_duration(file_path)
+        client = self._make_gdrive_client()
+        client.upload_file(
+            file_path,
+            folder_name=self.settings.gdrive_folder_name,
+            subfolder=subfolder,
+        )
+        if dur is not None:
+            rel_key = f"{subfolder}/{file_path.name}" if subfolder else file_path.name
+            client.update_catalog(
+                folder_name=self.settings.gdrive_folder_name,
+                known_durations={rel_key: dur},
+            )
+        else:
+            client.update_catalog(folder_name=self.settings.gdrive_folder_name)
+        if not self.settings.gdrive_keep_local:
+            file_path.unlink(missing_ok=True)
+        else:
+            update_local_catalog(self.settings.save_path)
 
     def _show_help(self, title: str, markdown_path: Path) -> None:
         dlg = HelpDialog(title, markdown_path, self)

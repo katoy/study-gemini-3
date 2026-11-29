@@ -255,8 +255,16 @@ def test_gui_recording_dialog_all_branches(tmp_path: Path):
     dlg_live = RecordingDialog(rec, live_job)
     dlg_live.handle_progress_from_thread(RecordingProgress("other-id", RecordingStatus.RECORDING))
     app.processEvents()
-    dlg_live._on_cancel_or_close()  # stops live job
+    dlg_live._on_cancel_or_close()  # stops live job asynchronously
+    import time as _time
+
+    for _ in range(50):
+        if "live-1" in stopped:
+            break
+        _time.sleep(0.01)
     assert "live-1" in stopped
+    dlg_live._apply_progress(RecordingProgress("live-1", RecordingStatus.RECORDING, time="00:00:05.00", speed="1.0x"))
+    assert "時間 : 00:00:05.00" in dlg_live.info_label.text()
     dlg_live._apply_progress(RecordingProgress("live-1", RecordingStatus.CANCELED))
     assert dlg_live.info_label.text() == "キャンセルされました"
     dlg_live._on_cancel_or_close()  # closes after finished
@@ -293,6 +301,9 @@ def test_gui_recording_dialog_all_branches(tmp_path: Path):
         RecordingProgress("tf-1", RecordingStatus.RECORDING, time="00:00:50.00", speed="2.0x")
     )
     assert dlg_tf.progress_bar.value() == 50
+    dlg_tf._apply_progress(RecordingProgress("tf-1", RecordingStatus.UPLOADING))
+    assert "アップロード中" in dlg_tf.info_label.text()
+    assert dlg_tf.cancel_btn.isEnabled() is False
     dlg_tf._apply_progress(RecordingProgress("tf-1", RecordingStatus.FINISHED))
     assert dlg_tf.info_label.text() == "録音を終了しました。"
     dlg_tf.close()
@@ -469,6 +480,11 @@ def test_gui_tabs_and_mainwindow_full_flows(tmp_path: Path, monkeypatch):
     win.detail_tab._on_series_row_clicked(0, 0)
     win._play_ondemand_episode(od_ep)
     win._record_ondemand_episode(od_ep)
+    assert win._recording_dialogs[-1].job.station_name == "らじる★らじる 聴き逃しサービス"
+    assert win._recording_dialogs[-1].job.output_path.parent == (
+        win.settings.save_path / "らじる★らじる" / "聴き逃しサービス"
+    )
+    assert "英会話" in win._recording_dialogs[-1].job.title
 
     # Play error & Record error branches
     monkeypatch.setattr(win.player, "play", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("no vlc")))
@@ -769,5 +785,189 @@ def test_station_detail_scrolls_to_on_air_and_shows_radiru_note(tmp_path: Path, 
         assert detail.open_ondemand_btn.isHidden() is True
     finally:
         win.close()
+
+
+def test_settings_tab_shows_current_save_path_and_browses_parent(tmp_path: Path, monkeypatch):
+    from aircheck.gui.tabs.settings_tab import SettingsTab
+
+    QApplication.instance() or QApplication([])
+
+    parent_dir = tmp_path / "GoogleDrive" / "マイドライブ"
+    parent_dir.mkdir(parents=True)
+    missing_sub = parent_dir / "AirCheck"
+
+    tab = SettingsTab(AppSettings(save_dir=str(missing_sub)))
+    assert tab.save_path_edit.isReadOnly() is True
+    assert tab.save_path_edit.text() == str(missing_sub)
+
+    seen_start_dirs: list[str] = []
+    chosen_dir = parent_dir / "Radio"
+    chosen_dir.mkdir()
+
+    def _fake_get_dir(_parent, _title, start_dir):
+        seen_start_dirs.append(start_dir)
+        return str(chosen_dir)
+
+    saved: list[AppSettings] = []
+    tab.settings_saved.connect(lambda s, _pw: saved.append(s))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", _fake_get_dir)
+    tab._browse_save_dir()
+
+    # 未作成サブディレクトリが設定されているときは存在する親フォルダを初期位置にする
+    assert seen_start_dirs == [str(parent_dir)]
+    assert tab.path_bar.path() == str(chosen_dir)
+    assert tab.save_path_edit.text() == str(chosen_dir)
+    assert saved and saved[-1].save_dir == str(chosen_dir)
+    assert saved[-1].save_dir_history[:2] == [str(chosen_dir), str(missing_sub)]
+
+    # 空パスは無視される
+    tab._apply_save_dir("   ")
+    assert tab.path_bar.path() == str(chosen_dir)
+
+    # 履歴コンボボックスから過去の保存先に戻せる
+    idx_prev = tab.save_history_combo.findData(str(missing_sub))
+    assert idx_prev >= 0
+    tab.save_history_combo.setCurrentIndex(idx_prev)
+    assert tab.path_bar.path() == str(missing_sub)
+    assert tab.save_path_edit.text() == str(missing_sub)
+
+    # 「既定に戻す」ボタンでデフォルト保存先に戻る
+    from aircheck.core.config import default_save_dir
+
+    tab.reset_dir_btn.click()
+    assert tab.path_bar.path() == str(default_save_dir())
+    assert tab.save_path_edit.text() == str(default_save_dir())
+    assert "（デフォルト）" in tab.save_history_combo.currentText()
+    tab.close()
+
+
+def test_settings_tab_and_mainwindow_gdrive_oauth_flows(tmp_path: Path, monkeypatch):
+    from aircheck.core.models import SaveTarget
+    from aircheck.gui.tabs.settings_tab import SettingsTab
+
+    QApplication.instance() or QApplication([])
+
+    store = ConfigStore(config_dir=tmp_path)
+    store.save_settings(AppSettings(save_dir=str(tmp_path / "recs")))
+    monkeypatch.setattr(store, "get_radiko_password", lambda _e: "")
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: None)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **kw: None)
+
+    # SettingsTab: GDRIVE 初期選択・チェックボックス・トグル
+    tab = SettingsTab(
+        AppSettings(save_dir=str(tmp_path), save_target=SaveTarget.GDRIVE.value),
+        gdrive_connected=True,
+    )
+    assert tab.rb_gdrive.isChecked() is True
+    assert tab.gdrive_status_label.text() == "接続済み"
+    tab.rb_local.setChecked(True)
+    tab.rb_gdrive.setChecked(True)
+    tab.gdrive_keep_local_cb.setChecked(True)
+    tab.close()
+
+    # MainWindow: Google Drive 接続・未接続チェック・アップロード・解除・エラー
+    state = {"connected": False, "fail_connect": False}
+    uploaded_dests: list[tuple[str, str, str]] = []
+
+    class FakeGDrive:
+        def __init__(self, *, config_path: Path, rclone_path: str = ""):
+            pass
+
+        def is_connected(self) -> bool:
+            return state["connected"]
+
+        def connect(self) -> None:
+            if state["fail_connect"]:
+                raise RuntimeError("brew install rclone")
+            state["connected"] = True
+
+        def disconnect(self) -> None:
+            state["connected"] = False
+
+        def upload_file(self, file_path: Path, *, folder_name: str = "AirCheck", subfolder: str = "") -> str:
+            uploaded_dests.append((folder_name, subfolder, file_path.name))
+            return f"aircheck_gdrive:{folder_name}/{subfolder}/{file_path.name}"
+
+        def update_catalog(self, *, folder_name: str = "AirCheck") -> str:
+            uploaded_dests.append((folder_name, "", "AirCheck_録音一覧.xlsm"))
+            return f"aircheck_gdrive:{folder_name}/AirCheck_録音一覧.xlsm"
+
+    monkeypatch.setattr(mw_mod, "GoogleDriveClient", FakeGDrive)
+    win = MainWindow(config_store=store, auto_load=False)
+
+    class SyncPool:
+        def start(self, worker):
+            worker.run()
+
+    win.thread_pool = SyncPool()
+    win.settings_tab.rb_gdrive.setChecked(True)
+
+    # 未接続の状態で録音開始すると警告で中断される
+    started: list[object] = []
+    monkeypatch.setattr(win.recorder, "start_recording", lambda **kw: started.append(kw))
+    win._start_recording_job(title="T", station_name="S", service=ServiceType.RADIKO, stream_url="https://x")
+    assert started == []
+
+    # 接続成功
+    win.settings_tab._on_gdrive_auth_clicked()
+    assert state["connected"] is True
+    assert win.settings_tab.gdrive_status_label.text() == "接続済み"
+
+    # 接続済みで録音開始すると post_upload が渡される
+    def _fake_rec(**kw):
+        started.append(kw)
+        return RecordingJob(
+            job_id="g1",
+            title=kw["title"],
+            station_name=kw["station_name"],
+            service=kw["service"],
+            stream_url=kw["stream_url"],
+            output_path=kw["output_path"],
+        )
+
+    monkeypatch.setattr(win.recorder, "start_recording", _fake_rec)
+    win._start_recording_job(title="T", station_name="S", service=ServiceType.RADIKO, stream_url="https://x")
+    assert len(started) == 1
+    assert started[0]["post_upload"] is not None
+
+    # _upload_recording_to_gdrive: keep_local=False でローカル削除 / True で保持 & 局別サブフォルダ＋Excel一覧更新
+    audio = tmp_path / "rec.m4a"
+    audio.write_bytes(b"data")
+    win.settings.gdrive_keep_local = False
+    started[0]["post_upload"](audio)
+    assert not audio.exists()
+    assert uploaded_dests[-2:] == [
+        ("AirCheck", "S", "rec.m4a"),
+        ("AirCheck", "", "AirCheck_録音一覧.xlsm"),
+    ]
+
+    audio.write_bytes(b"data")
+    win.settings.gdrive_keep_local = True
+    win._upload_recording_to_gdrive(audio, station_name="TBSラジオ")
+    assert audio.exists()
+    assert uploaded_dests[-2:] == [
+        ("AirCheck", "TBSラジオ", "rec.m4a"),
+        ("AirCheck", "", "AirCheck_録音一覧.xlsm"),
+    ]
+    assert (win.settings.save_path / "AirCheck_録音一覧.xlsm").is_file()
+
+    # ローカル録音時は on_recorded でローカル Excel 一覧が更新される
+    win.settings_tab.rb_local.setChecked(True)
+    started.clear()
+    win._start_recording_job(title="LocalT", station_name="TBS", service=ServiceType.RADIKO, stream_url="https://x")
+    assert started and started[0]["on_recorded"] is not None
+    started[0]["on_recorded"](audio)
+    assert (win.settings.save_path / "AirCheck_録音一覧.xlsm").is_file()
+
+    # 接続解除
+    win.settings_tab._on_gdrive_disconnect_clicked()
+    assert state["connected"] is False
+    assert win.settings_tab.gdrive_status_label.text() == "未接続"
+
+    # 接続失敗
+    state["fail_connect"] = True
+    win.settings_tab._on_gdrive_auth_clicked()
+    assert win.settings_tab.gdrive_status_label.text() == "未接続"
+    win.close()
 
 
