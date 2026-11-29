@@ -7,12 +7,15 @@ Google Cloud Console での OAuth JSON 作成や Google Drive デスクトップ
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from aircheck.core.catalog import (
     AUDIO_EXTENSIONS,
@@ -25,13 +28,33 @@ from aircheck.core.catalog import (
     write_catalog_workbook_xlsx,
 )
 
+logger = logging.getLogger(__name__)
+
 RCLONE_REMOTE_NAME = "aircheck_gdrive"
 CONNECT_TIMEOUT_SEC = 180.0
 UPLOAD_TIMEOUT_SEC = 600.0
+MAX_REMOTE_DURATION_PROBES = 50
+REMOTE_PROBE_DELAY_SEC = 0.1
+_REMOTE_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
 
 
 class GDriveError(RuntimeError):
     """Google Drive 接続・アップロード時のエラー。"""
+
+
+def validate_gdrive_folder_path(raw: str, *, allow_empty: bool = False) -> str:
+    """Google Drive フォルダ／サブフォルダ名を検証し、危険なパス表現を拒否する。"""
+    cleaned = (raw or "").strip().strip("/")
+    if not cleaned:
+        if allow_empty:
+            return ""
+        return "AirCheck"
+    if ":" in cleaned or "\\" in cleaned or any(ord(ch) < 32 for ch in cleaned):
+        raise ValueError(f"Google Drive フォルダ名に使用できない文字が含まれています: {raw!r}")
+    parts = [p for p in PurePosixPath(cleaned).parts if p not in ("", "/")]
+    if not parts or any(p in (".", "..") or p.startswith("-") for p in parts):
+        raise ValueError(f"不正な Google Drive フォルダパスです: {raw!r}")
+    return "/".join(parts)
 
 
 def resolve_rclone_path(configured: str = "") -> str | None:
@@ -57,6 +80,8 @@ class GoogleDriveClient:
         rclone_path: str = "",
         remote_name: str = RCLONE_REMOTE_NAME,
     ) -> None:
+        if not _REMOTE_NAME_RE.fullmatch(remote_name):
+            raise ValueError(f"不正な rclone リモート名です: {remote_name!r}")
         self.config_path = config_path
         self.rclone_path = rclone_path
         self.remote_name = remote_name
@@ -82,13 +107,21 @@ class GoogleDriveClient:
     def connect(self, *, timeout_sec: float = CONNECT_TIMEOUT_SEC) -> None:
         """ブラウザを開いて Google Drive へ OAuth ログインし、認証情報を保存する。"""
         rclone = self._require_rclone()
-        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        self.config_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            os.chmod(self.config_path.parent, 0o700)
+        except OSError:
+            pass
+        if not self.config_path.exists():
+            fd = os.open(self.config_path, os.O_CREAT | os.O_WRONLY, 0o600)
+            os.close(fd)
         cmd = [
             rclone,
             "--config",
             str(self.config_path),
             "config",
             "create",
+            "--",
             self.remote_name,
             "drive",
             "scope=drive.file",
@@ -106,12 +139,16 @@ class GoogleDriveClient:
             raise GDriveError("Google Drive のログインがタイムアウトしました。") from exc
         except OSError as exc:
             raise GDriveError(f"rclone の起動に失敗しました: {exc}") from exc
+        finally:
+            if self.config_path.exists():
+                try:
+                    os.chmod(self.config_path, 0o600)
+                except OSError:
+                    pass
 
         if res.returncode != 0 or not self.is_connected():
-            detail = (res.stderr or res.stdout).strip()
+            detail = (res.stderr or "").strip()[:300]
             raise GDriveError(f"Google Drive の認証に失敗しました: {detail or f'exit {res.returncode}'}")
-
-        os.chmod(self.config_path, 0o600)
 
     def disconnect(self) -> None:
         """保存済みの Google Drive 認証情報を削除する。"""
@@ -136,8 +173,11 @@ class GoogleDriveClient:
             raise GDriveError("Google Drive に接続されていません。設定タブから接続してください。")
 
         rclone = self._require_rclone()
-        folder = folder_name.strip().strip("/") or "AirCheck"
-        sub = subfolder.strip().strip("/")
+        try:
+            folder = validate_gdrive_folder_path(folder_name)
+            sub = validate_gdrive_folder_path(subfolder, allow_empty=True)
+        except ValueError as exc:
+            raise GDriveError(str(exc)) from exc
         remote_dir = f"{folder}/{sub}" if sub else folder
         dest = f"{self.remote_name}:{remote_dir}/{file_path.name}"
         cmd = [
@@ -148,7 +188,7 @@ class GoogleDriveClient:
         ]
         if import_format:
             cmd.extend(["--drive-import-formats", import_format])
-        cmd.extend([str(file_path), dest])
+        cmd.extend(["--", str(file_path.resolve()), dest])
         try:
             res = subprocess.run(
                 cmd,
@@ -185,6 +225,7 @@ class GoogleDriveClient:
                 str(offset),
                 "--count",
                 str(chunk_bytes),
+                "--",
                 remote_path,
             ]
             try:
@@ -194,12 +235,19 @@ class GoogleDriveClient:
                     timeout=10.0,
                     check=False,
                 )
-            except (subprocess.TimeoutExpired, OSError):
+            except (subprocess.TimeoutExpired, OSError) as exc:
+                logger.warning("rclone cat による再生時間取得に失敗しました (%s): %s", remote_path, exc)
                 return None
             if res.returncode == 0 and res.stdout:
                 dur = parse_mp4_duration_bytes(res.stdout)
                 if dur is not None:
                     return dur
+            elif res.returncode != 0:
+                logger.warning(
+                    "rclone cat がエラー終了しました (%s, code=%d)",
+                    remote_path,
+                    res.returncode,
+                )
         return None
 
     def list_recordings(
@@ -208,13 +256,17 @@ class GoogleDriveClient:
         folder_name: str = "AirCheck",
         known_durations: dict[str, float] | None = None,
         probe_durations: bool = False,
+        max_probes: int = MAX_REMOTE_DURATION_PROBES,
     ) -> list[RecordingEntry]:
         """Google Drive の指定フォルダ配下にある録音ファイル一覧を取得する。"""
         if not self.is_connected():
             raise GDriveError("Google Drive に接続されていません。設定タブから接続してください。")
 
         rclone = self._require_rclone()
-        folder = folder_name.strip().strip("/") or "AirCheck"
+        try:
+            folder = validate_gdrive_folder_path(folder_name)
+        except ValueError as exc:
+            raise GDriveError(str(exc)) from exc
         cmd = [
             rclone,
             "--config",
@@ -222,6 +274,7 @@ class GoogleDriveClient:
             "lsjson",
             "-R",
             "--files-only",
+            "--",
             f"{self.remote_name}:{folder}",
         ]
         try:
@@ -246,6 +299,7 @@ class GoogleDriveClient:
 
         known = known_durations or {}
         entries: list[RecordingEntry] = []
+        probed_count = 0
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -255,8 +309,16 @@ class GoogleDriveClient:
             size = int(item.get("Size", 0) or 0)
             mtime = _parse_rclone_modtime(str(item.get("ModTime", "")))
             dur: float | None = known.get(rel)
-            if dur is None and probe_durations and Path(rel).suffix.lower() == ".m4a":
+            if (
+                dur is None
+                and probe_durations
+                and probed_count < max_probes
+                and Path(rel).suffix.lower() == ".m4a"
+            ):
+                if probed_count > 0 and REMOTE_PROBE_DELAY_SEC > 0:
+                    time.sleep(REMOTE_PROBE_DELAY_SEC)
                 dur = self._probe_remote_m4a_duration(f"{self.remote_name}:{folder}/{rel}", size)
+                probed_count += 1
             entries.append(
                 parse_recording_entry(rel, size, fallback_mtime=mtime, duration_sec=dur)
             )

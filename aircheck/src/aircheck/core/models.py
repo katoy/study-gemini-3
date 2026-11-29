@@ -172,7 +172,7 @@ class RecordingJob:
     stream_url: str
     output_path: Path
     output_format: OutputFormat = OutputFormat.M4A
-    headers: dict[str, str] = field(default_factory=dict)
+    headers: dict[str, str] = field(default_factory=dict, repr=False)
     duration_sec: int | None = None
     is_timefree: bool = False
     status: RecordingStatus = RecordingStatus.PENDING

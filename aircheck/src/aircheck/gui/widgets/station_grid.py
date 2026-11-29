@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import html
+
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QMouseEvent, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -126,6 +128,7 @@ class StationCard(QFrame):
 
     clicked = Signal(object)  # Station
     double_clicked = Signal(object)  # Station
+    open_requested = Signal(object)  # Station
     remove_requested = Signal(object)  # Station
 
     CARD_WIDTH = 130
@@ -150,7 +153,7 @@ class StationCard(QFrame):
         self.setObjectName("stationCard")
         self.setFixedSize(self.CARD_WIDTH, self.CARD_HEIGHT)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(station.name)
+        self.setToolTip(html.escape(station.name))
         self.setProperty("selected", False)
 
         layout = QVBoxLayout(self)
@@ -165,6 +168,7 @@ class StationCard(QFrame):
         layout.addWidget(self.logo_label, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         self.name_label = QLabel(self)
+        self.name_label.setTextFormat(Qt.TextFormat.PlainText)
         self.name_label.setStyleSheet(f"font-size: {self.NAME_FONT_PX}px;")
         self.name_label.ensurePolished()
         self.name_label.setWordWrap(True)
@@ -244,7 +248,7 @@ class StationCard(QFrame):
             return
         menu = QMenu(self)
         open_act = QAction("ラジオ局を開く", self)
-        open_act.triggered.connect(lambda: self.double_clicked.emit(self.station))
+        open_act.triggered.connect(lambda: self.open_requested.emit(self.station))
         remove_act = QAction("★ マイラジオ解除", self)
         remove_act.triggered.connect(lambda: self.remove_requested.emit(self.station))
         menu.addAction(open_act)
@@ -313,7 +317,9 @@ class StationCardGrid(QScrollArea):
         for st in stations:
             card = StationCard(st, allow_remove_menu=self._allow_remove_menu, parent=self._container)
             card.clicked.connect(self._on_card_clicked)
-            card.double_clicked.connect(self.station_activated.emit)
+            if not self._activate_on_single_click:
+                card.double_clicked.connect(self.station_activated.emit)
+            card.open_requested.connect(self.station_activated.emit)
             card.remove_requested.connect(self.station_remove_requested.emit)
             self._flow.addWidget(card)
             self._cards.append(card)

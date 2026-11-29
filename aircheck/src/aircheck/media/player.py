@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from aircheck import APP_DISPLAY_NAME
 from aircheck.core.models import PlayerBackend
+from aircheck.core.netutil import validate_public_http_url
 
 if TYPE_CHECKING:  # pragma: no cover
     from aircheck.core.config import AppSettings
@@ -112,9 +113,23 @@ def _spawn_detached(cmd: list[str]) -> subprocess.Popen[bytes]:
 
 
 def validate_stream_url(stream_url: str) -> None:
-    """ストリーム URL が空またはオプション注入（先頭ハイフン）でないことを検証する。"""
-    if not stream_url or stream_url.startswith("-"):
+    """ストリーム URL が安全（オプション注入・SSRF でない）であることを検証する。"""
+    if not stream_url or stream_url.startswith("-") or any(ord(ch) < 32 for ch in stream_url):
         raise ValueError(f"不正なストリーム URL です: {stream_url!r}")
+    if stream_url.startswith(("http://", "https://")):
+        validate_public_http_url(stream_url)
+        return
+    if "://" in stream_url:
+        raise ValueError(f"許可されていないストリーム URL スキームです: {stream_url!r}")
+
+
+def _sanitize_title(title: str) -> str:
+    cleaned = title.replace("\r", " ").replace("\n", " ").strip()
+    if not cleaned:
+        return APP_DISPLAY_NAME
+    if cleaned.startswith("-"):
+        return " " + cleaned
+    return cleaned
 
 
 def _format_header_lines(headers: dict[str, str]) -> str:
@@ -150,7 +165,7 @@ class RadioPlayer:
         self.ffplay_path = ffplay_path
         self.ffmpeg_path = ffmpeg_path
         self.vlc_path = vlc_path
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._procs: list[subprocess.Popen[bytes]] = []
         self._current_title: str = ""
         self._active_backend: PlayerBackend | None = None
@@ -189,13 +204,12 @@ class RadioPlayer:
     ) -> PlayerBackend:
         """Launch the detected player directly on stream_url."""
         validate_stream_url(stream_url)
-        self.stop()
         use_backend, exe = detect_available_player(
             preferred=backend or self.backend,
             vlc_path=self.vlc_path,
             ffplay_path=self.ffplay_path,
         )
-        meta_title = title or APP_DISPLAY_NAME
+        meta_title = _sanitize_title(title or APP_DISPLAY_NAME)
 
         launchers = {
             PlayerBackend.VLC: self._launch_vlc,
@@ -203,9 +217,9 @@ class RadioPlayer:
             PlayerBackend.MPV: self._launch_mpv,
             PlayerBackend.FFPLAY: self._launch_ffplay,
         }
-        procs = launchers[use_backend](exe, stream_url, meta_title, headers)
-
         with self._lock:
+            self.stop()
+            procs = launchers[use_backend](exe, stream_url, meta_title, headers)
             self._procs = procs
             self._current_title = meta_title
             self._active_backend = use_backend
@@ -218,8 +232,9 @@ class RadioPlayer:
         title: str,
         headers: dict[str, str] | None,
     ) -> list[subprocess.Popen[bytes]]:
+        safe_title = _sanitize_title(title)
         if not headers:
-            return [_spawn_detached([vlc_bin, "--meta-title", title, stream_url])]
+            return [_spawn_detached([vlc_bin, "--meta-title", safe_title, "--", stream_url])]
 
         ff_cmd = [
             self.ffmpeg_path,
@@ -246,7 +261,7 @@ class RadioPlayer:
         )
         try:
             p_vlc = subprocess.Popen(
-                [vlc_bin, "--meta-title", title, "-"],
+                [vlc_bin, "--meta-title", safe_title, "-"],
                 stdin=p_ff.stdout,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -255,7 +270,14 @@ class RadioPlayer:
             if p_ff.stdout is not None:
                 p_ff.stdout.close()
             p_ff.terminate()
-            p_ff.wait(timeout=2.0)
+            try:
+                p_ff.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                p_ff.kill()
+                try:
+                    p_ff.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
             raise
         if p_ff.stdout is not None:
             p_ff.stdout.close()
@@ -268,10 +290,10 @@ class RadioPlayer:
         title: str,
         headers: dict[str, str] | None,
     ) -> list[subprocess.Popen[bytes]]:
-        cmd = [iina_bin, "--no-stdin", f"--mpv-force-media-title={title}"]
+        cmd = [iina_bin, "--no-stdin", f"--mpv-force-media-title={_sanitize_title(title)}"]
         if headers:
             cmd.append(f"--mpv-http-header-fields={_format_header_csv(headers)}")
-        cmd.append(stream_url)
+        cmd.extend(["--", stream_url])
         return [_spawn_detached(cmd)]
 
     def _launch_mpv(
@@ -281,10 +303,10 @@ class RadioPlayer:
         title: str,
         headers: dict[str, str] | None,
     ) -> list[subprocess.Popen[bytes]]:
-        cmd = [mpv_bin, "--no-video", f"--force-media-title={title}"]
+        cmd = [mpv_bin, "--no-video", f"--force-media-title={_sanitize_title(title)}"]
         if headers:
             cmd.append(f"--http-header-fields={_format_header_csv(headers)}")
-        cmd.append(stream_url)
+        cmd.extend(["--", stream_url])
         return [_spawn_detached(cmd)]
 
     def _launch_ffplay(
@@ -301,11 +323,11 @@ class RadioPlayer:
             "-loglevel",
             "warning",
             "-window_title",
-            title,
+            _sanitize_title(title),
         ]
         if headers:
             cmd.extend(["-headers", _format_header_lines(headers)])
-        cmd.append(stream_url)
+        cmd.extend(["-i", stream_url])
         return [_spawn_detached(cmd)]
 
     def stop(self) -> None:
@@ -322,3 +344,7 @@ class RadioPlayer:
                     proc.wait(timeout=2.0)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        pass

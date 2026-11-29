@@ -223,6 +223,8 @@ def _build_cfb(entries: list[tuple[str, int, bytes, list[int]]]) -> bytes:
         chunk = fat[i * 128 : (i + 1) * 128]
         sectors.append(b"".join(struct.pack("<I", x) for x in chunk))
 
+    if len(fat_sector_ids) > 109:
+        raise ValueError(f"CFBv3 DIFAT 上限 (109) を超過しました: {len(fat_sector_ids)}")
     difat = fat_sector_ids + [_FREESECT] * (109 - len(fat_sector_ids))
     hdr = bytearray()
     hdr.extend(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")
@@ -257,6 +259,13 @@ def _ref_registered(name: str, libid: str, encoding: str) -> bytes:
     return bytes(out)
 
 
+def _validate_vba_identifier(value: str, label: str) -> None:
+    if not value or not value.isascii() or not (value[0].isalpha() or value[0] == "_"):
+        raise ValueError(f"不正な VBA {label} です: {value!r}")
+    if not all(ch.isalnum() or ch == "_" for ch in value) or len(value) > 31:
+        raise ValueError(f"不正な VBA {label} です: {value!r}")
+
+
 def build_vba_project_bin(
     module_name: str,
     vba_source: str,
@@ -268,6 +277,8 @@ def build_vba_project_bin(
     Uses empty PerformanceCache (TextOffset = 0) so Excel compiles the source
     on open across both macOS and Windows (32-bit/64-bit).
     """
+    _validate_vba_identifier(module_name, "module_name")
+    _validate_vba_identifier(project_name, "project_name")
     encoding = "cp932"
     dir_raw = bytearray()
     dir_raw.extend(_dir_rec(0x0001, struct.pack("<I", 1)))  # PROJECTSYSKIND (Win32)
@@ -395,6 +406,7 @@ def build_button_vml(
     """Build VML XML defining an Excel Form Control button linked to ``macro_name``."""
     safe_macro = xml_escape(macro_name)
     safe_caption = xml_escape(caption)
+    safe_anchor = xml_escape(anchor)
     vml = f"""<xml xmlns:v="urn:schemas-microsoft-com:vml"
  xmlns:o="urn:schemas-microsoft-com:office:office"
  xmlns:x="urn:schemas-microsoft-com:office:excel">
@@ -417,7 +429,7 @@ def build_button_vml(
    <div style="text-align:center"><font face="Hiragino Sans" size="200" color="#1F2937"><b>{safe_caption}</b></font></div>
   </v:textbox>
   <x:ClientData ObjectType="Button">
-   <x:Anchor>{anchor}</x:Anchor>
+   <x:Anchor>{safe_anchor}</x:Anchor>
    <x:PrintObject>False</x:PrintObject>
    <x:AutoFill>False</x:AutoFill>
    <x:FmlaMacro>{safe_macro}</x:FmlaMacro>

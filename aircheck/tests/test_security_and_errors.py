@@ -220,3 +220,118 @@ def test_cli_handles_invalid_timefree_range_and_errors(tmp_path: Path, monkeypat
     # 未知ハンドラ分岐の安全性
     monkeypatch.setattr(cli_mod, "_COMMANDS", {})
     assert cli_mod.main(["ondemand"]) == 0
+
+
+def test_review_fixes_security_netutil_catalog_and_limits(tmp_path: Path):
+    """レビュー対応で追加したセキュリティ・レート制御・メモリ上限・エラー処理の回帰テスト。"""
+    from openpyxl import load_workbook
+
+    from aircheck.core.catalog import (
+        RecordingEntry,
+        sanitize_cell_text,
+        scan_local_recordings,
+        write_catalog_workbook_xlsx,
+    )
+    from aircheck.core.models import RecordingJob
+    from aircheck.core.netutil import (
+        compute_retry_delay,
+        is_retryable_status,
+        same_origin,
+        validate_public_http_url,
+    )
+    from aircheck.services.gdrive import validate_gdrive_folder_path
+    from aircheck.services.radiko import RadikoClient
+    from aircheck.services.radiru import RadiruClient
+
+    # 1. SSRF / URL 検証 & オリジン比較 & リトライ判定
+    assert validate_public_http_url("https://example.com/a.m3u8") == "https://example.com/a.m3u8"
+    for bad_url in (
+        "http://127.0.0.1/secret",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1/internal",
+        "http://localhost:8080/x",
+        "http://[::1]/x",
+        "file:///etc/passwd",
+        "-evil",
+    ):
+        with pytest.raises(ValueError):
+            validate_public_http_url(bad_url)
+
+    assert same_origin("https://a.example/x", "https://a.example:443/y") is True
+    assert same_origin("https://a.example/x", "http://a.example/y") is False
+    assert is_retryable_status(429) is True
+    assert is_retryable_status(503) is True
+    assert is_retryable_status(404) is False
+    assert compute_retry_delay(0, "2", cap=5.0) == 2.0
+
+    # 2. Excel / GAS 数式インジェクション対策 & シンボリックリンク除外
+    assert sanitize_cell_text("=IMPORTDATA(\"http://evil\")").startswith("'")
+    assert sanitize_cell_text("+1+1").startswith("'")
+    assert sanitize_cell_text("-cmd").startswith("'")
+    assert sanitize_cell_text("@SUM(A1)").startswith("'")
+    assert sanitize_cell_text("通常の番組名") == "通常の番組名"
+
+    out_xlsx = tmp_path / "cat.xlsx"
+    write_catalog_workbook_xlsx(
+        [
+            RecordingEntry(
+                station="TBS",
+                recorded_at="2026-11-29 10:00:00",
+                title="=HYPERLINK(\"http://evil\")",
+                ext="M4A",
+                size_bytes=1024,
+                filename="=evil.m4a",
+                rel_path="TBS/=evil.m4a",
+            )
+        ],
+        out_xlsx,
+    )
+    wb = load_workbook(out_xlsx)
+    ws = wb.active
+    assert str(ws.cell(row=2, column=3).value).startswith("'")
+    assert str(ws.cell(row=2, column=4).value).startswith("'")
+
+    # シンボリックリンクは scan_local_recordings で無視される
+    outside = tmp_path / "outside.m4a"
+    outside.write_bytes(b"dummy")
+    rec_dir = tmp_path / "recs"
+    rec_dir.mkdir()
+    (rec_dir / "link.m4a").symlink_to(outside)
+    assert scan_local_recordings(rec_dir) == []
+
+    # 3. RecordingJob.headers が repr に露出しないこと
+    job = RecordingJob(
+        job_id="j1",
+        title="T",
+        station_name="TBS",
+        service=ServiceType.RADIKO,
+        stream_url="https://example.com/a.m3u8",
+        output_path=tmp_path / "a.m4a",
+        headers={"X-Radiko-AuthToken": "SUPER_SECRET_TOKEN"},
+    )
+    assert "SUPER_SECRET_TOKEN" not in repr(job)
+
+    # 4. Google Drive フォルダパス検証
+    assert validate_gdrive_folder_path("AirCheck/Sub") == "AirCheck/Sub"
+    for bad_folder in ("../escape", "bad:colon", "-flag", "a\\b"):
+        with pytest.raises(ValueError):
+            validate_gdrive_folder_path(bad_folder)
+
+    # 5. radiko / radiru 入力検証（パストラバーサル拒否）
+    r_client = RadikoClient()
+    try:
+        with pytest.raises(ValueError):
+            r_client.get_stations("../evil")
+        with pytest.raises(ValueError):
+            r_client.get_live_stream("../evil")
+    finally:
+        r_client.close()
+
+    n_client = RadiruClient()
+    try:
+        n_client._areas_cache = {"tokyo": type("A", (), {"area_id": "tokyo", "area_name": "東京", "area_key": "130"})()}  # type: ignore[assignment]
+        n_client._areas_cached_at = time.monotonic()
+        with pytest.raises(ValueError):
+            n_client.get_programs_by_date("tokyo", "../evil", datetime(2026, 11, 29).date())
+    finally:
+        n_client.close()

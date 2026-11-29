@@ -23,15 +23,23 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from aircheck.core.netutil import (
+    compute_retry_delay,
+    is_retryable_status,
+    same_origin,
+    validate_public_http_url,
+)
+
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_WORKERS = 16
+DEFAULT_MAX_WORKERS = 6
 SEGMENT_RETRY_COUNT = 2
 SEGMENT_TIMEOUT_SEC = 15.0
 PROGRESS_INTERVAL_SEC = 0.2
 DURATION_MARGIN_SEC = 10.0
 MAX_SEGMENTS = 10_000
 MAX_SEGMENT_BYTES = 20 * 1024 * 1024
+STREAM_CHUNK_BYTES = 65536
 
 _EXTINF_DURATION_RE = re.compile(r"#EXTINF:\s*([0-9]+(?:\.[0-9]+)?)")
 _BANDWIDTH_RE = re.compile(r"BANDWIDTH=(\d+)")
@@ -119,14 +127,15 @@ def _parse_vod_segments(
             pending_dur = float(m.group(1)) if m else 0.0
         elif not line.startswith("#") and pending_extinf is not None:
             url = urljoin(base_url, line) if base_url else line
-            if url.startswith(("http://", "https://")):
-                segments.append((pending_extinf, url, pending_dur))
-                acc_sec += pending_dur
-                pending_extinf = None
-                if limit_sec is not None and acc_sec >= limit_sec:
-                    break
-            else:
+            try:
+                safe_url = validate_public_http_url(url)
+            except ValueError:
                 return None
+            segments.append((pending_extinf, safe_url, pending_dur))
+            acc_sec += pending_dur
+            pending_extinf = None
+            if limit_sec is not None and acc_sec >= limit_sec:
+                break
 
     return segments if (segments and len(segments) <= MAX_SEGMENTS) else None
 
@@ -140,14 +149,15 @@ def _segment_suffix(url: str) -> str:
 
 def _headers_for_url(
     target_url: str,
-    origin_host: str | None,
+    origin_url: str | None,
     headers: dict[str, str] | None,
 ) -> dict[str, str] | None:
-    """認証ヘッダを同一ホストへのリクエストに限定し、別オリジンへの漏洩を防ぐ。"""
-    if not headers or not origin_host:
+    """認証ヘッダを同一オリジン（scheme/host/port）へのリクエストに限定し、漏洩を防ぐ。"""
+    if not headers or not origin_url:
         return None
-    target_host = urlparse(target_url).hostname
-    return headers if target_host == origin_host else None
+    if "://" in origin_url:
+        return headers if same_origin(target_url, origin_url) else None
+    return headers if urlparse(target_url).hostname == origin_url else None
 
 
 def _download_one(
@@ -156,26 +166,54 @@ def _download_one(
     dest: Path,
     headers: dict[str, str] | None,
     cancel_event: threading.Event,
+    abort_event: threading.Event | None = None,
 ) -> int:
-    """1 セグメントをダウンロードして保存する。一時エラー時はリトライする。"""
+    """1 セグメントをストリーミングダウンロードして保存する。一時エラー時はバックオフ付きリトライ。"""
+    def _is_stopped() -> bool:
+        return cancel_event.is_set() or (abort_event is not None and abort_event.is_set())
+
     last_exc: Exception | None = None
     for attempt in range(SEGMENT_RETRY_COUNT + 1):
-        if cancel_event.is_set():
+        if _is_stopped():
             return 0
         try:
-            resp = client.get(url, headers=headers)
-            resp.raise_for_status()
-            data = resp.content
-            if len(data) > MAX_SEGMENT_BYTES:
-                raise ValueError(f"セグメントサイズが上限を超えています: {len(data)} bytes")
-            dest.write_bytes(data)
-            return len(data)
-        except httpx.HTTPError as exc:
+            written = 0
+            with client.stream("GET", url, headers=headers) as resp:
+                resp.raise_for_status()
+                cl_raw = resp.headers.get("content-length")
+                if cl_raw and cl_raw.isdigit() and int(cl_raw) > MAX_SEGMENT_BYTES:
+                    raise ValueError(f"セグメントサイズが上限を超えています: {cl_raw} bytes")
+                with dest.open("wb") as fh:
+                    for chunk in resp.iter_bytes(STREAM_CHUNK_BYTES):
+                        if _is_stopped():
+                            return 0
+                        written += len(chunk)
+                        if written > MAX_SEGMENT_BYTES:
+                            raise ValueError(f"セグメントサイズが上限を超えています: {written} bytes")
+                        fh.write(chunk)
+            return written
+        except ValueError:
+            dest.unlink(missing_ok=True)
+            raise
+        except httpx.HTTPStatusError as exc:
+            dest.unlink(missing_ok=True)
             last_exc = exc
-            if attempt < SEGMENT_RETRY_COUNT and not cancel_event.is_set():
-                time.sleep(0.2 * (attempt + 1))
-    assert last_exc is not None
-    raise last_exc
+            if not is_retryable_status(exc.response.status_code):
+                raise
+            if attempt < SEGMENT_RETRY_COUNT and not _is_stopped():
+                delay = compute_retry_delay(attempt, exc.response.headers.get("retry-after"), base=0.3, cap=5.0)
+                if cancel_event.wait(timeout=delay):
+                    return 0
+        except httpx.HTTPError as exc:
+            dest.unlink(missing_ok=True)
+            last_exc = exc
+            if attempt < SEGMENT_RETRY_COUNT and not _is_stopped():
+                delay = compute_retry_delay(attempt, base=0.2, cap=3.0)
+                if cancel_event.wait(timeout=delay):
+                    return 0
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError(f"セグメントの取得に失敗しました: {url}")
 
 
 def _load_playlist_text(
@@ -183,14 +221,20 @@ def _load_playlist_text(
     stream_url: str,
     headers: dict[str, str] | None,
 ) -> tuple[str, str | None, str | None] | None:
-    """プレイリスト本文・基準 URL・オリジンホストを取得する（マスターなら最高帯域バリアントを解決）。"""
+    """プレイリスト本文・基準 URL・オリジン URL を取得する（マスターなら最高帯域バリアントを解決）。"""
     if not stream_url.startswith(("http://", "https://")):
         local_path = Path(stream_url)
         if not local_path.is_file():
             return None
         return local_path.read_text(encoding="utf-8"), None, None
 
-    origin_host = urlparse(stream_url).hostname
+    try:
+        validate_public_http_url(stream_url)
+    except ValueError as exc:
+        logger.warning("安全でないプレイリスト URL を拒否しました: %s", exc)
+        return None
+
+    origin_url = stream_url
     try:
         resp = http.get(stream_url, headers=headers)
         resp.raise_for_status()
@@ -205,14 +249,19 @@ def _load_playlist_text(
         if not variant_url:
             return None
         try:
-            vresp = http.get(variant_url, headers=_headers_for_url(variant_url, origin_host, headers))
+            validate_public_http_url(variant_url)
+        except ValueError as exc:
+            logger.warning("安全でないバリアント URL を拒否しました: %s", exc)
+            return None
+        try:
+            vresp = http.get(variant_url, headers=_headers_for_url(variant_url, origin_url, headers))
             vresp.raise_for_status()
         except httpx.HTTPError as exc:
             logger.warning("メディアプレイリストの取得に失敗したため通常録音に切り替えます: %s", exc)
             return None
         playlist_text = vresp.text
         base_url = str(vresp.url)
-    return playlist_text, base_url, origin_host
+    return playlist_text, base_url, origin_url
 
 
 def _download_segments(
@@ -220,7 +269,7 @@ def _download_segments(
     segments: list[tuple[str, str, float]],
     temp_dir: Path,
     *,
-    origin_host: str | None,
+    origin_url: str | None,
     headers: dict[str, str] | None,
     max_workers: int,
     cancel: threading.Event,
@@ -241,21 +290,27 @@ def _download_segments(
         local_entries.append((extinf, dest))
         tasks.append((url, dest, dur))
 
+    abort = threading.Event()
     workers = min(max_workers, total)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        future_map = {
-            pool.submit(
-                _download_one,
-                http,
-                url,
-                dest,
-                _headers_for_url(url, origin_host, headers),
-                cancel,
-            ): dur
-            for url, dest, dur in tasks
-        }
+    pool = ThreadPoolExecutor(max_workers=workers)
+    future_map = {
+        pool.submit(
+            _download_one,
+            http,
+            url,
+            dest,
+            _headers_for_url(url, origin_url, headers),
+            cancel,
+            abort,
+        ): dur
+        for url, dest, dur in tasks
+    }
+    aborted = False
+    try:
         for fut in as_completed(future_map):
             if cancel.is_set():
+                aborted = True
+                abort.set()
                 for f in future_map:
                     f.cancel()
                 return None
@@ -274,6 +329,14 @@ def _download_segments(
                         elapsed_seconds=max(0.01, now - started_at),
                     )
                 )
+    except Exception:
+        aborted = True
+        abort.set()
+        for f in future_map:
+            f.cancel()
+        raise
+    finally:
+        pool.shutdown(wait=not aborted, cancel_futures=True)
     return local_entries, total_bytes
 
 
@@ -324,9 +387,20 @@ def prefetch_hls_vod(
     """
     cancel = cancel_event or threading.Event()
     owns_client = client is None
+    initial_origin = stream_url if stream_url.startswith(("http://", "https://")) else None
+
+    def _guard_request(request: httpx.Request) -> None:
+        target = str(request.url)
+        validate_public_http_url(target)
+        if initial_origin and not same_origin(target, initial_origin):
+            for hdr_name in list(request.headers.keys()):
+                if hdr_name.lower() in ("x-radiko-authtoken", "x-radiko-areaid", "authorization"):
+                    del request.headers[hdr_name]
+
     http = client or httpx.Client(
         timeout=SEGMENT_TIMEOUT_SEC,
         follow_redirects=True,
+        event_hooks={"request": [_guard_request]},
         limits=httpx.Limits(
             max_connections=max_workers + 4,
             max_keepalive_connections=max_workers,
@@ -337,7 +411,7 @@ def prefetch_hls_vod(
         loaded = _load_playlist_text(http, stream_url, headers)
         if loaded is None:
             return None
-        playlist_text, base_url, origin_host = loaded
+        playlist_text, base_url, origin_url = loaded
 
         segments = _parse_vod_segments(playlist_text, base_url, duration_sec=duration_sec)
         if not segments:
@@ -349,7 +423,7 @@ def prefetch_hls_vod(
                 http,
                 segments,
                 temp_dir,
-                origin_host=origin_host,
+                origin_url=origin_url,
                 headers=headers,
                 max_workers=max_workers,
                 cancel=cancel,

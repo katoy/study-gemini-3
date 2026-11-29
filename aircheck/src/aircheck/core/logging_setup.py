@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -27,7 +28,11 @@ def setup_logging(log_dir: Path | None = None) -> Path:
         ログファイルのパス。
     """
     directory = log_dir or (default_config_dir() / "logs")
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        os.chmod(directory, 0o700)
+    except OSError:
+        pass
     log_file = directory / LOG_FILE_NAME
 
     root = logging.getLogger()
@@ -38,6 +43,10 @@ def setup_logging(log_dir: Path | None = None) -> Path:
     handler = RotatingFileHandler(
         log_file, maxBytes=MAX_LOG_BYTES, backupCount=LOG_BACKUP_COUNT, encoding="utf-8"
     )
+    try:
+        os.chmod(log_file, 0o600)
+    except OSError:
+        pass
     handler.setFormatter(logging.Formatter(LOG_FORMAT))
     root.addHandler(handler)
     if root.level == logging.NOTSET or root.level > logging.INFO:

@@ -22,6 +22,11 @@ const MIN_COLUMN_WIDTHS_PX = [160, 140, 260, 290, 96, 112];
 const FILENAME_RE = /^\[([^\]]+)\](.+)_(\d{14})(?:_\d+)?$/;
 const LEGACY_FILENAME_RE = /^\[([^\]]+)\]_(\d{14})_(.+)$/;
 const SHEET_INVALID_RE = /[\[\]:*?/\\]+/g;
+const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+const MAX_PROBE_RUNTIME_MS = 270 * 1000; // GAS 6分制限に余裕を持たせて4.5分で再生時間取得を打ち切る
+const MAX_FULL_BODY_BYTES = 262144; // Range 無視の HTTP 200 で許容する最大サイズ (256KB)
+const PROBE_DELAY_MS = 100;
+const PROBE_MAX_RETRIES = 3;
 
 /**
  * スプレッドシート起動時にカスタムメニューを追加する。
@@ -40,63 +45,107 @@ function rebuildCatalog() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const ui = SpreadsheetApp.getUi();
 
-  const ssFile = DriveApp.getFileById(ss.getId());
-  const parents = ssFile.getParents();
-  if (!parents.hasNext()) {
-    ui.alert('AirCheck', 'このスプレッドシートの親フォルダが見つかりませんでした。', ui.ButtonSet.OK);
-    return;
-  }
-  const rootFolder = parents.next();
-
-  const entries = [];
-  scanFolderRecursive_(rootFolder, '', entries);
-  sortEntriesDesc_(entries);
-
-  const usedNames = new Set();
-  const allSheet = ss.getSheets()[0];
-  const allName = sanitizeSheetName_(ALL_SHEET_NAME, usedNames);
-  if (allSheet.getName() !== allName) {
-    allSheet.setName(allName);
-  }
-
-  // 先頭シートは削除せず（配置した図形ボタンを保持するため）、2枚目以降のシートを削除する
-  const existingSheets = ss.getSheets();
-  for (let i = existingSheets.length - 1; i >= 1; i--) {
-    ss.deleteSheet(existingSheets[i]);
-  }
-
-  populateSheet_(allSheet, entries, true);
-
-  // ラジオ局ごとにグルーピングして昇順でシート作成
-  const grouped = new Map();
-  for (const entry of entries) {
-    if (!grouped.has(entry.station)) {
-      grouped.set(entry.station, []);
+  try {
+    const ssFile = DriveApp.getFileById(ss.getId());
+    const parents = ssFile.getParents();
+    if (!parents.hasNext()) {
+      ui.alert('AirCheck', 'このスプレッドシートの親フォルダが見つかりませんでした。', ui.ButtonSet.OK);
+      return;
     }
-    grouped.get(entry.station).push(entry);
+    const rootFolder = parents.next();
+    const allSheet = ss.getSheets()[0];
+
+    const probeCtx = {
+      token: ScriptApp.getOAuthToken(),
+      deadlineMs: Date.now() + MAX_PROBE_RUNTIME_MS,
+      durationCache: loadExistingDurationCache_(allSheet),
+      requestCount: 0,
+    };
+
+    const entries = [];
+    scanFolderRecursive_(rootFolder, '', entries, probeCtx, 0);
+    sortEntriesDesc_(entries);
+
+    const usedNames = new Set();
+    const allName = sanitizeSheetName_(ALL_SHEET_NAME, usedNames);
+    if (allSheet.getName() !== allName) {
+      allSheet.setName(allName);
+    }
+
+    // 先頭シートは削除せず（配置した図形ボタンを保持するため）、2枚目以降のシートを削除する
+    const existingSheets = ss.getSheets();
+    for (let i = existingSheets.length - 1; i >= 1; i--) {
+      ss.deleteSheet(existingSheets[i]);
+    }
+
+    populateSheet_(allSheet, entries, true);
+
+    // ラジオ局ごとにグルーピングして昇順でシート作成
+    const grouped = new Map();
+    for (const entry of entries) {
+      if (!grouped.has(entry.station)) {
+        grouped.set(entry.station, []);
+      }
+      grouped.get(entry.station).push(entry);
+    }
+
+    const stationNames = Array.from(grouped.keys()).sort();
+    for (const stationName of stationNames) {
+      const sheetTitle = sanitizeSheetName_(stationName, usedNames);
+      const ws = ss.insertSheet(sheetTitle);
+      populateSheet_(ws, grouped.get(stationName), false);
+    }
+
+    ss.setActiveSheet(allSheet);
+    SpreadsheetApp.flush();
+
+    ui.alert(
+      'AirCheck',
+      `録音一覧を再構築しました（計 ${entries.length} 件 / ${stationNames.length} 局）。`,
+      ui.ButtonSet.OK
+    );
+  } catch (err) {
+    console.error('rebuildCatalog failed:', err);
+    ui.alert(
+      'AirCheck',
+      `録音一覧の再構築に失敗しました: ${err && err.message ? err.message : String(err)}`,
+      ui.ButtonSet.OK
+    );
   }
+}
 
-  const stationNames = Array.from(grouped.keys()).sort();
-  for (const stationName of stationNames) {
-    const sheetTitle = sanitizeSheetName_(stationName, usedNames);
-    const ws = ss.insertSheet(sheetTitle);
-    populateSheet_(ws, grouped.get(stationName), false);
+/**
+ * 既存の先頭シートから「ファイル名 → 長さ」マップを読み込み、不要な Drive API 呼び出しを削減する。
+ */
+function loadExistingDurationCache_(sheet) {
+  const cache = new Map();
+  try {
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 5) {
+      return cache;
+    }
+    const values = sheet.getRange(2, 4, lastRow - 1, 2).getDisplayValues();
+    for (const row of values) {
+      const fname = String(row[0] || '').trim();
+      const dur = String(row[1] || '').trim();
+      if (fname && /^\d{2,}:\d{2}:\d{2}$/.test(dur)) {
+        cache.set(fname, dur);
+      }
+    }
+  } catch (err) {
+    console.warn('既存キャッシュの読み込みに失敗しました:', err);
   }
-
-  ss.setActiveSheet(allSheet);
-  SpreadsheetApp.flush();
-
-  ui.alert(
-    'AirCheck',
-    `録音一覧を再構築しました（計 ${entries.length} 件 / ${stationNames.length} 局）。`,
-    ui.ButtonSet.OK
-  );
+  return cache;
 }
 
 /**
  * Google Drive フォルダを再帰走査して .m4a / .mp3 ファイルを収集する。
  */
-function scanFolderRecursive_(folder, relPrefix, outEntries) {
+function scanFolderRecursive_(folder, relPrefix, outEntries, probeCtx, depth) {
+  if (depth > 10) {
+    return;
+  }
   const files = folder.getFiles();
   while (files.hasNext()) {
     const file = files.next();
@@ -107,11 +156,14 @@ function scanFolderRecursive_(folder, relPrefix, outEntries) {
     }
     const relPath = relPrefix ? `${relPrefix}/${name}` : name;
     const sizeBytes = file.getSize();
-    const durationSec = lower.endsWith('.m4a')
-      ? readDriveMp4DurationSec_(file.getId(), sizeBytes)
-      : 0;
+    const cachedDuration = probeCtx.durationCache.get(name) || '';
+    let durationStr = cachedDuration;
+    if (!durationStr && lower.endsWith('.m4a')) {
+      const durationSec = readDriveMp4DurationSec_(file.getId(), sizeBytes, probeCtx);
+      durationStr = formatDurationSec_(durationSec);
+    }
     outEntries.push(
-      parseRecordingEntry_(relPath, name, sizeBytes, file.getLastUpdated(), durationSec)
+      parseRecordingEntry_(relPath, name, sizeBytes, file.getLastUpdated(), durationStr)
     );
   }
 
@@ -123,14 +175,14 @@ function scanFolderRecursive_(folder, relPrefix, outEntries) {
       continue;
     }
     const childPrefix = relPrefix ? `${relPrefix}/${subName}` : subName;
-    scanFolderRecursive_(sub, childPrefix, outEntries);
+    scanFolderRecursive_(sub, childPrefix, outEntries, probeCtx, depth + 1);
   }
 }
 
 /**
  * 相対パスとメタデータから 1 行分の録音情報を抽出する。
  */
-function parseRecordingEntry_(relPath, fileName, sizeBytes, fallbackDate, durationSec) {
+function parseRecordingEntry_(relPath, fileName, sizeBytes, fallbackDate, durationStr) {
   const dotIdx = fileName.lastIndexOf('.');
   const stem = dotIdx > 0 ? fileName.slice(0, dotIdx) : fileName;
 
@@ -170,7 +222,7 @@ function parseRecordingEntry_(relPath, fileName, sizeBytes, fallbackDate, durati
     station,
     title,
     fileName,
-    duration: formatDurationSec_(durationSec),
+    duration: typeof durationStr === 'string' ? durationStr : formatDurationSec_(durationStr),
     sizeMb,
   };
 }
@@ -192,34 +244,77 @@ function formatDurationSec_(sec) {
 /**
  * Google Drive の Range リクエストで先頭・末尾 64KB だけ取得し、MP4/M4A の再生時間（秒）を抽出する。
  */
-function readDriveMp4DurationSec_(fileId, fileSize) {
+function readDriveMp4DurationSec_(fileId, fileSize, probeCtx) {
+  if (!fileSize || fileSize < 16) {
+    return 0;
+  }
+  if (Date.now() > probeCtx.deadlineMs) {
+    return 0;
+  }
   const chunk = 65536;
-  const token = ScriptApp.getOAuthToken();
   const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
-  const ranges = [`bytes=0-${Math.min(chunk - 1, Math.max(0, fileSize - 1))}`];
+  const ranges = [`bytes=0-${Math.min(chunk - 1, fileSize - 1)}`];
   if (fileSize > chunk) {
     ranges.push(`bytes=${fileSize - chunk}-${fileSize - 1}`);
   }
 
   for (const rangeHeader of ranges) {
-    try {
-      const resp = UrlFetchApp.fetch(url, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Range: rangeHeader,
-        },
-        muteHttpExceptions: true,
-      });
-      const code = resp.getResponseCode();
-      if (code === 200 || code === 206) {
-        const bytes = resp.getContent();
-        const dur = parseMp4DurationBytes_(bytes);
-        if (dur > 0) {
-          return dur;
-        }
-      }
-    } catch (_err) {
+    if (Date.now() > probeCtx.deadlineMs) {
       return 0;
+    }
+    if (probeCtx.requestCount > 0) {
+      Utilities.sleep(PROBE_DELAY_MS);
+    }
+    probeCtx.requestCount++;
+
+    for (let attempt = 0; attempt <= PROBE_MAX_RETRIES; attempt++) {
+      try {
+        const resp = UrlFetchApp.fetch(url, {
+          headers: {
+            Authorization: `Bearer ${probeCtx.token}`,
+            Range: rangeHeader,
+          },
+          muteHttpExceptions: true,
+        });
+        const code = resp.getResponseCode();
+        if (code === 429 || (code >= 500 && code < 600)) {
+          if (attempt < PROBE_MAX_RETRIES) {
+            const hdrs = resp.getHeaders() || {};
+            const retryAfter = Number(hdrs['Retry-After'] || hdrs['retry-after'] || 0);
+            const waitMs = retryAfter > 0
+              ? Math.min(retryAfter * 1000, 10000)
+              : Math.min(500 * Math.pow(2, attempt), 8000);
+            Utilities.sleep(waitMs);
+            continue;
+          }
+          console.warn(`Drive Range リクエストがリトライ後も失敗しました (HTTP ${code}): ${fileId}`);
+          return 0;
+        }
+        if (code === 206) {
+          const bytes = resp.getContent();
+          const dur = parseMp4DurationBytes_(bytes);
+          if (dur > 0) {
+            return dur;
+          }
+          break;
+        }
+        if (code === 200) {
+          const hdrs = resp.getHeaders() || {};
+          const contentLen = Number(hdrs['Content-Length'] || hdrs['content-length'] || fileSize);
+          if (contentLen > MAX_FULL_BODY_BYTES) {
+            console.warn(`Range 非対応の巨大応答をスキップしました (${contentLen} bytes): ${fileId}`);
+            return 0;
+          }
+          const bytes = resp.getContent();
+          const dur = parseMp4DurationBytes_(bytes);
+          return dur > 0 ? dur : 0;
+        }
+        console.warn(`Drive Range リクエストが失敗しました (HTTP ${code}): ${fileId}`);
+        return 0;
+      } catch (err) {
+        console.warn(`Drive Range リクエストで例外が発生しました (${fileId}):`, err);
+        return 0;
+      }
     }
   }
   return 0;
@@ -319,6 +414,14 @@ function sanitizeSheetName_(rawName, usedNames) {
 }
 
 /**
+ * スプレッドシートの数式インジェクションを防ぐため先頭記号を無害化する。
+ */
+function sanitizeCellText_(val) {
+  const text = String(val == null ? '' : val);
+  return FORMULA_PREFIX_RE.test(text) ? `'${text}` : text;
+}
+
+/**
  * ワークシートにヘッダ・データ・書式・フィルタ・列幅を書き込む。
  */
 function populateSheet_(sheet, entries, isFirstSheet) {
@@ -332,11 +435,11 @@ function populateSheet_(sheet, entries, isFirstSheet) {
   const rows = [HEADERS];
   for (const e of entries) {
     rows.push([
-      e.recordedAt,
-      e.station,
-      e.title,
-      e.fileName,
-      e.duration,
+      sanitizeCellText_(e.recordedAt),
+      sanitizeCellText_(e.station),
+      sanitizeCellText_(e.title),
+      sanitizeCellText_(e.fileName),
+      sanitizeCellText_(e.duration),
       e.sizeMb,
     ]);
   }

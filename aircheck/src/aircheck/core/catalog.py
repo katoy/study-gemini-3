@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -23,6 +24,8 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from aircheck.core.vba_builder import build_vba_project_bin, embed_macro_and_button
+
+logger = logging.getLogger(__name__)
 
 CATALOG_FILENAME = "AirCheck_録音一覧.xlsm"
 GSHEET_CATALOG_FILENAME = "AirCheck_録音一覧.xlsx"
@@ -158,7 +161,8 @@ def _read_mp4_duration(path: Path) -> float | None:
                         cpos += csize
                     return None
                 pos += box_size
-    except OSError:
+    except OSError as exc:
+        logger.debug("MP4 再生時間の読み取りに失敗しました (%s): %s", path, exc)
         return None
     return None
 
@@ -186,7 +190,8 @@ def probe_audio_duration(path: Path) -> float | None:
                 "format=duration",
                 "-of",
                 "default=noprint_wrappers=1:nokey=1",
-                str(path),
+                "-i",
+                str(path.resolve()),
             ],
             capture_output=True,
             text=True,
@@ -197,7 +202,8 @@ def probe_audio_duration(path: Path) -> float | None:
             val = float(res.stdout.strip())
             if val > 0:
                 return val
-    except (OSError, subprocess.TimeoutExpired, ValueError):
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        logger.debug("ffprobe による再生時間取得に失敗しました (%s): %s", path, exc)
         return None
     return None
 
@@ -254,14 +260,19 @@ def scan_local_recordings(save_dir: Path) -> list[RecordingEntry]:
     root = save_dir.expanduser()
     if not root.is_dir():
         return []
+    root_resolved = root.resolve()
 
     entries: list[RecordingEntry] = []
     for path in root.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
+        if path.is_symlink() or not path.is_file() or path.suffix.lower() not in AUDIO_EXTENSIONS:
             continue
         try:
+            resolved = path.resolve()
+            if not resolved.is_relative_to(root_resolved):
+                continue
             stat = path.stat()
-        except OSError:
+        except OSError as exc:
+            logger.warning("録音ファイルの属性取得に失敗しました (%s): %s", path, exc)
             continue
         rel = path.relative_to(root).as_posix()
         mtime = datetime.fromtimestamp(stat.st_mtime)
@@ -305,6 +316,16 @@ def get_gsheet_macro_source() -> str:
     return _MACRO_GS_PATH.read_text(encoding="utf-8")
 
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_cell_text(value: str) -> str:
+    """Excel / Google スプレッドシートの数式インジェクションを防ぐため先頭記号を無害化する。"""
+    if value and value[0] in _FORMULA_PREFIXES:
+        return "'" + value
+    return value
+
+
 def _populate_sheet(ws, entries: list[RecordingEntry], *, is_first_sheet: bool = False) -> None:
     header_font = Font(bold=True, color="1F2937")
     header_fill = PatternFill(fill_type="solid", start_color="DCE8F7", end_color="DCE8F7")
@@ -323,10 +344,10 @@ def _populate_sheet(ws, entries: list[RecordingEntry], *, is_first_sheet: bool =
         size_mb = round(entry.size_bytes / (1024 * 1024), 2)
         ws.append(
             [
-                entry.recorded_at,
-                entry.station,
-                entry.title,
-                entry.filename,
+                sanitize_cell_text(entry.recorded_at),
+                sanitize_cell_text(entry.station),
+                sanitize_cell_text(entry.title),
+                sanitize_cell_text(entry.filename),
                 format_duration(entry.duration_sec),
                 size_mb,
             ]

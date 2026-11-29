@@ -150,8 +150,10 @@ End Sub
 
 Private Sub ScanFolderRecursive(ByVal rootPath As String, ByVal relPrefix As String, ByVal sep As String, ByRef items As Collection)
     Dim queue As Collection
+    Dim depthQueue As Collection
     Dim qIdx As Long
     Dim curRel As String
+    Dim curDepth As Long
     Dim curDir As String
     Dim subDirs As Collection
     Dim entryName As String
@@ -164,13 +166,18 @@ Private Sub ScanFolderRecursive(ByVal rootPath As String, ByVal relPrefix As Str
     Dim fMtime As Date
     Dim hasMtime As Boolean
     Dim rec As Variant
+    Const MAX_SCAN_DEPTH As Long = 10
+    Const MAX_SCAN_DIRS As Long = 500
 
     Set queue = New Collection
+    Set depthQueue = New Collection
     queue.Add relPrefix
+    depthQueue.Add 0&
     qIdx = 1
 
-    Do While qIdx <= queue.Count
+    Do While qIdx <= queue.Count And qIdx <= MAX_SCAN_DIRS
         curRel = CStr(queue(qIdx))
+        curDepth = CLng(depthQueue(qIdx))
         qIdx = qIdx + 1
 
         If Len(curRel) = 0 Then
@@ -243,10 +250,14 @@ Private Sub ScanFolderRecursive(ByVal rootPath As String, ByVal relPrefix As Str
             On Error GoTo 0
         Loop
 
-        Dim k As Long
-        For k = 1 To subDirs.Count
-            queue.Add subDirs(k)
-        Next k
+        If curDepth < MAX_SCAN_DEPTH Then
+            Dim k As Long
+            For k = 1 To subDirs.Count
+                If queue.Count >= MAX_SCAN_DIRS Then Exit For
+                queue.Add subDirs(k)
+                depthQueue.Add curDepth + 1
+            Next k
+        End If
     Loop
 End Sub
 
@@ -397,12 +408,13 @@ Private Function ReadMp4DurationSec(ByVal fullPath As String) As Double
     ReadMp4DurationSec = 0#
     On Error GoTo FailRead
     fLen = CDbl(FileLen(fullPath))
-    If fLen < 16# Then Exit Function
+    If fLen < 16# Or fLen > 2147483647# Then Exit Function
 
     fn = FreeFile
     Open fullPath For Binary Access Read As #fn
     pos = 1#
     Do While pos + 7# <= fLen
+        If pos > 2147483647# Then Exit Do
         Get #fn, CLng(pos), hdr
         boxSize = ReadU32BE(hdr, 0)
         boxType = Chr$(hdr(4)) & Chr$(hdr(5)) & Chr$(hdr(6)) & Chr$(hdr(7))
@@ -418,12 +430,14 @@ Private Function ReadMp4DurationSec(ByVal fullPath As String) As Double
             endPos = pos + boxSize - 1#
             cPos = pos + 8#
             Do While cPos + 7# <= endPos
+                If cPos > 2147483647# Then Exit Do
                 Get #fn, CLng(cPos), hdr
                 cSize = ReadU32BE(hdr, 0)
                 cType = Chr$(hdr(4)) & Chr$(hdr(5)) & Chr$(hdr(6)) & Chr$(hdr(7))
                 If cSize = 0# Then cSize = endPos - cPos + 1#
                 If cSize < 8# Or cPos + cSize - 1# > endPos Then Exit Do
                 If cType = "mvhd" And cSize >= 28# Then
+                    If cPos + 8# > 2147483647# Then Exit Do
                     Get #fn, CLng(cPos + 8#), payload
                     ver = payload(0)
                     If ver = 0 Then
@@ -616,6 +630,20 @@ Private Function CollectionHasKey(ByRef col As Collection, ByVal key As String) 
     On Error GoTo 0
 End Function
 
+Private Function SanitizeCellText(ByVal val As Variant) As String
+    Dim s As String
+    Dim ch As String
+    s = CStr(val)
+    If Len(s) > 0 Then
+        ch = Left$(s, 1)
+        If ch = "=" Or ch = "+" Or ch = "-" Or ch = "@" Or ch = vbTab Or ch = vbCr Then
+            SanitizeCellText = "'" & s
+            Exit Function
+        End If
+    End If
+    SanitizeCellText = s
+End Function
+
 Private Sub PopulateSheet(ByRef ws As Worksheet, ByRef arr() As Variant, ByVal countItems As Long, ByVal isFirstSheet As Boolean)
     Dim headers As Variant
     Dim colIdx As Long
@@ -647,6 +675,12 @@ Private Sub PopulateSheet(ByRef ws As Worksheet, ByRef arr() As Variant, ByVal c
     End If
 
     If countItems > 0 Then
+        For r = 1 To countItems
+            For colIdx = 1 To 5
+                arr(r, colIdx) = SanitizeCellText(arr(r, colIdx))
+            Next colIdx
+        Next r
+        ws.Range(ws.Cells(2, 1), ws.Cells(countItems + 1, 5)).NumberFormat = "@"
         ws.Range(ws.Cells(2, 1), ws.Cells(countItems + 1, 6)).Value = arr
         ws.Range(ws.Cells(2, 6), ws.Cells(countItems + 1, 6)).NumberFormat = "#,##0.00"" MB"""
     End If

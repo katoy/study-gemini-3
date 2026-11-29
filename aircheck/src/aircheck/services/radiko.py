@@ -17,6 +17,12 @@ from datetime import date, datetime, timedelta
 import httpx
 
 from aircheck.core.models import AreaInfo, Program, ServiceType, Station
+from aircheck.core.netutil import (
+    compute_retry_delay,
+    is_retryable_status,
+    same_origin,
+    validate_public_http_url,
+)
 from aircheck.core.timeutil import today_jst
 
 RADIKO_AUTH_KEY = b"bcd151073c03b352e1ef2fd66c32209da9ca0afa"
@@ -85,7 +91,27 @@ DEFAULT_TIMEFREE_URL = "https://tf-f-rpaa-radiko.smartstream.ne.jp/tf/playlist.m
 TIMEFREE_CHUNK_SEC = 15
 # 録音用プレイリスト作成時に 1 回で取得する区間（サーバーの上限 300 秒）
 TIMEFREE_RECORD_CHUNK_SEC = 300
-TIMEFREE_PLAYLIST_WORKERS = 8
+TIMEFREE_PLAYLIST_WORKERS = 4
+TIMEFREE_CHUNK_RETRIES = 2
+MAX_TIMEFREE_DURATION_SEC = 24 * 3600
+API_CACHE_TTL_SEC = 600.0
+
+_STATION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+_AREA_ID_RE = re.compile(r"^(all|JP([1-9]|[1-3][0-9]|4[0-7]))$")
+
+
+def _validate_station_id(station_id: str) -> str:
+    val = (station_id or "").strip()
+    if not _STATION_ID_RE.fullmatch(val):
+        raise ValueError(f"不正な放送局 ID です: {station_id!r}")
+    return val
+
+
+def _validate_area_id(area_id: str) -> str:
+    val = (area_id or "").strip()
+    if not _AREA_ID_RE.fullmatch(val):
+        raise ValueError(f"不正なエリア ID です: {area_id!r}")
+    return val
 
 
 def strip_html(text: str) -> str:
@@ -184,6 +210,10 @@ class RadikoClient:
         )
         self._auth: RadikoAuthResult | None = None
         self._auth_lock = threading.Lock()
+        self._cache_lock = threading.Lock()
+        self._area_cache: tuple[str, float] | None = None
+        self._stations_cache: dict[str, tuple[list[Station], float]] = {}
+        self._timefree_url_cache: dict[tuple[str, bool], tuple[str, float]] = {}
         self._is_premium = False
 
     def close(self) -> None:
@@ -224,6 +254,8 @@ class RadikoClient:
             return False
         with self._auth_lock:
             self._auth = None
+        with self._cache_lock:
+            self._timefree_url_cache.clear()
         return self.check_login()
 
     def check_login(self) -> bool:
@@ -247,19 +279,34 @@ class RadikoClient:
         self._is_premium = False
         with self._auth_lock:
             self._auth = None
+        with self._cache_lock:
+            self._timefree_url_cache.clear()
 
-    def detect_area(self) -> str:
+    def detect_area(self, *, force: bool = False) -> str:
         """Detect current radiko area ID (e.g., 'JP13') via radiko.jp/area."""
+        now = time.monotonic()
+        with self._cache_lock:
+            if not force and self._area_cache is not None:
+                cached_area, ts = self._area_cache
+                if (now - ts) < API_CACHE_TTL_SEC:
+                    return cached_area
+
         resp = self._client.get("https://radiko.jp/area")
         resp.raise_for_status()
         m = re.search(r'<span\s+class="(JP\d+)"', resp.text)
+        detected = ""
         if m:
-            return m.group(1)
-        m2 = re.search(r"\b(JP\d{1,2})\b", resp.text)
-        if m2:
-            return m2.group(1)
-        logger.warning("radiko のエリアを判定できないため %s を使用します", DEFAULT_AREA_ID)
-        return DEFAULT_AREA_ID
+            detected = m.group(1)
+        else:
+            m2 = re.search(r"\b(JP\d{1,2})\b", resp.text)
+            if m2:
+                detected = m2.group(1)
+        if not detected:
+            logger.warning("radiko のエリアを判定できないため %s を使用します", DEFAULT_AREA_ID)
+            return DEFAULT_AREA_ID
+        with self._cache_lock:
+            self._area_cache = (detected, time.monotonic())
+        return detected
 
     def authenticate(self, force: bool = False) -> RadikoAuthResult:
         """Execute radiko auth1 -> partialkey -> auth2 flow."""
@@ -320,30 +367,48 @@ class RadikoClient:
             )
             return self._auth
 
-    def get_stations(self, area_id: str) -> list[Station]:
+    def get_stations(self, area_id: str, *, force: bool = False) -> list[Station]:
         """エリアの放送局一覧を取得する。
 
         Args:
             area_id: エリア ID（例: JP13）。"all" なら全国の全局を返す。
+            force: True の場合はキャッシュを無視して再取得する。
 
         Returns:
             放送局のリスト。"all" の場合、各局の area_id は本来の放送エリアになる。
         """
+        area_id = _validate_area_id(area_id)
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._stations_cache.get(area_id)
+            if not force and cached is not None and (now - cached[1]) < API_CACHE_TTL_SEC:
+                return list(cached[0])
+
         if area_id == ALL_AREA_ID:
-            return self._get_all_stations()
-        url = f"https://radiko.jp/v3/station/list/{area_id}.xml"
-        resp = self._client.get(url)
-        resp.raise_for_status()
-        root = ET.fromstring(resp.text)
-        return [
-            st for elem in root.findall("station") if (st := _parse_station(elem, area_id)) is not None
-        ]
+            stations = self._get_all_stations()
+        else:
+            url = f"https://radiko.jp/v3/station/list/{area_id}.xml"
+            resp = self._client.get(url)
+            resp.raise_for_status()
+            try:
+                root = ET.fromstring(resp.text)
+            except ET.ParseError as exc:
+                raise RadikoError(f"radiko 放送局一覧 XML の解析に失敗しました: {exc}") from exc
+            stations = [
+                st for elem in root.findall("station") if (st := _parse_station(elem, area_id)) is not None
+            ]
+        with self._cache_lock:
+            self._stations_cache[area_id] = (list(stations), time.monotonic())
+        return stations
 
     def _get_all_stations(self) -> list[Station]:
         """region/full.xml から全国の放送局を重複なく取得する。"""
         resp = self._client.get(REGION_FULL_URL)
         resp.raise_for_status()
-        root = ET.fromstring(resp.text)
+        try:
+            root = ET.fromstring(resp.text)
+        except ET.ParseError as exc:
+            raise RadikoError(f"radiko 全国放送局 XML の解析に失敗しました: {exc}") from exc
         stations: list[Station] = []
         seen: set[str] = set()
         for elem in root.iter("station"):
@@ -362,11 +427,19 @@ class RadikoClient:
         station_id: str | None = None,
     ) -> list[Program]:
         """Fetch daily program schedule from v3/program/date/{YYYYMMDD}/{area_id}.xml."""
+        area_id = _validate_area_id(area_id)
+        if area_id == ALL_AREA_ID:
+            raise ValueError("番組表取得では具体的なエリア ID (例: JP13) を指定してください")
+        if station_id is not None:
+            station_id = _validate_station_id(station_id)
         date_str = target_date.strftime("%Y%m%d")
         url = f"https://radiko.jp/v3/program/date/{date_str}/{area_id}.xml"
         resp = self._client.get(url)
         resp.raise_for_status()
-        root = ET.fromstring(resp.text)
+        try:
+            root = ET.fromstring(resp.text)
+        except ET.ParseError as exc:
+            raise RadikoError(f"radiko 番組表 XML の解析に失敗しました: {exc}") from exc
 
         programs: list[Program] = []
         for st_elem in root.findall(".//stations/station"):
@@ -407,12 +480,16 @@ class RadikoClient:
 
     def get_live_stream(self, station_id: str, areafree: bool | None = None) -> tuple[str, dict[str, str]]:
         """Return (hls_playlist_url, http_headers) for a live radiko station."""
+        station_id = _validate_station_id(station_id)
         auth = self.authenticate()
         use_areafree = self._is_premium if areafree is None else areafree
         url = f"https://radiko.jp/v2/station/stream_smh_multi/{station_id}.xml"
         resp = self._client.get(url)
         resp.raise_for_status()
-        root = ET.fromstring(resp.text)
+        try:
+            root = ET.fromstring(resp.text)
+        except ET.ParseError as exc:
+            raise RadikoError(f"radiko ストリーム XML の解析に失敗しました: {exc}") from exc
 
         target_flag = "1" if use_areafree else "0"
         fallback_url = ""
@@ -455,8 +532,11 @@ class RadikoClient:
         Returns:
             (プレイリスト URL, リクエストヘッダ) のタプル。
         """
+        station_id = _validate_station_id(station_id)
         if start_time >= end_time:
             raise RadikoError("タイムフリーの開始時刻は終了時刻より前である必要があります")
+        if (end_time - start_time).total_seconds() > MAX_TIMEFREE_DURATION_SEC:
+            raise RadikoError("タイムフリーの指定時間は最大 24 時間までです")
         auth = self.authenticate()
         ft = start_time.strftime("%Y%m%d%H%M%S")
         to = end_time.strftime("%Y%m%d%H%M%S")
@@ -490,8 +570,11 @@ class RadikoClient:
         Raises:
             RadikoError: セグメントが 1 つも取得できなかった場合。
         """
+        station_id = _validate_station_id(station_id)
         if start_time >= end_time:
             raise RadikoError("タイムフリーの開始時刻は終了時刻より前である必要があります")
+        if (end_time - start_time).total_seconds() > MAX_TIMEFREE_DURATION_SEC:
+            raise RadikoError("タイムフリーの指定時間は最大 24 時間までです")
         auth = self.authenticate()
         headers = {"X-Radiko-AuthToken": auth.auth_token, "X-Radiko-AreaId": auth.area_id}
         base_url = self._timefree_base_url(station_id)
@@ -504,17 +587,38 @@ class RadikoClient:
             seeks.append(seek.strftime("%Y%m%d%H%M%S"))
             seek += timedelta(seconds=TIMEFREE_RECORD_CHUNK_SEC)
 
+        def _get_with_retry(req_url: str, *, req_params: dict[str, str] | None = None, req_headers: dict[str, str] | None = None) -> httpx.Response:
+            last_exc: Exception | None = None
+            for attempt in range(TIMEFREE_CHUNK_RETRIES + 1):
+                try:
+                    r = self._client.get(req_url, params=req_params, headers=req_headers)
+                    r.raise_for_status()
+                    return r
+                except httpx.HTTPStatusError as exc:
+                    last_exc = exc
+                    if not is_retryable_status(exc.response.status_code) or attempt >= TIMEFREE_CHUNK_RETRIES:
+                        raise
+                    time.sleep(compute_retry_delay(attempt, exc.response.headers.get("retry-after"), base=0.5, cap=6.0))
+                except httpx.HTTPError as exc:
+                    last_exc = exc
+                    if attempt >= TIMEFREE_CHUNK_RETRIES:
+                        raise
+                    time.sleep(compute_retry_delay(attempt, base=0.3, cap=4.0))
+            if last_exc is not None:
+                raise last_exc
+            raise RadikoError(f"タイムフリーチャンクの取得に失敗しました: {req_url}")
+
         def _fetch_chunk(seek_str: str) -> list[tuple[str, str]]:
             params = _timefree_params(
                 station_id, ft, to, length_sec=TIMEFREE_RECORD_CHUNK_SEC, seek=seek_str
             )
-            master = self._client.get(base_url, params=params, headers=headers)
-            master.raise_for_status()
-            media_url = next((ln for ln in master.text.splitlines() if ln.startswith("http")), "")
+            master = _get_with_retry(base_url, req_params=params, req_headers=headers)
+            media_url = next((ln.strip() for ln in master.text.splitlines() if ln.strip().startswith("http")), "")
             if not media_url:
                 return []
-            media = self._client.get(media_url, headers=headers)
-            media.raise_for_status()
+            safe_media_url = validate_public_http_url(media_url)
+            media_headers = headers if same_origin(safe_media_url, base_url) else None
+            media = _get_with_retry(safe_media_url, req_headers=media_headers)
             lines = media.text.splitlines()
             return [
                 (info, uri)
@@ -560,6 +664,14 @@ class RadikoClient:
         Returns:
             エリアフリー状態に合う URL。取得失敗・該当なしの場合は既定の URL。
         """
+        station_id = _validate_station_id(station_id)
+        cache_key = (station_id, self._is_premium)
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._timefree_url_cache.get(cache_key)
+            if cached is not None and (now - cached[1]) < API_CACHE_TTL_SEC:
+                return cached[0]
+
         try:
             resp = self._client.get(f"https://radiko.jp/v3/station/stream/pc_html5/{station_id}.xml")
             resp.raise_for_status()
@@ -568,11 +680,15 @@ class RadikoClient:
             logger.warning("タイムフリー URL 一覧の取得に失敗したため既定値を使います: %s", exc)
             return DEFAULT_TIMEFREE_URL
         target_flag = "1" if self._is_premium else "0"
+        resolved = DEFAULT_TIMEFREE_URL
         for elem in root.findall("url"):
             url = (elem.findtext("playlist_create_url") or "").strip()
             if url and elem.attrib.get("timefree") == "1" and elem.attrib.get("areafree") == target_flag:
-                return url
-        return DEFAULT_TIMEFREE_URL
+                resolved = url
+                break
+        with self._cache_lock:
+            self._timefree_url_cache[cache_key] = (resolved, time.monotonic())
+        return resolved
 
     @staticmethod
     def available_dates() -> list[date]:

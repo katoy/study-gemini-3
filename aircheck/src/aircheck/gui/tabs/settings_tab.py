@@ -23,6 +23,7 @@ from aircheck.core.config import AppSettings, default_save_dir, record_save_dir_
 from aircheck.core.models import SaveTarget
 from aircheck.gui.widgets.mac_controls import SectionHeader
 from aircheck.gui.widgets.path_bar import MacPathBar
+from aircheck.services.gdrive import validate_gdrive_folder_path
 
 
 def _existing_dialog_start_dir(path_str: str) -> str:
@@ -37,7 +38,7 @@ def _existing_dialog_start_dir(path_str: str) -> str:
 class SettingsTab(QWidget):
     """タブ 4: 3 セクション構成の設定画面。"""
 
-    settings_saved = Signal(object, str)  # (AppSettings, radiko_password)
+    settings_saved = Signal(object, object)  # (AppSettings, radiko_password | None)
     radiko_login_test_requested = Signal(str, str)  # (email, password)
     gdrive_auth_requested = Signal()
     gdrive_disconnect_requested = Signal()
@@ -138,7 +139,7 @@ class SettingsTab(QWidget):
         self.gdrive_folder_edit = QLineEdit(settings.gdrive_folder_name, self)
         self.gdrive_folder_edit.setFixedWidth(180)
         self.gdrive_folder_edit.setPlaceholderText("AirCheck")
-        self.gdrive_folder_edit.editingFinished.connect(self._emit_settings_saved)
+        self.gdrive_folder_edit.editingFinished.connect(self._on_gdrive_folder_edited)
         folder_row.addWidget(self.gdrive_folder_edit)
 
         self.gdrive_auth_btn = QPushButton("Google Drive に接続", self)
@@ -284,14 +285,28 @@ class SettingsTab(QWidget):
             return
         self._apply_save_dir(chosen)
 
-    def _on_gdrive_auth_clicked(self) -> None:
+    def _on_gdrive_folder_edited(self) -> None:
+        raw = self.gdrive_folder_edit.text().strip()
+        try:
+            valid = validate_gdrive_folder_path(raw)
+        except ValueError as exc:
+            QMessageBox.warning(self, "フォルダ名が不正です", str(exc))
+            self.gdrive_folder_edit.setText(self._settings.gdrive_folder_name or "AirCheck")
+            return
+        if valid != raw:
+            self.gdrive_folder_edit.setText(valid)
         self._emit_settings_saved()
+
+    def _on_gdrive_auth_clicked(self) -> None:
+        self._on_gdrive_folder_edited()
+        self.gdrive_auth_btn.setEnabled(False)
         self.gdrive_auth_requested.emit()
 
     def _on_gdrive_disconnect_clicked(self) -> None:
         self.gdrive_disconnect_requested.emit()
 
     def show_gdrive_auth_result(self, ok: bool, detail: str = "") -> None:
+        self.gdrive_auth_btn.setEnabled(True)
         self.set_gdrive_connected(ok)
         if ok:
             QMessageBox.information(
@@ -308,11 +323,16 @@ class SettingsTab(QWidget):
 
     def _build_settings(self) -> AppSettings:
         target = SaveTarget.GDRIVE.value if self.rb_gdrive.isChecked() else SaveTarget.LOCAL.value
+        raw_folder = self.gdrive_folder_edit.text().strip() or "AirCheck"
+        try:
+            folder_name = validate_gdrive_folder_path(raw_folder)
+        except ValueError:
+            folder_name = self._settings.gdrive_folder_name or "AirCheck"
         return AppSettings(
             save_dir=self.path_bar.path().strip(),
             save_dir_history=list(self._save_dir_history),
             save_target=target,
-            gdrive_folder_name=self.gdrive_folder_edit.text().strip() or "AirCheck",
+            gdrive_folder_name=folder_name,
             gdrive_keep_local=self.gdrive_keep_local_cb.isChecked(),
             output_format=self._settings.output_format,
             player_backend=self._settings.player_backend,
@@ -324,16 +344,19 @@ class SettingsTab(QWidget):
             table_column_widths=dict(self._settings.table_column_widths),
         )
 
-    def _emit_settings_saved(self) -> None:
+    def _emit_settings_saved(self, *, include_password: bool = False) -> None:
         updated = self._build_settings()
         self._settings = updated
-        self.settings_saved.emit(updated, self.password_edit.text())
+        pwd: str | None = self.password_edit.text() if include_password else None
+        self.settings_saved.emit(updated, pwd)
 
     def _on_save_and_test_login(self) -> None:
-        self._emit_settings_saved()
+        self.premium_check_btn.setEnabled(False)
+        self._emit_settings_saved(include_password=True)
         self.radiko_login_test_requested.emit(self.email_edit.text().strip(), self.password_edit.text())
 
     def show_login_result(self, ok: bool, detail: str = "") -> None:
+        self.premium_check_btn.setEnabled(True)
         if ok:
             QMessageBox.information(
                 self,

@@ -3,6 +3,8 @@ from __future__ import annotations
 import html
 import logging
 import re
+import threading
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -129,6 +131,9 @@ class RadiruError(RuntimeError):
     """Raised when NHK Radiru API requests fail."""
 
 
+CONFIG_CACHE_TTL_SEC = 1800.0
+
+
 class RadiruClient:
     """Client for NHK Radiru (live, schedule, and on-demand / gogaku)."""
 
@@ -139,7 +144,9 @@ class RadiruClient:
             follow_redirects=True,
             headers={"User-Agent": USER_AGENT},
         )
+        self._lock = threading.Lock()
         self._areas_cache: dict[str, RadiruAreaConfig] = {}
+        self._areas_cached_at: float = 0.0
         self._schedule_url_template: str = ""
 
     def close(self) -> None:
@@ -148,20 +155,30 @@ class RadiruClient:
 
     def fetch_config(self, force: bool = False) -> dict[str, RadiruAreaConfig]:
         """Fetch and parse NHK config_web.xml for stream URLs and API endpoints."""
-        if self._areas_cache and not force:
-            return self._areas_cache
+        now = time.monotonic()
+        with self._lock:
+            if (
+                self._areas_cache
+                and not force
+                and (now - self._areas_cached_at) < CONFIG_CACHE_TTL_SEC
+            ):
+                return dict(self._areas_cache)
 
         resp = self._client.get(CONFIG_WEB_URL)
         resp.raise_for_status()
-        root = ET.fromstring(resp.text)
+        try:
+            root = ET.fromstring(resp.text)
+        except ET.ParseError as exc:
+            raise RadiruError(f"NHK 設定 XML の解析に失敗しました: {exc}") from exc
 
         # Capture dynamic program list URL template if provided
         # url_program_noa は「現在放送中」用で日付指定できないため使わない
         prog_url = root.findtext(".//url_program_day") or ""
+        schedule_template = ""
         if prog_url:
             if prog_url.startswith("//"):
                 prog_url = "https:" + prog_url
-            self._schedule_url_template = prog_url.strip()
+            schedule_template = prog_url.strip()
 
         areas: dict[str, RadiruAreaConfig] = {}
         for data_elem in root.findall(".//stream_url/data"):
@@ -181,8 +198,12 @@ class RadiruClient:
                     fm_hls=fm_hls,
                 )
 
-        self._areas_cache = areas
-        return areas
+        with self._lock:
+            self._areas_cache = areas
+            self._areas_cached_at = time.monotonic()
+            if schedule_template:
+                self._schedule_url_template = schedule_template
+        return dict(areas)
 
     def list_areas(self, include_all: bool = False) -> list[AreaInfo]:
         areas: list[AreaInfo] = []
@@ -275,7 +296,10 @@ class RadiruClient:
         if not area:
             return []
 
-        nhk_service = R8_SERVICE_IDS.get(channel_key.lower(), channel_key.lower())
+        ch_key = channel_key.strip().lower()
+        nhk_service = R8_SERVICE_IDS.get(ch_key)
+        if not nhk_service:
+            raise ValueError(f"不正な NHK チャンネルキーです: {channel_key!r}")
         date_str = target_date.strftime("%Y-%m-%d")
         template = self._schedule_url_template or PROGRAM_DAY_URL_TEMPLATE
         url = template.replace("{area}", area.area_key).replace("{service}", nhk_service)
@@ -284,7 +308,13 @@ class RadiruClient:
 
         resp = self._client.get(url)
         resp.raise_for_status()
-        service_root = resp.json().get(nhk_service)
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise RadiruError(f"NHK 番組表 JSON の解析に失敗しました: {exc}") from exc
+        if not isinstance(body, dict):
+            return []
+        service_root = body.get(nhk_service)
         if not isinstance(service_root, dict):
             return []
         items = service_root.get("publication", [])
@@ -336,7 +366,12 @@ class RadiruClient:
         url = ONDEMAND_GOGAKU_URL if gogaku else ONDEMAND_NEW_ARRIVALS_URL
         resp = self._client.get(url)
         resp.raise_for_status()
-        payload = resp.json()
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise RadiruError(f"NHK 聴き逃し一覧 JSON の解析に失敗しました: {exc}") from exc
+        if not isinstance(payload, dict):
+            return []
 
         raw_items = payload.get("corners") or payload.get("data_list") or payload.get("series") or []
         series_list: list[OnDemandSeries] = []
@@ -369,7 +404,12 @@ class RadiruClient:
 
         resp = self._client.get(ONDEMAND_SERIES_URL, params=params)
         resp.raise_for_status()
-        payload = resp.json()
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise RadiruError(f"NHK 聴き逃しエピソード JSON の解析に失敗しました: {exc}") from exc
+        if not isinstance(payload, dict):
+            return []
 
         series_title = html.unescape(str(payload.get("title") or "").strip())
         raw_episodes = payload.get("episodes") or []
@@ -389,6 +429,10 @@ class RadiruClient:
                 onair_date=onair_str,
                 closing_date=closing_str,
             )
+            try:
+                dur_sec = max(0, int(float(ep.get("duration") or 0)))
+            except (TypeError, ValueError):
+                dur_sec = 0
             episodes.append(
                 OnDemandEpisode(
                     series_title=series_title,
@@ -396,7 +440,7 @@ class RadiruClient:
                     stream_url=stream_url,
                     onair_date=onair_str,
                     closing_date=closing_str,
-                    duration_sec=int(ep.get("duration") or 0),
+                    duration_sec=dur_sec,
                     start_time=start_dt,
                 )
             )

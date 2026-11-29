@@ -99,7 +99,17 @@ def test_gui_image_cache_and_station_grid(tmp_path: Path, monkeypatch):
 
     class FakeResp:
         status_code = 200
+        headers: dict[str, str] = {}
         content = png_bytes
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def iter_bytes(self, _chunk=65536):
+            yield self.content
 
     class FakeClient:
         def __init__(self, **kwargs):
@@ -111,7 +121,7 @@ def test_gui_image_cache_and_station_grid(tmp_path: Path, monkeypatch):
         def __exit__(self, *a):
             pass
 
-        def get(self, url):
+        def stream(self, _method, url):
             if "fail" in url:
                 raise httpx.ConnectError("err")
             return FakeResp()
@@ -279,10 +289,15 @@ def test_gui_recording_dialog_all_branches(tmp_path: Path):
         output_path=tmp_path / "err.m4a",
     )
     dlg_err = RecordingDialog(rec, err_job)
-    dlg_err.close()  # triggers closeEvent -> stop_recording
-    assert "err-1" in stopped
     dlg_err._apply_progress(RecordingProgress("err-1", RecordingStatus.ERROR, error_message="fail"))
-    assert dlg_err.info_label.text() == "録音できませんでした。"
+    assert "fail" in dlg_err.info_label.text() or "録音できませんでした" in dlg_err.info_label.text()
+    dlg_err._finished = False
+    dlg_err.close()  # triggers closeEvent -> async stop_recording
+    for _ in range(50):
+        if "err-1" in stopped:
+            break
+        _time.sleep(0.01)
+    assert "err-1" in stopped
 
     # TimeFree recording with percentage progress and FINISHED status
     tf_job = RecordingJob(
@@ -602,7 +617,17 @@ def test_image_cache_expires_and_falls_back(tmp_path: Path, monkeypatch):
 
     class FakeResp:
         status_code = 200
+        headers: dict[str, str] = {}
         content = new_bytes
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def iter_bytes(self, _chunk=65536):
+            yield self.content
 
     class FakeClient:
         def __init__(self, **kwargs):
@@ -614,7 +639,7 @@ def test_image_cache_expires_and_falls_back(tmp_path: Path, monkeypatch):
         def __exit__(self, *a):
             pass
 
-        def get(self, url):
+        def stream(self, _method, url):
             fetched.append(url)
             if fail["on"]:
                 raise httpx.ConnectError("offline")

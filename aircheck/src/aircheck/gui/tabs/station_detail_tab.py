@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import html
 from datetime import date
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -90,9 +91,14 @@ class StationDetailTab(QWidget):
         self._programs: list[Program] = []
         self._series_list: list[OnDemandSeries] = []
         self._current_image_url: str = ""
+        self._pending_image_url: str = ""
         self._restoring_column_widths = False
         self._image_loader = image_loader or ImageLoader(parent=self)
         self._image_loader.image_ready.connect(self._on_image_ready)
+        self._image_debounce_timer = QTimer(self)
+        self._image_debounce_timer.setSingleShot(True)
+        self._image_debounce_timer.setInterval(150)
+        self._image_debounce_timer.timeout.connect(self._flush_pending_image_request)
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -126,6 +132,7 @@ class StationDetailTab(QWidget):
 
         # Station title (14pt Bold)
         self.station_title = QLabel("")
+        self.station_title.setTextFormat(Qt.TextFormat.PlainText)
         self.station_title.setStyleSheet("font-size: 14px; font-weight: bold;")
         layout.addWidget(self.station_title)
 
@@ -155,10 +162,12 @@ class StationDetailTab(QWidget):
         meta_col.addLayout(time_row)
 
         self.program_name_label = QLabel("番組名")
+        self.program_name_label.setTextFormat(Qt.TextFormat.PlainText)
         self.program_name_label.setStyleSheet("font-size: 13px;")
         meta_col.addWidget(self.program_name_label)
 
         self.program_desc_label = QLabel("")
+        self.program_desc_label.setTextFormat(Qt.TextFormat.PlainText)
         self.program_desc_label.setWordWrap(True)
         self.program_desc_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.program_desc_label.setFixedHeight(60)
@@ -367,7 +376,7 @@ class StationDetailTab(QWidget):
 
             title_item = QTableWidgetItem(prog.title)
             if prog.description:
-                title_item.setToolTip(prog.description[:300])
+                title_item.setToolTip(html.escape(prog.description[:300]))
             self.program_table.setItem(row, 3, title_item)
 
         if on_air_prog is not None and on_air_row is not None:
@@ -444,7 +453,11 @@ class StationDetailTab(QWidget):
             self.episode_table.setItem(row, 2, QTableWidgetItem(ep.onair_date))
             self.episode_table.setItem(row, 3, QTableWidgetItem(ep.episode_title))
 
-    def _display_program_meta(self, prog: Program) -> None:
+    def show_ondemand_error(self) -> None:
+        """聴き逃し一覧／エピソード取得失敗時にローディング表示を終了する。"""
+        self.ondemand_loading_bar.setVisible(False)
+
+    def _display_program_meta(self, prog: Program, *, debounce_image: bool = False) -> None:
         self.onair_time_label.setText(
             f"{prog.start_time.strftime('%H:%M')}〜{prog.end_time.strftime('%H:%M')}"
         )
@@ -456,22 +469,42 @@ class StationDetailTab(QWidget):
             desc_parts.append(prog.description)
         full_desc = "  ".join(desc_parts)
         self.program_desc_label.setText(full_desc[:180] + (" ..." if len(full_desc) > 180 else ""))
-        self.program_desc_label.setToolTip(full_desc)
+        self.program_desc_label.setToolTip(html.escape(full_desc))
 
         img_url = prog.image_url or (self._station.logo_url if self._station else "")
-        self._set_header_image(img_url)
+        self._set_header_image(img_url, debounce=debounce_image)
 
-    def _set_header_image(self, url: str) -> None:
+    def _set_header_image(self, url: str, *, debounce: bool = False) -> None:
         self._current_image_url = url
+        self._image_debounce_timer.stop()
         if self._station is not None:
             self.logo_view.setPixmap(make_station_placeholder_pixmap(self._station, 156, 96))
         else:
             self.logo_view.clear()
         if not url:
+            self._pending_image_url = ""
             return
-        cached = self._image_loader.request(url)
+        cached = self._image_loader.get_cached(url)
         if cached is not None:
+            self._pending_image_url = ""
             self._apply_header_pixmap(cached)
+            return
+        if debounce:
+            self._pending_image_url = url
+            self._image_debounce_timer.start()
+            return
+        self._pending_image_url = ""
+        loaded = self._image_loader.request(url)
+        if loaded is not None:
+            self._apply_header_pixmap(loaded)
+
+    def _flush_pending_image_request(self) -> None:
+        url = self._pending_image_url
+        self._pending_image_url = ""
+        if url and url == self._current_image_url:
+            loaded = self._image_loader.request(url)
+            if loaded is not None:
+                self._apply_header_pixmap(loaded)
 
     def _apply_header_pixmap(self, pixmap: QPixmap) -> None:
         if pixmap.isNull():
@@ -494,7 +527,7 @@ class StationDetailTab(QWidget):
             return
         row = rows[0].row()
         if 0 <= row < len(self._programs):
-            self._display_program_meta(self._programs[row])
+            self._display_program_meta(self._programs[row], debounce_image=True)
 
     def _on_fav_clicked(self) -> None:
         if self._station is not None:

@@ -239,10 +239,22 @@ def test_cli_all_subcommands(tmp_path: Path, monkeypatch, capsys):
     assert cli_mod._wait_recording(StepRecorder([]), "j1") == 1
     assert cli_mod._wait_recording(StepRecorder([RecordingStatus.RECORDING, RecordingStatus.ERROR]), "j1") == 1
 
-    captured_handler = {}
-    monkeypatch.setattr(cli_mod.signal, "signal", lambda sig, fn: captured_handler.__setitem__(sig, fn))
-    sr = StepRecorder([RecordingStatus.FINISHED])
+    registered_handlers: list = []
+
+    def _capture_signal(sig, fn):
+        if sig == cli_mod.signal.SIGINT:
+            registered_handlers.append(fn)
+
+    monkeypatch.setattr(cli_mod.signal, "signal", _capture_signal)
+    sr = StepRecorder([RecordingStatus.RECORDING, RecordingStatus.CANCELED])
+    orig_get_job = sr.get_job
+
+    def _get_job_and_interrupt(jid):
+        if sr._idx == 0 and registered_handlers:
+            registered_handlers[0](cli_mod.signal.SIGINT, None)
+        return orig_get_job(jid)
+
+    sr.get_job = _get_job_and_interrupt  # type: ignore[method-assign]
     assert cli_mod._wait_recording(sr, "j1") == 0
-    captured_handler[cli_mod.signal.SIGINT](None, None)
     assert sr.stopped is True
     capsys.readouterr()

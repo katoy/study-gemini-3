@@ -20,10 +20,11 @@ from aircheck.core.config import ConfigStore
 from aircheck.core.filename import build_recording_path
 from aircheck.core.logging_setup import setup_logging
 from aircheck.core.models import OutputFormat, RecordingJob, RecordingStatus, ServiceType
+from aircheck.core.netutil import validate_public_http_url
 from aircheck.core.timeutil import today_jst
 from aircheck.media.player import RadioPlayer
-from aircheck.media.recorder import RadioRecorder
-from aircheck.services.radiko import RadikoClient
+from aircheck.media.recorder import RadioRecorder, _cleanup_temp_playlist
+from aircheck.services.radiko import MAX_TIMEFREE_DURATION_SEC, RadikoClient
 from aircheck.services.radiru import RadiruClient, parse_ondemand_start_time
 
 logger = logging.getLogger(__name__)
@@ -346,7 +347,16 @@ class AirCheckMCPServer:
     ) -> Path:
         out_raw = str(args.get("output_path", "")).strip()
         if out_raw:
-            return Path(out_raw).expanduser()
+            base_dir = self.settings.save_path.resolve()
+            candidate = Path(out_raw).expanduser()
+            resolved = candidate.resolve() if candidate.is_absolute() else (base_dir / candidate).resolve()
+            if not resolved.is_relative_to(base_dir):
+                raise ValueError(
+                    f"output_path は保存先フォルダ ({base_dir}) 配下のみ指定できます: {out_raw}"
+                )
+            if resolved.name.startswith("-"):
+                raise ValueError(f"不正な出力ファイル名です: {resolved.name!r}")
+            return resolved
         return build_recording_path(
             self.settings.save_path,
             station_name,
@@ -391,13 +401,17 @@ class AirCheckMCPServer:
             return matched[0].stream_url, {}, ServiceType.RADIRU, matched[0].name
         raise ValueError(f"不正なサービスです: {service}")
 
-    def _wait_job(self, job_id: str) -> RecordingJob:
+    def _wait_job(self, job_id: str, *, timeout_sec: float = 7200.0) -> RecordingJob:
+        deadline = time.monotonic() + max(1.0, timeout_sec)
         while True:
             job = self.recorder.get_job(job_id)
             if job is None:
                 raise RuntimeError(f"録音ジョブが見つかりません: {job_id}")
             if job.status in (RecordingStatus.FINISHED, RecordingStatus.CANCELED, RecordingStatus.ERROR):
                 return job
+            if time.monotonic() >= deadline:
+                self.recorder.stop_recording(job_id)
+                raise TimeoutError(f"録音ジョブがタイムアウトしました ({timeout_sec:.0f}秒): {job_id}")
             time.sleep(0.1)
 
     def _tool_list_areas(self, args: dict[str, Any]) -> list[dict[str, str]]:
@@ -522,7 +536,7 @@ class AirCheckMCPServer:
             duration_sec=duration,
         )
         if bool(args.get("wait", False)):
-            job = self._wait_job(job.job_id)
+            job = self._wait_job(job.job_id, timeout_sec=duration + 120.0)
         return _job_to_dict(job)
 
     def _tool_record_timefree(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -531,30 +545,34 @@ class AirCheckMCPServer:
         to = datetime.strptime(str(args.get("to", "")), "%Y%m%d%H%M%S")
         if ft >= to:
             raise ValueError("ft は to より前の時刻を指定してください")
+        if (to - ft).total_seconds() > MAX_TIMEFREE_DURATION_SEC:
+            raise ValueError("タイムフリーの指定時間は最大 24 時間までです")
         title = str(args.get("title", "TimeFree")) or "TimeFree"
         fmt = OutputFormat(str(args.get("format", "m4a")))
-        stream_url, headers = self.radiko.get_timefree_record_source(station, ft, to)
         out_path = self._resolve_output_path(
             args, station_name=station, title=title, fmt=fmt, timestamp=ft, is_timefree=True
         )
-        job = self.recorder.start_recording(
-            title=title,
-            station_name=station,
-            service=ServiceType.RADIKO,
-            stream_url=stream_url,
-            output_path=out_path,
-            output_format=fmt,
-            headers=headers,
-            is_timefree=True,
-        )
+        stream_url, headers = self.radiko.get_timefree_record_source(station, ft, to)
+        try:
+            job = self.recorder.start_recording(
+                title=title,
+                station_name=station,
+                service=ServiceType.RADIKO,
+                stream_url=stream_url,
+                output_path=out_path,
+                output_format=fmt,
+                headers=headers,
+                is_timefree=True,
+            )
+        except Exception:
+            _cleanup_temp_playlist(stream_url)
+            raise
         if bool(args.get("wait", True)):
             job = self._wait_job(job.job_id)
         return _job_to_dict(job)
 
     def _tool_record_ondemand(self, args: dict[str, Any]) -> dict[str, Any]:
-        stream_url = str(args.get("stream_url", "")).strip()
-        if not stream_url.startswith(("http://", "https://")):
-            raise ValueError("stream_url は http:// または https:// の URL を指定してください")
+        stream_url = validate_public_http_url(str(args.get("stream_url", "")).strip())
         title = self._require_str(args, "title")
         series_title = str(args.get("series_title", "")).strip()
         station_name = "らじる★らじる 聴き逃しサービス"

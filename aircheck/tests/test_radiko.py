@@ -218,7 +218,8 @@ def test_radiko_edge_and_error_paths(httpx_mock: HTTPXMock):
         client.logout()
 
         assert client.detect_area() == "JP40"
-        assert client.detect_area() == "JP13"
+        assert client.detect_area() == "JP40"  # TTL キャッシュが効く
+        assert client.detect_area(force=True) == "JP13"
 
         with pytest.raises(RadikoError):
             client.authenticate()

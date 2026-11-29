@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -10,6 +13,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class HelpDialog(QDialog):
@@ -25,10 +30,16 @@ class HelpDialog(QDialog):
         layout.setSpacing(8)
 
         self.viewer = QTextBrowser(self)
-        self.viewer.setOpenExternalLinks(True)
+        self.viewer.setOpenExternalLinks(False)
+        self.viewer.setOpenLinks(False)
+        self.viewer.anchorClicked.connect(self._on_anchor_clicked)
         self.viewer.setStyleSheet("QTextBrowser { padding: 8px; font-size: 13px; }")
         if markdown_path.exists():
-            self.viewer.setMarkdown(markdown_path.read_text(encoding="utf-8"))
+            try:
+                self.viewer.setMarkdown(markdown_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError) as exc:
+                logger.warning("ヘルプファイルの読み込みに失敗しました (%s): %s", markdown_path, exc)
+                self.viewer.setPlainText(f"ヘルプファイルを読み込めませんでした: {markdown_path.name}")
         else:
             self.viewer.setPlainText(f"ヘルプファイルが見つかりませんでした: {markdown_path.name}")
         layout.addWidget(self.viewer, stretch=1)
@@ -40,3 +51,8 @@ class HelpDialog(QDialog):
         close_btn.clicked.connect(self.close)
         btn_row.addWidget(close_btn)
         layout.addLayout(btn_row)
+
+    @staticmethod
+    def _on_anchor_clicked(url: QUrl) -> None:
+        if url.scheme().lower() in ("http", "https"):
+            QDesktopServices.openUrl(url)

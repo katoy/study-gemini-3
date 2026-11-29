@@ -190,7 +190,11 @@ class ConfigStore:
         self.rclone_config_file = self.config_dir / "rclone.conf"
 
     def ensure_dir(self) -> None:
-        self.config_dir.mkdir(parents=True, exist_ok=True)
+        self.config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            os.chmod(self.config_dir, 0o700)
+        except OSError:
+            pass
 
     def load_settings(self) -> AppSettings:
         if not self.settings_file.exists():
@@ -216,7 +220,8 @@ class ConfigStore:
             return ""
         try:
             return keyring.get_password(KEYRING_SERVICE, email) or ""
-        except KeyringError:
+        except KeyringError as exc:
+            logger.warning("Keyring からのパスワード取得に失敗しました: %s", exc)
             return ""
 
     def set_radiko_password(self, email: str, password: str) -> bool:
@@ -228,7 +233,8 @@ class ConfigStore:
             else:
                 self.delete_radiko_password(email)
             return True
-        except KeyringError:
+        except KeyringError as exc:
+            logger.warning("Keyring へのパスワード保存に失敗しました: %s", exc)
             return False
 
     def delete_radiko_password(self, email: str) -> None:
@@ -236,18 +242,30 @@ class ConfigStore:
             return
         try:
             keyring.delete_password(KEYRING_SERVICE, email)
-        except KeyringError:
-            pass
+        except KeyringError as exc:
+            logger.warning("Keyring からのパスワード削除に失敗しました: %s", exc)
 
     def load_favorites(self) -> list[Station]:
         if not self.favorites_file.exists():
             return []
         try:
             items = json.loads(self.favorites_file.read_text(encoding="utf-8"))
-            return [Station.from_dict(item) for item in items if isinstance(item, dict)]
+            if not isinstance(items, list):
+                raise ValueError("favorites.json のルートがリストではありません")
         except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
             _backup_corrupt_file(self.favorites_file, exc)
             return []
+
+        stations: list[Station] = []
+        for idx, item in enumerate(items):
+            if not isinstance(item, dict):
+                logger.warning("favorites.json の要素 #%d が不正な形式のためスキップします", idx)
+                continue
+            try:
+                stations.append(Station.from_dict(item))
+            except (ValueError, TypeError) as exc:
+                logger.warning("favorites.json の要素 #%d を読み込めないためスキップします: %s", idx, exc)
+        return stations
 
     def save_favorites(self, stations: list[Station]) -> None:
         self.ensure_dir()

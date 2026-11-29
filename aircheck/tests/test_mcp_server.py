@@ -164,7 +164,10 @@ class _FakePlayer:
 
 
 def _make_server(tmp_path: Path, recorder: _FakeRecorder | None = None) -> AirCheckMCPServer:
+    from aircheck.core.config import AppSettings
+
     store = ConfigStore(config_dir=tmp_path)
+    store.save_settings(AppSettings(save_dir=str(tmp_path)))
     store.toggle_favorite(Station("TBS", "TBSラジオ", ServiceType.RADIKO, "JP13"))
     return AirCheckMCPServer(
         store=store,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import html
+import logging
 import threading
 
 from PySide6.QtCore import Qt, Signal
@@ -16,6 +18,8 @@ from PySide6.QtWidgets import (
 from aircheck import APP_DISPLAY_NAME
 from aircheck.core.models import RecordingJob, RecordingProgress, RecordingStatus
 from aircheck.media.recorder import RadioRecorder
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_time_seconds(time_str: str) -> float | None:
@@ -52,7 +56,10 @@ class RecordingDialog(QDialog):
         self.recorder = recorder
         self.job = job
         self._finished = False
+        self._stopping = False
+        self._closed = False
 
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowTitle(APP_DISPLAY_NAME)
         self.setFixedSize(300, 100)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, False)
@@ -62,8 +69,9 @@ class RecordingDialog(QDialog):
         layout.setSpacing(6)
 
         full_title = f"録音中:〈{job.station_name}〉{job.title}"
-        self.title_label = QLabel(full_title, self)
-        self.title_label.setToolTip(full_title)
+        self.title_label = QLabel(self)
+        self.title_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.title_label.setToolTip(html.escape(full_title))
         self.title_label.setStyleSheet("font-size: 13px;")
         fm = self.title_label.fontMetrics()
         self.title_label.setText(fm.elidedText(full_title, Qt.TextElideMode.ElideRight, 284))
@@ -83,6 +91,7 @@ class RecordingDialog(QDialog):
         bottom_row.setSpacing(6)
 
         self.info_label = QLabel("録音開始待ち", self)
+        self.info_label.setTextFormat(Qt.TextFormat.PlainText)
         self.info_label.setStyleSheet("font-size: 12px;")
         bottom_row.addWidget(self.info_label, stretch=1)
 
@@ -97,10 +106,15 @@ class RecordingDialog(QDialog):
 
     def handle_progress_from_thread(self, progress: RecordingProgress) -> None:
         """Thread-safe entry point called from RadioRecorder monitor thread."""
-        self.progress_signal.emit(progress)
+        if self._closed:
+            return
+        try:
+            self.progress_signal.emit(progress)
+        except RuntimeError:
+            pass
 
     def _apply_progress(self, progress: RecordingProgress) -> None:
-        if progress.job_id != self.job.job_id:
+        if self._closed or progress.job_id != self.job.job_id:
             return
 
         if progress.status == RecordingStatus.RECORDING:
@@ -128,8 +142,11 @@ class RecordingDialog(QDialog):
         elif progress.status == RecordingStatus.ERROR:
             self.cancel_btn.setEnabled(True)
             msg = progress.error_message or "録音できませんでした。"
-            self._mark_done("録音できませんでした。")
-            self.info_label.setToolTip(msg)
+            first_line = msg.splitlines()[0].strip()
+            short = f"エラー: {first_line}" if first_line else "録音できませんでした。"
+            fm = self.info_label.fontMetrics()
+            self._mark_done(fm.elidedText(short, Qt.TextElideMode.ElideRight, 190))
+            self.info_label.setToolTip(html.escape(msg))
 
     def _mark_done(self, message: str) -> None:
         self._finished = True
@@ -138,19 +155,42 @@ class RecordingDialog(QDialog):
         self.info_label.setText(message)
         self.cancel_btn.setText("閉じる")
 
+    def _request_stop_async(self) -> None:
+        if self._stopping or self._finished:
+            return
+        self._stopping = True
+        self.cancel_btn.setEnabled(False)
+        self.info_label.setText("録音を終了しています...")
+
+        def _stop_worker() -> None:
+            try:
+                self.recorder.stop_recording(self.job.job_id)
+            except Exception as exc:
+                logger.exception("録音の停止処理に失敗しました: %s", self.job.job_id)
+                self.handle_progress_from_thread(
+                    RecordingProgress(
+                        job_id=self.job.job_id,
+                        status=RecordingStatus.ERROR,
+                        output_path=self.job.output_path,
+                        error_message=f"停止処理に失敗しました: {exc}",
+                    )
+                )
+
+        threading.Thread(target=_stop_worker, daemon=True).start()
+
     def _on_cancel_or_close(self) -> None:
         if self._finished:
             self.close()
         else:
-            self.cancel_btn.setEnabled(False)
-            self.info_label.setText("録音を終了しています...")
+            self._request_stop_async()
+
+    def closeEvent(self, event) -> None:  # type: ignore[override]
+        self._closed = True
+        if not self._finished and not self._stopping:
+            self._stopping = True
             threading.Thread(
                 target=self.recorder.stop_recording,
                 args=(self.job.job_id,),
                 daemon=True,
             ).start()
-
-    def closeEvent(self, event) -> None:  # type: ignore[override]
-        if not self._finished:
-            self.recorder.stop_recording(self.job.job_id)
         super().closeEvent(event)

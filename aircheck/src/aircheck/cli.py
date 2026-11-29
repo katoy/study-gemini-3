@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import signal
 import sys
+import threading
 import time
 from contextlib import closing
 from datetime import datetime
@@ -19,6 +21,8 @@ from aircheck.media.player import RadioPlayer
 from aircheck.media.recorder import RadioRecorder
 from aircheck.services.radiko import RadikoClient, RadikoError
 from aircheck.services.radiru import RadiruClient, RadiruError
+
+logger = logging.getLogger(__name__)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -76,24 +80,35 @@ def _print_progress(progress: RecordingProgress) -> None:
 
 
 def _wait_recording(recorder: RadioRecorder, job_id: str) -> int:
-    def _handle_sigint(_sig, _frame) -> None:
-        print("\n録音を停止中...")
-        recorder.stop_recording(job_id)
+    stop_requested = threading.Event()
+    stop_sent = False
 
+    def _handle_sigint(_sig, _frame) -> None:
+        stop_requested.set()
+
+    prev_handler = signal.getsignal(signal.SIGINT)
     signal.signal(signal.SIGINT, _handle_sigint)
-    while True:
-        job = recorder.get_job(job_id)
-        if job is None:
-            return 1
-        if job.status in (RecordingStatus.FINISHED, RecordingStatus.CANCELED, RecordingStatus.ERROR):
-            print()
-            if job.status == RecordingStatus.ERROR:
-                err = job.progress.error_message if job.progress else "unknown error"
-                print(f"録音エラー: {err}", file=sys.stderr)
+    try:
+        while True:
+            if stop_requested.is_set() and not stop_sent:
+                stop_sent = True
+                print("\n録音を停止中...")
+                recorder.stop_recording(job_id)
+            job = recorder.get_job(job_id)
+            if job is None:
                 return 1
-            print(f"保存完了 ({job.status.value}): {job.output_path}")
-            return 0
-        time.sleep(0.3)
+            if job.status in (RecordingStatus.FINISHED, RecordingStatus.CANCELED, RecordingStatus.ERROR):
+                print()
+                if job.status == RecordingStatus.ERROR:
+                    err = job.progress.error_message if job.progress else "unknown error"
+                    print(f"録音エラー: {err}", file=sys.stderr)
+                    return 1
+                print(f"保存完了 ({job.status.value}): {job.output_path}")
+                return 0
+            time.sleep(0.3)
+    finally:
+        if prev_handler is not None:
+            signal.signal(signal.SIGINT, prev_handler)
 
 
 def _resolve_live_stream(
@@ -158,6 +173,8 @@ def _cmd_ondemand(args: argparse.Namespace, _settings: AppSettings) -> int:
 
 
 def _cmd_record(args: argparse.Namespace, settings: AppSettings) -> int:
+    if args.duration <= 0:
+        raise ValueError("録音秒数 (--duration) は 1 以上を指定してください")
     resolved = _resolve_live_stream(args.service, args.area, args.station)
     if resolved is None:
         return 1
@@ -232,8 +249,9 @@ def _cmd_play(args: argparse.Namespace, settings: AppSettings) -> int:
         while player.is_playing:
             time.sleep(0.5)
     except KeyboardInterrupt:
-        player.stop()
         print("\n停止しました")
+    finally:
+        player.stop()
     return 0
 
 
@@ -265,7 +283,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return handler(args, settings)
     except (RadikoError, RadiruError, httpx.HTTPError, ValueError, OSError) as exc:
+        logger.error("CLI コマンド %s が失敗しました: %s", args.command, exc)
         print(f"エラー: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        logger.exception("CLI コマンド %s で予期しないエラーが発生しました", args.command)
+        print(f"予期しないエラー: {exc}", file=sys.stderr)
         return 1
 
 

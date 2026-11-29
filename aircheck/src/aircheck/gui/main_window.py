@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import date, datetime
 from pathlib import Path
 
@@ -97,6 +98,12 @@ class MainWindow(QMainWindow):
         self.thread_pool = QThreadPool.globalInstance()
         self._active_workers: set[FunctionWorker] = set()
         self._recording_dialogs: list[RecordingDialog] = []
+        self._closing = False
+        self._service_req_id = 0
+        self._stations_req_id = 0
+        self._programs_req_id = 0
+        self._ondemand_series_req_id = 0
+        self._ondemand_ep_req_id = 0
         self.image_loader = ImageLoader(parent=self)
 
         self._build_menu_bar()
@@ -206,15 +213,21 @@ class MainWindow(QMainWindow):
         self.settings_tab.gdrive_disconnect_requested.connect(self._disconnect_gdrive)
 
     def _run_async(self, fn, on_success, on_error=None) -> None:
+        if self._closing:
+            return
         worker = FunctionWorker(fn)
         self._active_workers.add(worker)
 
         def _cleanup_success(res):
             self._active_workers.discard(worker)
+            if self._closing:
+                return
             on_success(res)
 
         def _cleanup_error(msg):
             self._active_workers.discard(worker)
+            if self._closing:
+                return
             if on_error:
                 on_error(msg)
             else:
@@ -228,11 +241,15 @@ class MainWindow(QMainWindow):
 
     def _init_load(self) -> None:
         if self.settings.radiko_email and self.radiko_password:
+            def _on_auto_login(ok: bool) -> None:
+                if not ok:
+                    logger.warning("起動時の radiko プレミアム自動ログインに失敗しました")
+
             self._run_async(
                 lambda: self.radiko.login(self.settings.radiko_email, self.radiko_password),
-                lambda _ok: None,
+                _on_auto_login,
                 # 起動のたびにダイアログが出ないよう、自動ログインの失敗はログのみに残す
-                lambda _msg: None,
+                lambda msg: logger.warning("起動時の radiko 自動ログインで通信エラー: %s", msg),
             )
         self._on_service_changed(ServiceType.RADIKO)
 
@@ -245,6 +262,8 @@ class MainWindow(QMainWindow):
         self.detail_tab.set_favorite_state(is_fav)
 
     def _on_service_changed(self, service: ServiceType) -> None:
+        self._service_req_id += 1
+        req_id = self._service_req_id
         if service == ServiceType.RADIKO:
             self.search_tab.set_loading(True)
             areas = self.radiko.list_areas(include_all=True)
@@ -257,6 +276,8 @@ class MainWindow(QMainWindow):
                     return "JP13"
 
             def _after_detect(area_id: str) -> None:
+                if req_id != self._service_req_id:
+                    return
                 self.search_tab.set_areas(areas, select_area_id=area_id)
                 cur = self.search_tab.current_area()
                 if cur is not None:
@@ -267,6 +288,8 @@ class MainWindow(QMainWindow):
             self.search_tab.set_loading(True)
 
             def _after_areas(areas: list[AreaInfo]) -> None:
+                if req_id != self._service_req_id:
+                    return
                 self.search_tab.set_areas(areas, select_area_id="all")
                 cur = self.search_tab.current_area()
                 if cur is not None:
@@ -275,18 +298,26 @@ class MainWindow(QMainWindow):
             self._run_async(lambda: self.radiru.list_areas(include_all=True), _after_areas)
 
     def _on_area_changed(self, area: AreaInfo) -> None:
+        self._stations_req_id += 1
+        req_id = self._stations_req_id
         self.search_tab.set_loading(True)
+
+        def _apply_stations(stations: list[Station]) -> None:
+            if req_id != self._stations_req_id:
+                return
+            self.search_tab.set_stations(stations)
+
         if area.service == ServiceType.RADIKO:
             self._run_async(
                 lambda: self.radiko.get_stations(area.area_id),
-                self.search_tab.set_stations,
+                _apply_stations,
             )
         elif area.service == ServiceType.RADIRU:
             def _fetch_radiru_with_ondemand() -> list[Station]:
                 stations = self.radiru.get_stations(area.area_id)
                 return [*stations, *_make_ondemand_stations()]
 
-            self._run_async(_fetch_radiru_with_ondemand, self.search_tab.set_stations)
+            self._run_async(_fetch_radiru_with_ondemand, _apply_stations)
 
     def _open_ondemand_shortcut(self) -> None:
         self._open_station_detail(_make_ondemand_stations()[0])
@@ -310,24 +341,39 @@ class MainWindow(QMainWindow):
         self._load_station_programs(station, self.detail_tab.selected_date())
 
     def _load_station_programs(self, station: Station, target_date: date) -> None:
+        self._programs_req_id += 1
+        req_id = self._programs_req_id
+
+        def _on_ok(programs: list[Program]) -> None:
+            if req_id != self._programs_req_id:
+                return
+            self.detail_tab.set_programs(programs)
+
+        def _on_err(msg: str) -> None:
+            if req_id != self._programs_req_id:
+                return
+            self.detail_tab.show_programs_error(msg)
+
         if station.service == ServiceType.RADIKO:
             self._run_async(
                 lambda: self.radiko.get_programs_by_date(
                     station.area_id or "JP13", target_date, station_id=station.station_id
                 ),
-                self.detail_tab.set_programs,
-                self.detail_tab.show_programs_error,
+                _on_ok,
+                _on_err,
             )
         else:
             self._run_async(
                 lambda: self.radiru.get_programs_by_date(
                     station.area_id or "tokyo", station.channel_key or "r1", target_date
                 ),
-                self.detail_tab.set_programs,
-                self.detail_tab.show_programs_error,
+                _on_ok,
+                _on_err,
             )
 
     def _load_ondemand_series(self, station: Station, gogaku: bool) -> None:
+        self._ondemand_series_req_id += 1
+        req_id = self._ondemand_series_req_id
         is_fav = self.store.is_favorite(station)
         self.detail_tab.show_ondemand_series(
             [], station=station, gogaku=gogaku, is_favorite=is_fav, loading=True
@@ -335,6 +381,8 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.detail_tab)
 
         def _done(series_list: list[OnDemandSeries]) -> None:
+            if req_id != self._ondemand_series_req_id:
+                return
             self.detail_tab.show_ondemand_series(
                 series_list,
                 station=station,
@@ -343,12 +391,33 @@ class MainWindow(QMainWindow):
                 loading=False,
             )
 
-        self._run_async(lambda: self.radiru.get_ondemand_series(gogaku=gogaku), _done)
+        def _err(msg: str) -> None:
+            if req_id != self._ondemand_series_req_id:
+                return
+            self.detail_tab.show_ondemand_error()
+            QMessageBox.warning(self, "通信エラー", f"聴き逃し番組一覧を取得できませんでした。\n\n{msg}")
+
+        self._run_async(lambda: self.radiru.get_ondemand_series(gogaku=gogaku), _done, _err)
 
     def _load_ondemand_episodes(self, series: OnDemandSeries) -> None:
+        self._ondemand_ep_req_id += 1
+        req_id = self._ondemand_ep_req_id
+
+        def _done(episodes: list[OnDemandEpisode]) -> None:
+            if req_id != self._ondemand_ep_req_id:
+                return
+            self.detail_tab.set_ondemand_episodes(episodes)
+
+        def _err(msg: str) -> None:
+            if req_id != self._ondemand_ep_req_id:
+                return
+            self.detail_tab.show_ondemand_error()
+            QMessageBox.warning(self, "通信エラー", f"エピソード一覧を取得できませんでした。\n\n{msg}")
+
         self._run_async(
             lambda: self.radiru.get_ondemand_episodes(series.site_id, series.corner_site_id),
-            self.detail_tab.set_ondemand_episodes,
+            _done,
+            _err,
         )
 
     def _start_playback(
@@ -392,6 +461,8 @@ class MainWindow(QMainWindow):
                 ),
                 lambda res: self._start_playback(res[0], f"{program.title} (TimeFree)", res[1]),
             )
+            return
+        QMessageBox.information(self, "再生できません", "この番組は現在再生できません（放送終了済み、またはタイムフリー非対応）。")
 
     def _play_ondemand_episode(self, ep: OnDemandEpisode) -> None:
         self._start_playback(ep.stream_url, f"{ep.series_title} - {ep.episode_title}")
@@ -418,11 +489,18 @@ class MainWindow(QMainWindow):
             is_timefree=is_timefree,
         )
 
+        dlg_lock = threading.Lock()
         dlg_holder: list[RecordingDialog] = []
+        pending_progress: list = []
 
         def _forward_progress(progress) -> None:
-            if dlg_holder:
-                dlg_holder[0].handle_progress_from_thread(progress)
+            with dlg_lock:
+                if dlg_holder:
+                    dlg = dlg_holder[0]
+                else:
+                    pending_progress.append(progress)
+                    return
+            dlg.handle_progress_from_thread(progress)
 
         post_upload = None
         on_recorded = None
@@ -468,13 +546,18 @@ class MainWindow(QMainWindow):
             return
 
         dlg = RecordingDialog(self.recorder, job, self)
-        dlg_holder.append(dlg)
+        with dlg_lock:
+            dlg_holder.append(dlg)
+            buffered = list(pending_progress)
+            pending_progress.clear()
         self._recording_dialogs.append(dlg)
         dlg.finished.connect(
             lambda _res, d=dlg: self._recording_dialogs.remove(d)
             if d in self._recording_dialogs
             else None
         )
+        for prog in buffered:
+            dlg.handle_progress_from_thread(prog)
         dlg.show()
         dlg.raise_()
 
@@ -524,6 +607,8 @@ class MainWindow(QMainWindow):
                     is_timefree=True,
                 ),
             )
+            return
+        QMessageBox.information(self, "録音できません", "この番組は現在録音できません（放送終了済み、またはタイムフリー非対応）。")
 
     def _record_ondemand_episode(self, ep: OnDemandEpisode) -> None:
         current_station = self.detail_tab._station
@@ -546,13 +631,23 @@ class MainWindow(QMainWindow):
         self.settings.table_column_widths[table_key] = list(widths)
         self.store.save_settings(self.settings)
 
-    def _on_settings_saved(self, new_settings: AppSettings, password: str) -> None:
+    def _on_settings_saved(self, new_settings: AppSettings, password: str | None) -> None:
+        old_email = self.settings.radiko_email
         new_settings.table_column_widths = dict(self.settings.table_column_widths)
         self.settings = new_settings
-        self.radiko_password = password
-        self.store.save_settings(new_settings)
-        if new_settings.radiko_email:
-            self.store.set_radiko_password(new_settings.radiko_email, password)
+        if password is not None:
+            self.radiko_password = password
+        try:
+            self.store.save_settings(new_settings)
+        except Exception as exc:
+            logger.exception("設定ファイルの保存に失敗しました")
+            QMessageBox.warning(self, "設定保存エラー", f"設定を保存できませんでした:\n{exc}")
+
+        if password is not None:
+            if old_email and old_email != new_settings.radiko_email:
+                self.store.delete_radiko_password(old_email)
+            if new_settings.radiko_email:
+                self.store.set_radiko_password(new_settings.radiko_email, password)
 
         self.recorder.ffmpeg_path = new_settings.ffmpeg_path
         self.player.backend = new_settings.player_enum
@@ -585,8 +680,12 @@ class MainWindow(QMainWindow):
         )
 
     def _disconnect_gdrive(self) -> None:
-        self._make_gdrive_client().disconnect()
-        self.settings_tab.set_gdrive_connected(False)
+        try:
+            self._make_gdrive_client().disconnect()
+            self.settings_tab.set_gdrive_connected(False)
+        except Exception as exc:
+            logger.exception("Google Drive の接続解除に失敗しました")
+            QMessageBox.warning(self, "解除エラー", f"Google Drive の接続を解除できませんでした:\n{exc}")
 
     def _upload_recording_to_gdrive(self, file_path: Path, *, station_name: str = "") -> None:
         subfolder = station_subfolder_rel(station_name) if station_name else ""
@@ -622,10 +721,14 @@ class MainWindow(QMainWindow):
         )
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
+        self._closing = True
         self.player.stop()
         self.recorder.stop_all()
         for dlg in list(self._recording_dialogs):
             dlg.close()
+        self.image_loader.close()
+        if hasattr(self.thread_pool, "waitForDone"):
+            self.thread_pool.waitForDone(1500)
         self.radiko.close()
         self.radiru.close()
         super().closeEvent(event)

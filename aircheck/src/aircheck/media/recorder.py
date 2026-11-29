@@ -38,9 +38,12 @@ ProgressCallback = Callable[[RecordingProgress], None]
 PostUploadCallback = Callable[[Path], None]
 
 RECONNECT_DELAY_MAX_SEC = 30
+HTTP_RW_TIMEOUT_USEC = 15_000_000  # 15秒（マイクロ秒単位）
 LOCAL_PLAYLIST_PROTOCOLS = "file,http,https,tcp,tls,crypto"
 MP3_BITRATE = "320k"  # MP3 規格上の最大ビットレート
 MP3_ENCODER_QUALITY = 0  # LAME の -q 0（最も高品質なアルゴリズム）
+MAX_STDERR_LINE_BYTES = 65_536
+MAX_COMPLETED_JOBS = 100
 
 
 def build_ffmpeg_command(
@@ -68,6 +71,8 @@ def build_ffmpeg_command(
     if stream_url.startswith(("http://", "https://")):
         cmd.extend(
             [
+                "-rw_timeout",
+                str(HTTP_RW_TIMEOUT_USEC),
                 "-http_persistent",
                 "1",
                 "-reconnect",
@@ -113,7 +118,7 @@ def build_ffmpeg_command(
     if album:
         cmd.extend(["-metadata", f"album={album}"])
 
-    cmd.append(str(output_path))
+    cmd.append(str(output_path.resolve()))
     return cmd
 
 
@@ -154,13 +159,19 @@ def _cleanup_temp_playlist(stream_url: str) -> None:
 
 
 def _iter_stderr_lines(stderr: IO[bytes]) -> Iterator[str]:
-    """ffmpeg の stderr 出力を \\r / \\n 区切りで 1 行ずつ返す。"""
+    """ffmpeg の stderr 出力を \\r / \\n 区切りで 1 行ずつ返す（異常長行は切り詰める）。"""
     buf = b""
     while True:
         chunk = stderr.read(256)
         if not chunk:
+            if buf:
+                line = buf.decode("utf-8", errors="replace").strip()
+                if line:
+                    yield line
             break
         buf += chunk
+        if len(buf) > MAX_STDERR_LINE_BYTES:
+            buf = buf[-MAX_STDERR_LINE_BYTES:]
         while b"\r" in buf or b"\n" in buf:
             idx_r = buf.find(b"\r")
             idx_n = buf.find(b"\n")
@@ -323,12 +334,22 @@ class RadioRecorder:
 
             try:
                 proc = self._spawn_ffmpeg(job, effective_url, effective_headers)
-            except OSError as exc:
+            except Exception as exc:
                 logger.exception("ffmpeg の起動に失敗しました")
                 self._finish_job(job, RecordingStatus.ERROR, f"ffmpeg の起動に失敗しました: {exc}", on_progress)
                 return
+
+            canceled_before_register = False
             with self._lock:
-                self._procs[job.job_id] = proc
+                if cancel_event.is_set() or job.job_id in self._canceled:
+                    canceled_before_register = True
+                else:
+                    self._procs[job.job_id] = proc
+            if canceled_before_register:
+                self._terminate_process(proc)
+                self._finish_job(job, RecordingStatus.CANCELED, "", on_progress)
+                return
+
             self._monitor_process(job, proc, on_progress, post_upload, on_recorded)
         finally:
             with self._lock:
@@ -336,6 +357,40 @@ class RadioRecorder:
             if prefetched is not None:
                 shutil.rmtree(prefetched.temp_dir, ignore_errors=True)
             _cleanup_temp_playlist(job.stream_url)
+
+    @staticmethod
+    def _terminate_process(proc: subprocess.Popen[bytes], timeout: float = 2.0) -> None:
+        """子プロセスを安全に停止・回収し、標準入出力パイプを閉じる。"""
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+        except OSError:
+            pass
+        for pipe in (proc.stdin, proc.stderr):
+            if pipe is not None and hasattr(pipe, "fileno"):
+                try:
+                    pipe.fileno()
+                    pipe.close()
+                except (OSError, ValueError):
+                    pass
+
+    def _prune_completed_jobs_locked(self) -> None:
+        """完了済みジョブの保持数を上限内に収め、メモリ・トークン滞留を防ぐ。"""
+        terminal = (RecordingStatus.FINISHED, RecordingStatus.CANCELED, RecordingStatus.ERROR)
+        done_ids = [jid for jid, j in self._jobs.items() if j.status in terminal]
+        overflow = len(done_ids) - MAX_COMPLETED_JOBS
+        if overflow > 0:
+            for jid in done_ids[:overflow]:
+                self._jobs.pop(jid, None)
+                self._canceled.discard(jid)
 
     def _finish_job(
         self,
@@ -345,6 +400,9 @@ class RadioRecorder:
         on_progress: ProgressCallback | None,
     ) -> None:
         job.status = final_status
+        if final_status in (RecordingStatus.FINISHED, RecordingStatus.CANCELED, RecordingStatus.ERROR):
+            # 認証トークン等をメモリに長期間残さない
+            job.headers.clear()
         prev = job.progress
         final_progress = RecordingProgress(
             job_id=job.job_id,
@@ -357,8 +415,14 @@ class RadioRecorder:
             error_message=err_msg,
         )
         job.progress = final_progress
+        if final_status in (RecordingStatus.FINISHED, RecordingStatus.CANCELED, RecordingStatus.ERROR):
+            with self._lock:
+                self._prune_completed_jobs_locked()
         if on_progress:
-            on_progress(final_progress)
+            try:
+                on_progress(final_progress)
+            except Exception:
+                logger.exception("録音完了コールバックの実行中にエラーが発生しました: %s", job.job_id)
 
     def stop_recording(self, job_id: str, timeout: float = 5.0) -> None:
         with self._lock:
@@ -386,6 +450,10 @@ class RadioRecorder:
                     proc.wait(timeout=2.0)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        pass
 
     def stop_all(self) -> None:
         with self._lock:
@@ -402,19 +470,40 @@ class RadioRecorder:
         on_recorded: PostUploadCallback | None = None,
     ) -> None:
         last_error_lines: list[str] = []
-        if proc.stderr is not None:
-            for line in _iter_stderr_lines(proc.stderr):
-                progress = parse_ffmpeg_progress(line, job.job_id, job.output_path)
-                if progress is not None:
-                    job.progress = progress
-                    if on_progress:
-                        on_progress(progress)
-                else:
-                    last_error_lines.append(line)
-                    if len(last_error_lines) > 10:
-                        last_error_lines.pop(0)
+        returncode: int = -1
+        try:
+            if proc.stderr is not None:
+                for line in _iter_stderr_lines(proc.stderr):
+                    progress = parse_ffmpeg_progress(line, job.job_id, job.output_path)
+                    if progress is not None:
+                        job.progress = progress
+                        if on_progress:
+                            try:
+                                on_progress(progress)
+                            except Exception:
+                                logger.exception("進捗コールバックの実行中にエラーが発生しました: %s", job.job_id)
+                    else:
+                        last_error_lines.append(line)
+                        if len(last_error_lines) > 10:
+                            last_error_lines.pop(0)
 
-        returncode = proc.wait()
+            returncode = proc.wait()
+        except Exception as exc:
+            logger.exception("ffmpeg 監視スレッドで予期しないエラーが発生しました: %s", job.job_id)
+            self._terminate_process(proc)
+            with self._lock:
+                self._procs.pop(job.job_id, None)
+            self._finish_job(job, RecordingStatus.ERROR, f"録音監視中にエラーが発生しました: {exc}", on_progress)
+            return
+        finally:
+            for pipe in (proc.stdin, proc.stderr):
+                if pipe is not None and hasattr(pipe, "fileno"):
+                    try:
+                        pipe.fileno()
+                        pipe.close()
+                    except (OSError, ValueError):
+                        pass
+
         with self._lock:
             was_canceled = job.job_id in self._canceled
             self._procs.pop(job.job_id, None)
