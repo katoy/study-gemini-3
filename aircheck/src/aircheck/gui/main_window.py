@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QThreadPool
 from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QMainWindow,
     QMessageBox,
     QTabWidget,
@@ -36,6 +37,7 @@ from aircheck.gui.tabs.search_tab import SearchStationTab
 from aircheck.gui.tabs.settings_tab import SettingsTab
 from aircheck.gui.tabs.station_detail_tab import StationDetailTab
 from aircheck.gui.widgets.image_cache import ImageLoader
+from aircheck.gui.widgets.mac_controls import apply_app_style
 from aircheck.gui.workers import FunctionWorker
 from aircheck.media.player import RadioPlayer
 from aircheck.media.recorder import RadioRecorder
@@ -110,6 +112,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._connect_signals()
         self._refresh_favorites_ui()
+        self._apply_ui_scale(self.settings.ui_scale, resize_window=(self.settings.ui_scale != 1.0))
 
         # お気に入りがあればマイラジオ、なければ放送局を探すタブで開始する
         self.tabs.setCurrentIndex(0 if self.my_radio_tab.count() > 0 else 1)
@@ -631,8 +634,26 @@ class MainWindow(QMainWindow):
         self.settings.table_column_widths[table_key] = list(widths)
         self.store.save_settings(self.settings)
 
+    def _apply_ui_scale(self, scale: float, *, resize_window: bool = False) -> None:
+        """表示倍率をアプリ全体のスタイル・テーブル行高・ウィンドウサイズへ即時反映する。"""
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_app_style(app, scale)
+        self.detail_tab.set_ui_scale(scale)
+        if resize_window:
+            target_w = int(round(800 * scale))
+            target_h = int(round(600 * scale))
+            screen = self.screen() or (app.primaryScreen() if isinstance(app, QApplication) else None)
+            if screen is not None:
+                avail = screen.availableGeometry()
+                if avail.width() > 0 and avail.height() > 0:
+                    target_w = min(target_w, int(avail.width() * 0.92))
+                    target_h = min(target_h, int(avail.height() * 0.92))
+            self.resize(max(self.minimumWidth(), target_w), max(self.minimumHeight(), target_h))
+
     def _on_settings_saved(self, new_settings: AppSettings, password: str | None) -> None:
         old_email = self.settings.radiko_email
+        old_scale = self.settings.ui_scale
         new_settings.table_column_widths = dict(self.settings.table_column_widths)
         self.settings = new_settings
         if password is not None:
@@ -642,6 +663,9 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.exception("設定ファイルの保存に失敗しました")
             QMessageBox.warning(self, "設定保存エラー", f"設定を保存できませんでした:\n{exc}")
+
+        if new_settings.ui_scale != old_scale:
+            self._apply_ui_scale(new_settings.ui_scale, resize_window=True)
 
         if password is not None:
             if old_email and old_email != new_settings.radiko_email:

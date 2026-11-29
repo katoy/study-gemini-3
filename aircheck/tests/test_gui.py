@@ -996,3 +996,31 @@ def test_settings_tab_and_mainwindow_gdrive_oauth_flows(tmp_path: Path, monkeypa
     win.close()
 
 
+def test_settings_ui_scale_persists_and_applies_immediately(tmp_path: Path):
+    app = QApplication.instance() or QApplication([])
+    store = ConfigStore(config_dir=tmp_path)
+    store.save_settings(AppSettings(save_dir=str(tmp_path / "rec"), ui_scale=1.0))
+
+    win = MainWindow(config_store=store, auto_load=False)
+    try:
+        assert win.settings.ui_scale == 1.0
+        assert win.settings_tab.selected_ui_scale() == 1.0
+
+        # 150% を選択すると即座に保存・スタイルシート反映される
+        idx_150 = win.settings_tab.ui_scale_combo.findData(1.5)
+        assert idx_150 >= 0
+        win.settings_tab.ui_scale_combo.setCurrentIndex(idx_150)
+
+        assert win.settings.ui_scale == 1.5
+        assert store.load_settings().ui_scale == 1.5
+        assert "font-size: 20px;" in app.styleSheet()
+        assert win.detail_tab._ui_scale == 1.5
+    finally:
+        win.close()
+
+    # 範囲外・不正値のサニタイズ確認
+    assert AppSettings(ui_scale=9.9).ui_scale == 2.0
+    assert AppSettings(ui_scale=0.1).ui_scale == 0.75
+    assert AppSettings(ui_scale="bad").ui_scale == 1.0  # type: ignore[arg-type]
+
+

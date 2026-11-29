@@ -16,6 +16,9 @@ from aircheck.core.models import OutputFormat, PlayerBackend, SaveTarget, Statio
 
 KEYRING_SERVICE = "aircheck"
 MAX_SAVE_DIR_HISTORY = 10
+UI_SCALE_OPTIONS: tuple[float, ...] = (0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0)
+UI_SCALE_MIN = 0.75
+UI_SCALE_MAX = 2.0
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +111,19 @@ def _sanitize_save_dir_history(raw: object) -> list[str]:
     return cleaned
 
 
+def _sanitize_ui_scale(raw: object) -> float:
+    """表示倍率を検証し、許容範囲内の数値に正規化する。"""
+    if isinstance(raw, bool):
+        return 1.0
+    try:
+        val = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 1.0
+    if not (UI_SCALE_MIN <= val <= UI_SCALE_MAX):
+        return max(UI_SCALE_MIN, min(UI_SCALE_MAX, val)) if val > 0 else 1.0
+    return round(val, 2)
+
+
 def record_save_dir_history(history: list[str], path: str) -> list[str]:
     """指定パスを保存先履歴の先頭へ追加し、重複除去・上限トリムしたリストを返す。"""
     val = path.strip()
@@ -124,6 +140,7 @@ class AppSettings:
     gdrive_keep_local: bool = False
     output_format: str = OutputFormat.M4A.value
     player_backend: str = PlayerBackend.AUTO.value
+    ui_scale: float = 1.0
     radiko_email: str = ""
     ffmpeg_path: str = ""
     ffplay_path: str = ""
@@ -133,6 +150,7 @@ class AppSettings:
 
     def __post_init__(self) -> None:
         self.table_column_widths = _sanitize_column_widths(self.table_column_widths)
+        self.ui_scale = _sanitize_ui_scale(self.ui_scale)
         if not self.save_dir:
             self.save_dir = str(default_save_dir())
         self.save_dir_history = record_save_dir_history(

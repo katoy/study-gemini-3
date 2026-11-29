@@ -92,6 +92,7 @@ class StationDetailTab(QWidget):
         self._series_list: list[OnDemandSeries] = []
         self._current_image_url: str = ""
         self._pending_image_url: str = ""
+        self._ui_scale: float = 1.0
         self._restoring_column_widths = False
         self._image_loader = image_loader or ImageLoader(parent=self)
         self._image_loader.image_ready.connect(self._on_image_ready)
@@ -334,6 +335,18 @@ class StationDetailTab(QWidget):
         self.schedule_note_label.setText("※ 放送中の番組のみ再生・録音可" if is_radiru else "")
         self.open_ondemand_btn.setVisible(is_radiru)
 
+    def set_ui_scale(self, scale: float) -> None:
+        """表示倍率に合わせてテーブルの行高を更新する。"""
+        self._ui_scale = max(0.75, min(2.0, float(scale)))
+        prog_h = max(20, int(round(26 * self._ui_scale)))
+        series_h = max(20, int(round(24 * self._ui_scale)))
+        for row in range(self.program_table.rowCount()):
+            self.program_table.setRowHeight(row, prog_h)
+        for row in range(self.episode_table.rowCount()):
+            self.episode_table.setRowHeight(row, prog_h)
+        for row in range(self.series_table.rowCount()):
+            self.series_table.setRowHeight(row, series_h)
+
     def set_favorite_state(self, is_favorite: bool) -> None:
         label = "★ マイラジオ解除" if is_favorite else "★ マイラジオ登録"
         self.fav_btn.setText(label)
@@ -354,7 +367,7 @@ class StationDetailTab(QWidget):
         for prog in programs:
             row = self.program_table.rowCount()
             self.program_table.insertRow(row)
-            self.program_table.setRowHeight(row, 26)
+            self.program_table.setRowHeight(row, max(20, int(round(26 * self._ui_scale))))
 
             can_play_live = prog.is_on_air
             can_tf = prog.can_timefree and prog.is_past
@@ -432,7 +445,7 @@ class StationDetailTab(QWidget):
         for series in self._series_list:
             row = self.series_table.rowCount()
             self.series_table.insertRow(row)
-            self.series_table.setRowHeight(row, 24)
+            self.series_table.setRowHeight(row, max(20, int(round(24 * self._ui_scale))))
             self.series_table.setItem(row, 0, QTableWidgetItem(series.onair_date or ""))
             self.series_table.setItem(row, 1, QTableWidgetItem(series.display_title))
 
@@ -442,7 +455,7 @@ class StationDetailTab(QWidget):
         for ep in episodes:
             row = self.episode_table.rowCount()
             self.episode_table.insertRow(row)
-            self.episode_table.setRowHeight(row, 26)
+            self.episode_table.setRowHeight(row, max(20, int(round(26 * self._ui_scale))))
 
             self.episode_table.setCellWidget(
                 row, 0, _make_table_button("▶︎", lambda _c=False, e=ep: self.ondemand_play_requested.emit(e))

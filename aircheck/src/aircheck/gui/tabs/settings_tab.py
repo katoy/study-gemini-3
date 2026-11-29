@@ -19,7 +19,12 @@ from PySide6.QtWidgets import (
 )
 
 from aircheck import APP_DISPLAY_NAME, __version__
-from aircheck.core.config import AppSettings, default_save_dir, record_save_dir_history
+from aircheck.core.config import (
+    UI_SCALE_OPTIONS,
+    AppSettings,
+    default_save_dir,
+    record_save_dir_history,
+)
 from aircheck.core.models import SaveTarget
 from aircheck.gui.widgets.mac_controls import SectionHeader
 from aircheck.gui.widgets.path_bar import MacPathBar
@@ -167,7 +172,36 @@ class SettingsTab(QWidget):
 
         self.set_gdrive_connected(gdrive_connected)
 
-        # Section 2: バージョン
+        # Section 2: 表示
+        layout.addWidget(SectionHeader("表示", bold=False, font_size=13))
+
+        scale_row = QHBoxLayout()
+        scale_row.setContentsMargins(20, 4, 0, 14)
+        scale_row.setSpacing(12)
+
+        scale_lbl = QLabel("表示倍率")
+        scale_lbl.setFixedWidth(130)
+        scale_row.addWidget(scale_lbl)
+
+        self.ui_scale_combo = QComboBox(self)
+        self.ui_scale_combo.setMinimumWidth(140)
+        selected_scale_idx = 0
+        closest_diff = float("inf")
+        for idx, opt in enumerate(UI_SCALE_OPTIONS):
+            pct = int(round(opt * 100))
+            label = f"{pct}%（標準）" if opt == 1.0 else f"{pct}%"
+            self.ui_scale_combo.addItem(label, opt)
+            diff = abs(opt - settings.ui_scale)
+            if diff < closest_diff:
+                closest_diff = diff
+                selected_scale_idx = idx
+        self.ui_scale_combo.setCurrentIndex(selected_scale_idx)
+        self.ui_scale_combo.currentIndexChanged.connect(self._on_ui_scale_changed)
+        scale_row.addWidget(self.ui_scale_combo)
+        scale_row.addStretch()
+        layout.addLayout(scale_row)
+
+        # Section 3: バージョン
         layout.addWidget(SectionHeader(f"{APP_DISPLAY_NAME} バージョン", bold=False, font_size=13))
 
         ver_row = QHBoxLayout()
@@ -241,6 +275,13 @@ class SettingsTab(QWidget):
 
     def _on_target_toggled(self, _checked: bool) -> None:
         self._emit_settings_saved()
+
+    def _on_ui_scale_changed(self, _index: int) -> None:
+        self._emit_settings_saved()
+
+    def selected_ui_scale(self) -> float:
+        val = self.ui_scale_combo.currentData()
+        return float(val) if isinstance(val, (int, float)) else 1.0
 
     def _refresh_save_history_combo(self, current_path: str) -> None:
         default_dir = str(default_save_dir())
@@ -336,6 +377,7 @@ class SettingsTab(QWidget):
             gdrive_keep_local=self.gdrive_keep_local_cb.isChecked(),
             output_format=self._settings.output_format,
             player_backend=self._settings.player_backend,
+            ui_scale=self.selected_ui_scale(),
             radiko_email=self.email_edit.text().strip(),
             ffmpeg_path=self._settings.ffmpeg_path,
             ffplay_path=self._settings.ffplay_path,
