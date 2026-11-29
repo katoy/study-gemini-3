@@ -89,7 +89,6 @@ stdio ベースの MCP サーバーを内蔵しています。AI クライアン
 ```text
 .
 ├── .github/workflows/ci.yml              # GitHub Actions CI（ruff / mypy / pytest）
-├── docs/release-readiness-review.md      # リリース準備レビュー記録
 ├── pyproject.toml                        # パッケージ定義・依存関係・pytest/ruff 設定
 ├── uv.lock                               # 依存関係ロックファイル
 ├── run.sh                                # 起動スクリプト（GUI / CLI）

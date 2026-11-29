@@ -298,7 +298,7 @@ Private Function ParseRecordingEntry(ByVal fullPath As String, ByVal relPath As 
     recordedAt = ""
     matched = False
 
-    ' Primary pattern (original app): [station]title_YYYYMMDDHHMMSS[_N]
+    ' Primary pattern: [station]title_YYYYMMDDHHMMSS[_N]
     If Left$(stem, 1) = "[" Then
         closePos = InStr(2, stem, "]")
         If closePos > 2 And Len(stem) > closePos Then
