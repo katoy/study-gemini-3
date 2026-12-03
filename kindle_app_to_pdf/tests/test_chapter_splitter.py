@@ -114,7 +114,9 @@ def test_split_pdf_empty_or_non_str_chapter_name(tmp_path: Path, bad_name: objec
         chapter_splitter.split_pdf(str(sample_pdf), str(tmp_path / "out"), [[bad_name, 1, 1]])
 
 
-@pytest.mark.parametrize("bad_name", ["a/b", "a\\b", "a:b", "a*b", "a?b", "a\x00b", "a\nb", ".", ".."])
+@pytest.mark.parametrize(
+    "bad_name", ["a/b", "a\\b", "a:b", "a*b", "a?b", "a\x00b", "a\nb", ".", ".."]
+)
 def test_split_pdf_forbidden_chapter_name_chars(tmp_path: Path, bad_name: str) -> None:
     """パス区切りや Windows 禁止文字・制御文字を含むチャプター名を拒否すること。"""
     sample_pdf = tmp_path / "sample.pdf"

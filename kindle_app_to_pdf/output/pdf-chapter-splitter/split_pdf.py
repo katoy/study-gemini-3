@@ -59,10 +59,7 @@ def _validate_chapter_name(chapter_name: Any) -> str:
     """出力ファイル名に使うチャプター名の安全性を検証する。"""
     if not isinstance(chapter_name, str) or not chapter_name.strip():
         raise ValueError(f"チャプター名は空でない文字列である必要があります: {chapter_name!r}")
-    if (
-        any(ch in _FORBIDDEN_NAME_CHARS for ch in chapter_name)
-        or chapter_name in {".", ".."}
-    ):
+    if any(ch in _FORBIDDEN_NAME_CHARS for ch in chapter_name) or chapter_name in {".", ".."}:
         raise ValueError(
             f"チャプター名にパス区切りや不正な文字を含めることはできません: {chapter_name!r}"
         )

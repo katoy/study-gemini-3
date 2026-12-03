@@ -30,7 +30,7 @@ def test_escape_applescript_string() -> None:
     """_escape_applescript_string: バックスラッシュ・ダブルクォート・改行のエスケープ。"""
     raw = 'Hello "World" \\ Backslash\nLine2\rLine3'
     escaped = _escape_applescript_string(raw)
-    assert escaped == r'Hello \"World\" \\ Backslash\nLine2\rLine3'
+    assert escaped == r"Hello \"World\" \\ Backslash\nLine2\rLine3"
 
 
 def test_calculate_md5(tmp_path: Path) -> None:

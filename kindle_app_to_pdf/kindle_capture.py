@@ -73,12 +73,7 @@ def sanitize_filename(name: str) -> str:
 
 def _escape_applescript_string(s: str) -> str:
     """AppleScript の文字列リテラル内で安全に使用できるようにエスケープします。"""
-    return (
-        s.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\r", "\\r")
-        .replace("\n", "\\n")
-    )
+    return s.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "\\r").replace("\n", "\\n")
 
 
 def _calculate_md5(path: Path) -> str:
