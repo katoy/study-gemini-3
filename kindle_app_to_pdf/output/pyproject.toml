@@ -1,0 +1,27 @@
+[project]
+name = "kindle-pdf-chapter-splitter"
+version = "0.1.0"
+description = "Split PDF files by chapter page ranges with automatic file-size limiting."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "pypdf>=4.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+exclude_also = [
+    "if __name__ == .__main__.:",
+]

@@ -1,0 +1,58 @@
+name: kindle-app-to-pdf CI
+
+on:
+  push:
+    paths:
+      - "kindle_app_to_pdf/**"
+      - ".github/workflows/kindle-app-to-pdf-ci.yml"
+  pull_request:
+    paths:
+      - "kindle_app_to_pdf/**"
+      - ".github/workflows/kindle-app-to-pdf-ci.yml"
+
+defaults:
+  run:
+    working-directory: kindle_app_to_pdf
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Ruff Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+          enable-cache: true
+      - run: uv sync --all-extras --dev
+      - run: uv run ruff check .
+      - run: uv run ruff format --check *.py tests/*.py output/pdf-chapter-splitter/split_pdf.py
+
+  typecheck:
+    name: Mypy Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+          enable-cache: true
+      - run: uv sync --all-extras --dev
+      - run: uv run mypy .
+      - run: uv run mypy output/pdf-chapter-splitter/split_pdf.py
+
+  test:
+    # main のブランチ保護が必須とする "Tests" チェック
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+          enable-cache: true
+      - run: uv sync --all-extras --dev
+      - run: uv run pytest --cov=. --cov-report=term-missing -m "not e2e" -v
