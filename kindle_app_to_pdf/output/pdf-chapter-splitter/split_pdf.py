@@ -14,6 +14,7 @@ from typing import Any
 from pypdf import PdfReader, PdfWriter
 
 MAX_PDF_SIZE_BYTES = 20 * 1024 * 1024
+_FORBIDDEN_NAME_CHARS = set('/\\:*?"<>|\x00\n\r\t')
 
 
 def _validate_max_size_bytes(max_size_bytes: int) -> int:
@@ -31,6 +32,8 @@ def _parse_page_number(value: Any, field_name: str) -> int:
     """ページ番号を 1 以上の整数へ変換する。"""
     if isinstance(value, bool):
         raise TypeError(f"{field_name} に真偽値は指定できません")
+    if isinstance(value, float):
+        raise ValueError(f"{field_name} は整数である必要があります: {value!r}")
     try:
         page_num = int(value)
     except (TypeError, ValueError) as exc:
@@ -42,8 +45,6 @@ def _parse_page_number(value: Any, field_name: str) -> int:
 
 def _validate_page_range(reader: PdfReader, start_page: int, end_page: int) -> None:
     """ページ範囲が PDF の総ページ数内に収まっているか検証する。"""
-    if start_page < 1:
-        raise ValueError(f"start_page は 1 以上である必要があります: {start_page}")
     if end_page < start_page:
         raise ValueError("start_page は end_page 以下である必要があります")
 
@@ -59,9 +60,7 @@ def _validate_chapter_name(chapter_name: Any) -> str:
     if not isinstance(chapter_name, str) or not chapter_name.strip():
         raise ValueError(f"チャプター名は空でない文字列である必要があります: {chapter_name!r}")
     if (
-        "/" in chapter_name
-        or "\\" in chapter_name
-        or "\x00" in chapter_name
+        any(ch in _FORBIDDEN_NAME_CHARS for ch in chapter_name)
         or chapter_name in {".", ".."}
     ):
         raise ValueError(
@@ -80,115 +79,55 @@ def _resolve_output_file(output_path: Path, filename: str) -> Path:
     return output_file
 
 
-def _build_pdf_writer(reader: PdfReader, start_page: int, end_page: int) -> PdfWriter:
-    """指定ページ範囲の PDF Writer を作る。"""
-    _validate_page_range(reader, start_page, end_page)
+def _render_pdf_bytes(reader: PdfReader, start_page: int, end_page: int) -> bytes:
+    """指定ページ範囲を PDF 化したバイト列を返す。"""
     writer = PdfWriter()
-
     # ページインデックスは 0 ベースなので -1 する
     for page_num in range(start_page - 1, end_page):
         writer.add_page(reader.pages[page_num])
-
-    return writer
-
-
-def _render_pdf_bytes(reader: PdfReader, start_page: int, end_page: int) -> bytes:
-    """指定ページ範囲を PDF 化したバイト列を返す。"""
-    writer = _build_pdf_writer(reader, start_page, end_page)
 
     with io.BytesIO() as buffer:
         writer.write(buffer)
         return buffer.getvalue()
 
 
-def _measure_pdf_size(reader: PdfReader, start_page: int, end_page: int) -> int:
-    """指定ページ範囲を PDF 化したときのサイズをバイトで返す。"""
-    return len(_render_pdf_bytes(reader, start_page, end_page))
-
-
-def _write_pdf_range(reader: PdfReader, start_page: int, end_page: int, output_file: Path) -> None:
-    """指定ページ範囲をファイルへ書き出す。"""
-    output_file.write_bytes(_render_pdf_bytes(reader, start_page, end_page))
-
-
-def _split_page_range_evenly(
-    start_page: int, end_page: int, part_count: int
-) -> list[tuple[int, int]]:
-    """ページ数がなるべく均等になるように連続範囲へ分割する。"""
-    if start_page < 1:
-        raise ValueError(f"start_page は 1 以上である必要があります: {start_page}")
-    total_pages = end_page - start_page + 1
-    if total_pages < 1:
-        raise ValueError("start_page は end_page 以下である必要があります")
-
-    part_count = max(1, min(part_count, total_pages))
-    base_page_count = total_pages // part_count
-    remainder = total_pages % part_count
-
-    page_ranges: list[tuple[int, int]] = []
-    current_start = start_page
-
-    for index in range(part_count):
-        pages_in_part = base_page_count + (1 if index < remainder else 0)
-        current_end = current_start + pages_in_part - 1
-        page_ranges.append((current_start, current_end))
-        current_start = current_end + 1
-
-    return page_ranges
-
-
-def _plan_pdf_parts(
-    reader: PdfReader,
-    start_page: int,
-    end_page: int,
-    max_size_bytes: int = MAX_PDF_SIZE_BYTES,
-) -> list[tuple[int, int, bytes]]:
-    """サイズ上限を超えないページ範囲と生成済み PDF バイト列の並びを決める。"""
-    _validate_max_size_bytes(max_size_bytes)
-    _validate_page_range(reader, start_page, end_page)
-
-    total_pages = end_page - start_page + 1
-    full_bytes = _render_pdf_bytes(reader, start_page, end_page)
-    if len(full_bytes) <= max_size_bytes:
-        return [(start_page, end_page, full_bytes)]
-
-    initial_part_count = max(2, math.ceil(len(full_bytes) / max_size_bytes))
-    initial_part_count = min(initial_part_count, total_pages)
-
-    for part_count in range(initial_part_count, total_pages + 1):
-        page_ranges = _split_page_range_evenly(start_page, end_page, part_count)
-        parts: list[tuple[int, int, bytes]] = []
-        exceeded = False
-
-        for range_start, range_end in page_ranges:
-            part_bytes = _render_pdf_bytes(reader, range_start, range_end)
-            if len(part_bytes) > max_size_bytes:
-                exceeded = True
-                break
-            parts.append((range_start, range_end, part_bytes))
-
-        if not exceeded:
-            return parts
-
-    raise ValueError(
-        "1 ページごとに分割してもサイズ上限を超えるため、"
-        f"{start_page}-{end_page} を {max_size_bytes} バイト以下にできません"
-    )
-
-
-def _plan_pdf_ranges(
+def _plan_pdf_page_ranges(
     reader: PdfReader,
     start_page: int,
     end_page: int,
     max_size_bytes: int = MAX_PDF_SIZE_BYTES,
 ) -> list[tuple[int, int]]:
-    """サイズ上限を超えないページ範囲の並びを決める。"""
-    return [
-        (range_start, range_end)
-        for range_start, range_end, _ in _plan_pdf_parts(
-            reader, start_page, end_page, max_size_bytes=max_size_bytes
-        )
-    ]
+    """サイズ上限を超えないページ範囲の並びを貪欲＋二分探索で決める。"""
+    if len(_render_pdf_bytes(reader, start_page, end_page)) <= max_size_bytes:
+        return [(start_page, end_page)]
+
+    ranges: list[tuple[int, int]] = []
+    cur = start_page
+
+    while cur <= end_page:
+        lo = 1
+        hi = end_page - cur + 1
+        best_end: int | None = None
+
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            candidate_end = cur + mid - 1
+            if len(_render_pdf_bytes(reader, cur, candidate_end)) <= max_size_bytes:
+                best_end = candidate_end
+                lo = mid + 1
+            else:
+                hi = mid - 1
+
+        if best_end is None:
+            raise ValueError(
+                "1 ページごとに分割してもサイズ上限を超えるため、"
+                f"{start_page}-{end_page} を {max_size_bytes} バイト以下にできません"
+            )
+
+        ranges.append((cur, best_end))
+        cur = best_end + 1
+
+    return ranges
 
 
 def split_pdf(
@@ -209,9 +148,6 @@ def split_pdf(
     reader = PdfReader(input_path)
     output_path = Path(output_dir)
 
-    # 既存ファイルを誤って削除しないよう、出力ディレクトリは作成のみ行う
-    output_path.mkdir(parents=True, exist_ok=True)
-
     seen_chapter_names: set[str] = set()
     validated_chapters: list[tuple[str, int, int]] = []
 
@@ -222,32 +158,47 @@ def split_pdf(
             )
         raw_name, raw_start, raw_end = chapter_info
         chapter_name = _validate_chapter_name(raw_name)
-        if chapter_name in seen_chapter_names:
+        chapter_key = chapter_name.casefold()
+        if chapter_key in seen_chapter_names:
             raise ValueError(f"チャプター名が重複しています: {chapter_name!r}")
-        seen_chapter_names.add(chapter_name)
+        seen_chapter_names.add(chapter_key)
 
         start_page = _parse_page_number(raw_start, "start_page")
         end_page = _parse_page_number(raw_end, "end_page")
         _validate_page_range(reader, start_page, end_page)
         validated_chapters.append((chapter_name, start_page, end_page))
 
+    # 全章の分割計画と出力ファイル名を先に確定し、衝突や超過があれば書き出し前に失敗させる
+    planned_outputs: list[tuple[Path, int, int]] = []
+    seen_filenames: set[str] = set()
+
     for chapter_name, start_page, end_page in validated_chapters:
-        parts = _plan_pdf_parts(reader, start_page, end_page, max_size_bytes=max_size_bytes)
+        page_ranges = _plan_pdf_page_ranges(
+            reader, start_page, end_page, max_size_bytes=max_size_bytes
+        )
+        if len(page_ranges) == 1:
+            filenames = [f"{chapter_name}.pdf"]
+        else:
+            part_width = max(2, len(str(len(page_ranges))))
+            filenames = [
+                f"{chapter_name}_part{index:0{part_width}d}.pdf"
+                for index in range(1, len(page_ranges) + 1)
+            ]
 
-        if len(parts) == 1:
-            _, _, pdf_bytes = parts[0]
-            output_file = _resolve_output_file(output_path, f"{chapter_name}.pdf")
-            output_file.write_bytes(pdf_bytes)
-            print(f"✓ {output_file.name} を作成しました（ページ {start_page}-{end_page}）")
-            continue
+        for filename, (range_start, range_end) in zip(filenames, page_ranges):
+            filename_key = filename.casefold()
+            if filename_key in seen_filenames:
+                raise ValueError(f"出力ファイル名が重複しています: {filename!r}")
+            seen_filenames.add(filename_key)
+            output_file = _resolve_output_file(output_path, filename)
+            planned_outputs.append((output_file, range_start, range_end))
 
-        part_width = max(2, len(str(len(parts))))
-        for index, (range_start, range_end, part_bytes) in enumerate(parts, start=1):
-            output_file = _resolve_output_file(
-                output_path, f"{chapter_name}_part{index:0{part_width}d}.pdf"
-            )
-            output_file.write_bytes(part_bytes)
-            print(f"✓ {output_file.name} を作成しました（ページ {range_start}-{range_end}）")
+    # 既存ファイルを誤って削除しないよう、出力ディレクトリは作成のみ行う
+    output_path.mkdir(parents=True, exist_ok=True)
+
+    for output_file, range_start, range_end in planned_outputs:
+        output_file.write_bytes(_render_pdf_bytes(reader, range_start, range_end))
+        print(f"✓ {output_file.name} を作成しました（ページ {range_start}-{range_end}）")
 
 
 def _parse_chapter_arg(spec: str) -> list[Any]:
@@ -320,6 +271,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise ValueError("max-size-mb は正の有限数である必要があります")
 
     max_size_bytes = int(args.max_size_mb * 1024 * 1024)
+    if max_size_bytes < 1:
+        raise ValueError("max-size-mb が小さすぎるため 1 バイト以上を指定してください")
+
     if args.chapters is not None:
         chapters = _load_chapters_file(args.chapters)
     else:

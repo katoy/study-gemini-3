@@ -62,6 +62,17 @@ def test_split_pdf_binary_search_both_branches(tmp_path: Path) -> None:
     assert len(result_files) >= 2
 
 
+@pytest.mark.parametrize("bad_max_mb", [0, -1.0, float("nan"), float("inf"), 1e-9])
+def test_split_pdf_invalid_max_mb(tmp_path: Path, bad_max_mb: float) -> None:
+    """max_mb に不正な値が渡された場合に ValueError が送出されることを確認。"""
+    pdf_path = tmp_path / "sample.pdf"
+    _create_sample_pdf(pdf_path, num_pages=2)
+    out_dir = tmp_path / "output_invalid"
+
+    with pytest.raises(ValueError, match="max_mb"):
+        split_pdf(str(pdf_path), max_mb=bad_max_mb, output_dir=str(out_dir))
+
+
 def test_main_file_not_found(tmp_path: Path) -> None:
     """main: 存在しない入力ファイルを指定した場合に sys.exit(1) で終了することを確認。"""
     non_existent = tmp_path / "not_found.pdf"

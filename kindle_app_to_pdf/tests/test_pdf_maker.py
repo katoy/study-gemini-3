@@ -24,7 +24,7 @@ def test_make_pdf_success(tmp_path: Path) -> None:
 
     output_path = tmp_path / "nested" / "output.pdf"
 
-    make_pdf([img1_path, str(img2_path)], str(output_path))
+    make_pdf([img1_path, str(img2_path)], output_path)
 
     assert output_path.exists()
     assert output_path.stat().st_size > 0

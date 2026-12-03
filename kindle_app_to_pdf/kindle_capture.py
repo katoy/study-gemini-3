@@ -38,7 +38,6 @@ if sys.platform == "win32":  # pragma: no cover
         from PIL import ImageGrab  # type: ignore
         import ctypes
         from ctypes import wintypes
-        import winreg
 
         # Python プロセスを DPI-aware にする
         try:
@@ -55,13 +54,13 @@ else:
     gw: Any = None
     ImageGrab: Any = None
     wintypes: Any = None
-    winreg: Any = None
     ctypes: Any = None
 
 # 定数
 KINDLE_APP_NAMES = ["Kindle", "Amazon Kindle"]
 MAX_SAME_PAGES = 3  # 同じ画面が何回続いたら終端とみなすか
 MAX_HASH_HISTORY = 5  # 重複検出用のハッシュ履歴保持数
+SUBPROCESS_TIMEOUT_SECONDS = 30.0  # 外部コマンド実行時のタイムアウト（秒）
 
 
 def sanitize_filename(name: str) -> str:
@@ -74,7 +73,12 @@ def sanitize_filename(name: str) -> str:
 
 def _escape_applescript_string(s: str) -> str:
     """AppleScript の文字列リテラル内で安全に使用できるようにエスケープします。"""
-    return s.replace("\\", "\\\\").replace('"', '\\"')
+    return (
+        s.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+    )
 
 
 def _calculate_md5(path: Path) -> str:
@@ -214,7 +218,12 @@ class MacKindleCapturer:
 
     def _run_applescript(self, script: str) -> str:
         """AppleScript を実行して標準出力を返します。"""
-        result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+        result = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=SUBPROCESS_TIMEOUT_SECONDS,
+        )
         if result.returncode != 0:
             raise RuntimeError(f"AppleScript エラー: {result.stderr.strip()}")
         return result.stdout.strip()
@@ -322,7 +331,11 @@ end tell
         x, y, w, h = self._get_window_bounds(process_name)
         if w == 0 or h == 0:
             raise RuntimeError("Kindle ウィンドウが見つかりません。")
-        subprocess.run(["screencapture", "-x", "-R", f"{x},{y},{w},{h}", output_path], check=True)
+        subprocess.run(
+            ["screencapture", "-x", "-R", f"{x},{y},{w},{h}", output_path],
+            check=True,
+            timeout=SUBPROCESS_TIMEOUT_SECONDS,
+        )
 
     def _send_next_page(self, process_name: str, direction: str = "space") -> None:
         """次ページへ進むキーを Kindle アプリに送信します。"""
@@ -434,7 +447,7 @@ class WindowsKindleCapturer:  # pragma: no cover
     ) -> tuple[str, list[str]]:
         """Windows 用の Kindle ページキャプチャ処理。"""
         # Kindle ウィンドウを検出してフォーカスを当てる
-        x, y, width, height, window = self._find_and_focus_kindle()
+        _, _, _, _, window = self._find_and_focus_kindle()
 
         book_title, raw_book_title = self._get_book_title(window)
         logger.info(f"書籍タイトル: {book_title} (判定用: {raw_book_title})")
@@ -464,32 +477,6 @@ class WindowsKindleCapturer:  # pragma: no cover
             send_next_page=lambda d: self._send_next_page(window, direction=d),
             platform_name="Windows",
         )
-
-    def _get_dpi_scale(self) -> float:
-        """Windows の DPI スケーリング係数を取得します。"""
-        try:
-            registry_path = r"Control Panel\Desktop"
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, registry_path) as key:
-                dpi_value, _ = winreg.QueryValueEx(key, "LogPixels")
-                return float(dpi_value / 96.0)
-        except Exception:
-            try:
-                hdc = ctypes.windll.user32.GetDC(0)
-                dpi = ctypes.windll.gdi32.GetDeviceCaps(hdc, 88)  # LOGPIXELSX
-                ctypes.windll.user32.ReleaseDC(0, hdc)
-                return float(dpi / 96.0)
-            except Exception:
-                return 1.0
-
-    def _get_window_dpi_scale(self, hwnd: int) -> float:
-        """指定したウィンドウの DPI スケーリング係数を取得します。"""
-        try:
-            # Windows 10 (1607) 以降の GetDpiForWindow を優先使用
-            dpi = ctypes.windll.user32.GetDpiForWindow(hwnd)
-            return float(dpi / 96.0)
-        except Exception:
-            # フォールバックしてシステム全体の DPI を取得
-            return self._get_dpi_scale()
 
     def _find_and_focus_kindle(self) -> tuple[int, int, int, int, Any]:
         """【改善】Kindle ウィンドウを検出し、DPIを考慮して確実にフォーカスを設定します。"""

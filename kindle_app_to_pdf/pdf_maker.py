@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 def make_pdf(
     screenshots: Sequence[str | Path],
-    output_path: str,
+    output_path: str | Path,
 ) -> None:
     """
     スクリーンショット画像から PDF を生成します。
