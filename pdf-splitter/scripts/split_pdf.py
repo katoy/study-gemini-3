@@ -17,12 +17,8 @@ import shutil
 import sys
 from pathlib import Path
 
-try:
-    from pypdf import PdfReader, PdfWriter
-except ImportError:
-    from PyPDF2 import PdfReader, PdfWriter
-
 import pdf_utils
+from pypdf import PdfReader, PdfWriter
 
 
 def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
@@ -91,19 +87,19 @@ def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
         return []
 
 
-def process_folder(folder_path: str, ocr_engine: str = pdf_utils.DEFAULT_OCR_ENGINE) -> None:
+def process_folder(folder_path: str | Path, ocr_engine: str = pdf_utils.DEFAULT_OCR_ENGINE) -> None:
     """
     フォルダ内のすべての PDF を処理します。
     ocr_engine は "ndlocr" (NDLOCR-Lite) または "tesseract" (ocrmypdf) です。
     """
-    folder_path = Path(folder_path).resolve()
+    folder = Path(folder_path).resolve()
 
-    if not folder_path.exists():
-        print(f"❌ エラー: フォルダが見つかりません: {folder_path}")
+    if not folder.exists():
+        print(f"❌ エラー: フォルダが見つかりません: {folder}")
         sys.exit(1)
 
-    if not folder_path.is_dir():
-        print(f"❌ エラー: これはフォルダではありません: {folder_path}")
+    if not folder.is_dir():
+        print(f"❌ エラー: これはフォルダではありません: {folder}")
         sys.exit(1)
 
     if not pdf_utils.ensure_ocr_engine_available(ocr_engine):
@@ -115,17 +111,17 @@ def process_folder(folder_path: str, ocr_engine: str = pdf_utils.DEFAULT_OCR_ENG
 
 
     # PDF ファイルを検出 (split_output 配下のファイルは除外)
-    pdf_files = sorted([p for p in folder_path.glob("*.pdf") if p.parent == folder_path])
+    pdf_files = sorted([p for p in folder.glob("*.pdf") if p.parent == folder])
 
     if not pdf_files:
-        print(f"⚠️  PDF ファイルが見つかりません: {folder_path}")
+        print(f"⚠️  PDF ファイルが見つかりません: {folder}")
         return
 
-    print(f"📁 フォルダ: {folder_path}")
+    print(f"📁 フォルダ: {folder}")
     print(f"📄 対象 PDF ファイル数: {len(pdf_files)}\n")
 
     # 出力フォルダを作成
-    output_dir = folder_path / "split_output"
+    output_dir = folder / "split_output"
     output_dir.mkdir(exist_ok=True)
     print(f"📁 出力フォルダ: {output_dir}\n")
 

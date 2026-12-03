@@ -135,7 +135,7 @@ def compute_offset(reader: PdfReader, entries: list[TocEntry], sample_size: int 
         return None
 
     total_pages = len(reader.pages)
-    votes = {}
+    votes: dict[int, int] = {}
     offset_range = range(-5, 60)
 
     for entry in chapter_entries:
@@ -173,14 +173,15 @@ def deduplicate_boundaries(entries: list[TocEntry], total_pages: int) -> list[To
     """物理ページ番号が有効範囲内のエントリを昇順に並べ、重複ページを除去する。"""
     valid = sorted(
         (e for e in entries if e.physical_page is not None and 1 <= e.physical_page <= total_pages),
-        key=lambda e: e.physical_page,
+        key=lambda e: e.physical_page or 0,
     )
     cleaned: list[TocEntry] = []
     last_page = 0
     for e in valid:
-        if e.physical_page > last_page:
+        phys = e.physical_page
+        if phys is not None and phys > last_page:
             cleaned.append(e)
-            last_page = e.physical_page
+            last_page = phys
     return cleaned
 
 
@@ -210,8 +211,8 @@ def split_by_boundaries(
     章の開始ページをもとに分割して、出力ファイル情報の辞書リストを返す。
     """
     total_pages = len(reader.pages)
-    starts = [e.physical_page for e in boundary_entries]
-    titles = [e.title for e in boundary_entries]
+    starts = [e.physical_page for e in boundary_entries if e.physical_page is not None]
+    titles = [e.title for e in boundary_entries if e.physical_page is not None]
 
     if starts[0] > 1:
         starts = [1] + starts
@@ -428,7 +429,7 @@ def detect_chapters_by_keywords(reader: PdfReader) -> list[TocEntry]:
         re.compile(r'^(おわりに|あとがき|エピローグ|Epilogue|Conclusion|付録|Appendix|索引|Index)(?:\s+|$)', re.IGNORECASE | re.MULTILINE),
     ]
 
-    detected = []
+    detected: list[TocEntry] = []
     seen_pages = set()
 
     for page_idx in range(len(reader.pages)):
@@ -468,7 +469,7 @@ def detect_chapters_by_keywords(reader: PdfReader) -> list[TocEntry]:
             print(f"警告: ページ {page_idx + 1} のテキスト抽出に失敗: {exc}", file=sys.stderr)
             continue
 
-    return sorted(detected, key=lambda e: e.physical_page)
+    return sorted(detected, key=lambda e: e.physical_page or 0)
 
 
 def split_and_resplit(

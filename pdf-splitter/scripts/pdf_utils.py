@@ -5,10 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-try:
-    from pypdf import PdfReader
-except ImportError:
-    from PyPDF2 import PdfReader
+from pypdf import PdfReader
 
 OCR_ENGINES = ("ndlocr", "tesseract")
 DEFAULT_OCR_ENGINE = "ndlocr"
