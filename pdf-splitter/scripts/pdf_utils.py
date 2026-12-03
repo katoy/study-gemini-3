@@ -5,10 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-try:
-    from pypdf import PdfReader, PdfWriter
-except ImportError:
-    from PyPDF2 import PdfReader
+from pypdf import PdfReader
 
 OCR_ENGINES = ("ndlocr", "tesseract")
 DEFAULT_OCR_ENGINE = "ndlocr"
@@ -30,6 +27,8 @@ def get_ndlocr_dir() -> Path | None:
 
 def ensure_ocr_engine_available(engine: str) -> bool:
     """指定した OCR エンジン (ndlocr / tesseract) が利用可能であることを確認。"""
+    if engine not in OCR_ENGINES:
+        raise ValueError(f"未対応の OCR エンジンです: {engine}")
     if engine == "tesseract":
         return ensure_ocrmypdf_installed()
     ndlocr_dir = get_ndlocr_dir()
@@ -38,6 +37,8 @@ def ensure_ocr_engine_available(engine: str) -> bool:
 
 def build_ocr_command(engine: str, input_pdf: Path, output_pdf: Path, lang: str, work_dir: Path) -> list[str]:
     """OCR エンジンごとの実行コマンドを組み立てる。work_dir は NDLOCR-Lite のページ別出力先。"""
+    if engine not in OCR_ENGINES:
+        raise ValueError(f"未対応の OCR エンジンです: {engine}")
     if engine == "tesseract":
         return ["ocrmypdf", "--skip-text", "-l", lang, str(input_pdf), str(output_pdf)]
     ndlocr_dir = get_ndlocr_dir()
@@ -76,10 +77,12 @@ def run_ocr(
     Returns:
         成功したら True。
     """
-    if output_pdf.exists() and not force:
-        prefix = f"{step_label} " if step_label else ""
-        print(f"{prefix}OCR済みPDF既存: {output_pdf}", file=sys.stderr)
-        return True
+    if output_pdf.exists():
+        if not force:
+            prefix = f"{step_label} " if step_label else ""
+            print(f"{prefix}OCR済みPDF既存: {output_pdf}", file=sys.stderr)
+            return True
+        output_pdf.unlink()
 
     output_pdf.parent.mkdir(parents=True, exist_ok=True)
     prefix = f"{step_label} " if step_label else ""
@@ -98,7 +101,8 @@ def run_ocr(
         print(f"OCR完了: {output_pdf}", file=sys.stderr)
         return True
     except subprocess.CalledProcessError as e:
-        print(f"Error running {engine}: {e.stderr.decode()}", file=sys.stderr)
+        stderr = e.stderr.decode(errors="replace") if e.stderr else ""
+        print(f"Error running {engine}: {stderr}", file=sys.stderr)
         return False
     except subprocess.TimeoutExpired:
         print(f"{engine} timeout (>{OCR_TIMEOUT_SEC // 60}min)", file=sys.stderr)
@@ -113,6 +117,6 @@ def get_page_count(pdf_path: str | Path) -> int:
     try:
         reader = PdfReader(pdf_path)
         return len(reader.pages)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"エラー: {pdf_path} のページ数を取得できません: {e}", file=sys.stderr)
         return 0

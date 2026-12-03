@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 IMAGE_EXTS = {"jpg", "jpeg", "png", "tiff", "tif", "jp2", "bmp", "webp"}
-TIME_RE = re.compile(r"^Total calculation time \(Detection \+ Recognition\): ([\d.]+)$", re.M)
+TIME_RE = re.compile(r"^Total calculation time \(Detection \+ Recognition\): ([\d.]+)$", re.MULTILINE)
 
 
 def main() -> None:

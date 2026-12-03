@@ -1,8 +1,11 @@
+import json
 import os
 import stat
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, mock_open, patch
+
+import pytest
 
 # Add scripts directory to path to import pdf_chapter_pipeline
 sys.path.append(str(Path(__file__).parent.parent / "scripts"))
@@ -28,8 +31,7 @@ def mock_path_stat(self_path, *args, **kwargs):
         mock_res.st_size = 1024 * 1024 * 50  # 50 MB
     else:
         mock_res.st_size = 1024 * 1024 * 10  # 10 MB
-        
-    print(f"[DEBUG mock_path_stat] {filename} -> {mock_res.st_size / (1024**2)} MB")
+
     return mock_res
 
 def test_normalize():
@@ -139,6 +141,8 @@ def test_build_chapter_boundaries():
     assert boundaries[1].physical_page == 15
     assert boundaries[2].title == "第2章"
     assert boundaries[2].physical_page == 25
+    # 非章（細目）エントリにも physical_page が設定されること（resplit_oversized 用）
+    assert entries[3].physical_page == 27
 
 def test_split_by_boundaries(tmp_path):
     mock_reader = MagicMock()
@@ -340,3 +344,103 @@ def test_uniform_fallback_split(tmp_path):
         assert outputs[1]["end"] == 24
         assert outputs[2]["start"] == 25
         assert outputs[2]["end"] == 35
+
+
+def test_detect_chapters_by_toc_titles_skips_toc_and_deduplicates():
+    mock_reader = MagicMock()
+    texts = [
+        "目次\n第1章 導入部....1\n第2章 詳細手法....5",  # page 0: 目次ページ
+        "",
+        "第1章 導入部\n本文...",                          # page 2 (physical 3)
+        "",
+        "第2章 詳細手法\n本文...",                        # page 4 (physical 5)
+    ]
+    mock_pages = [MagicMock() for _ in texts]
+    for p, t in zip(mock_pages, texts):
+        p.extract_text.return_value = t
+    mock_reader.pages = mock_pages
+
+    toc_entries = [
+        TocEntry("第1章 導入部", 1, is_chapter=True),
+        TocEntry("第1章 導入部", 1, is_chapter=True),  # 重複
+        TocEntry("第2章 詳細手法", 5, is_chapter=True),
+    ]
+
+    detected = pdf_chapter_pipeline.detect_chapters_by_toc_titles(
+        mock_reader, toc_entries, toc_page_indices=[0]
+    )
+    assert [(e.title, e.physical_page) for e in detected] == [
+        ("第1章 導入部", 3),
+        ("第2章 詳細手法", 5),
+    ]
+
+
+def test_detect_chapters_by_keywords_includes_atogaki():
+    mock_reader = MagicMock()
+    mock_pages = [MagicMock(), MagicMock()]
+    mock_pages[0].extract_text.return_value = "第1章 はじまり\n本文"
+    mock_pages[1].extract_text.return_value = "あとがき\n本文"
+    mock_reader.pages = mock_pages
+
+    detected = pdf_chapter_pipeline.detect_chapters_by_keywords(mock_reader)
+    assert [(e.title, e.physical_page) for e in detected] == [("第1章", 1), ("あとがき", 2)]
+
+
+def test_recursive_bisect_keeps_index_prefix(tmp_path):
+    mock_reader = MagicMock()
+    mock_reader.pages = [MagicMock() for _ in range(10)]
+    target_path = tmp_path / "02_第1章_oversized_p1-10.pdf"
+    target_path.touch()
+    info = {"path": str(target_path), "title": "第1章 (part1)", "start": 1, "end": 10, "size_mb": 50.0}
+
+    with patch("pdf_chapter_pipeline.PdfWriter", side_effect=[MagicMock(), MagicMock()]), \
+         patch("pdf_chapter_pipeline.open", mock_open()), \
+         patch("pathlib.Path.stat", mock_path_stat):
+        result = pdf_chapter_pipeline.recursive_bisect_if_needed(
+            mock_reader, info, tmp_path, max_size_mb=20.0, index_prefix="02"
+        )
+
+    assert len(result) == 2
+    assert Path(result[0]["path"]).name.startswith("02_")
+    assert Path(result[1]["path"]).name.startswith("02_")
+
+
+def test_main_chapters_json_validation_and_fallback_report(tmp_path, monkeypatch):
+    input_pdf = tmp_path / "book.pdf"
+    input_pdf.write_bytes(b"%PDF")
+    ocr_pdf = tmp_path / "output" / "book" / "book_ocr.pdf"
+    ocr_pdf.parent.mkdir(parents=True)
+    ocr_pdf.write_bytes(b"%PDF")
+
+    # 1. 空の chapters.json はエラー終了
+    empty_json = tmp_path / "empty.json"
+    empty_json.write_text("[]", encoding="utf-8")
+
+    mock_reader = MagicMock()
+    mock_pages = [MagicMock() for _ in range(4)]
+    mock_pages[0].extract_text.return_value = "第1章 概要\n本文"
+    mock_pages[1].extract_text.return_value = "本文"
+    mock_pages[2].extract_text.return_value = "第2章 詳細\n本文"
+    mock_pages[3].extract_text.return_value = "本文"
+    mock_reader.pages = mock_pages
+
+    monkeypatch.setattr(sys, "argv", ["pdf_chapter_pipeline.py", str(input_pdf), "--chapters-json", str(empty_json)])
+    with patch("pdf_chapter_pipeline.pdf_utils.ensure_ocr_engine_available", return_value=True), \
+         patch("pdf_chapter_pipeline.pdf_utils.run_ocr", return_value=True), \
+         patch("pdf_chapter_pipeline.PdfReader", return_value=mock_reader):
+        with pytest.raises(SystemExit) as exc:
+            pdf_chapter_pipeline.main()
+        assert exc.value.code == 1
+
+    # 2. キーワード検出フォールバック時に boundaries_count が更新されること
+    monkeypatch.setattr(sys, "argv", ["pdf_chapter_pipeline.py", str(input_pdf)])
+    with patch("pdf_chapter_pipeline.pdf_utils.ensure_ocr_engine_available", return_value=True), \
+         patch("pdf_chapter_pipeline.pdf_utils.run_ocr", return_value=True), \
+         patch("pdf_chapter_pipeline.PdfReader", return_value=mock_reader), \
+         patch("pdf_chapter_pipeline.PdfWriter", side_effect=lambda: MagicMock()):
+        pdf_chapter_pipeline.main()
+
+    report = json.loads((tmp_path / "output" / "book" / "report.json").read_text(encoding="utf-8"))
+    assert report["fallback_used"] is True
+    assert report["fallback_type"] == "keyword_detection"
+    assert report["boundaries_count"] == 2

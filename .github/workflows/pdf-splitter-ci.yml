@@ -1,0 +1,51 @@
+name: pdf-splitter CI
+
+on:
+  push:
+    paths:
+      - "pdf-splitter/**"
+      - ".github/workflows/pdf-splitter-ci.yml"
+  pull_request:
+    paths:
+      - "pdf-splitter/**"
+      - ".github/workflows/pdf-splitter-ci.yml"
+
+defaults:
+  run:
+    working-directory: pdf-splitter
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Ruff Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+      - run: uv run --with ruff ruff check scripts/ tests/ bench/
+      - run: bash -n run.sh
+
+  typecheck:
+    name: Mypy Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+      - run: uv run --python 3.15 --with mypy --with pypdf mypy scripts/
+
+  test:
+    # main のブランチ保護が必須とする "Tests" チェック
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.15"
+      - run: uv run --python 3.15 --with pytest --with pypdf pytest tests/ -v

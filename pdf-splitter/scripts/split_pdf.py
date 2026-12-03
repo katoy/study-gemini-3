@@ -11,17 +11,14 @@ PDF 分割スクリプト
 """
 
 import argparse
+import math
 import os
 import shutil
 import sys
 from pathlib import Path
 
-try:
-    from pypdf import PdfReader, PdfWriter
-except ImportError:
-    from PyPDF2 import PdfReader, PdfWriter
-
 import pdf_utils
+from pypdf import PdfReader, PdfWriter
 
 
 def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
@@ -38,7 +35,7 @@ def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
             return []
 
         # 分割数を計算
-        num_parts = max(1, int(__import__('math').ceil(file_size_mb / 20)))
+        num_parts = max(1, math.ceil(file_size_mb / 20))
 
         if num_parts == 1:
             # 20MB 以下なのでコピーするだけ
@@ -54,15 +51,17 @@ def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
         print(f"   分割数: {num_parts} 個に分割")
 
         reader = PdfReader(pdf_path)
-        pages_per_part = max(1, int(__import__('math').ceil(page_count / num_parts)))
+        pages_per_part = max(1, math.ceil(page_count / num_parts))
 
         output_files = []
 
         for part_num in range(num_parts):
-            writer = PdfWriter()
-
             start_page = part_num * pages_per_part
             end_page = min((part_num + 1) * pages_per_part, page_count)
+            if start_page >= page_count:
+                break
+
+            writer = PdfWriter()
 
             # このパートにページを追加
             for page_num in range(start_page, end_page):
@@ -83,24 +82,24 @@ def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
 
         return output_files
 
-    except Exception as e:
-        print(f"❌ エラー: {base_filename} の分割に失敗しました: {e}")
+    except Exception as e:  # noqa: BLE001
+        print(f"❌ エラー: {base_filename} の分割に失敗しました: {e}", file=sys.stderr)
         return []
 
 
-def process_folder(folder_path: str, ocr_engine: str = pdf_utils.DEFAULT_OCR_ENGINE) -> None:
+def process_folder(folder_path: str | Path, ocr_engine: str = pdf_utils.DEFAULT_OCR_ENGINE) -> None:
     """
     フォルダ内のすべての PDF を処理します。
     ocr_engine は "ndlocr" (NDLOCR-Lite) または "tesseract" (ocrmypdf) です。
     """
-    folder_path = Path(folder_path).resolve()
+    folder = Path(folder_path).resolve()
 
-    if not folder_path.exists():
-        print(f"❌ エラー: フォルダが見つかりません: {folder_path}")
+    if not folder.exists():
+        print(f"❌ エラー: フォルダが見つかりません: {folder}")
         sys.exit(1)
 
-    if not folder_path.is_dir():
-        print(f"❌ エラー: これはフォルダではありません: {folder_path}")
+    if not folder.is_dir():
+        print(f"❌ エラー: これはフォルダではありません: {folder}")
         sys.exit(1)
 
     if not pdf_utils.ensure_ocr_engine_available(ocr_engine):
@@ -112,17 +111,17 @@ def process_folder(folder_path: str, ocr_engine: str = pdf_utils.DEFAULT_OCR_ENG
 
 
     # PDF ファイルを検出 (split_output 配下のファイルは除外)
-    pdf_files = sorted([p for p in folder_path.glob("*.pdf") if p.parent == folder_path])
+    pdf_files = sorted([p for p in folder.glob("*.pdf") if p.parent == folder])
 
     if not pdf_files:
-        print(f"⚠️  PDF ファイルが見つかりません: {folder_path}")
+        print(f"⚠️  PDF ファイルが見つかりません: {folder}")
         return
 
-    print(f"📁 フォルダ: {folder_path}")
+    print(f"📁 フォルダ: {folder}")
     print(f"📄 対象 PDF ファイル数: {len(pdf_files)}\n")
 
     # 出力フォルダを作成
-    output_dir = folder_path / "split_output"
+    output_dir = folder / "split_output"
     output_dir.mkdir(exist_ok=True)
     print(f"📁 出力フォルダ: {output_dir}\n")
 
@@ -139,13 +138,14 @@ def process_folder(folder_path: str, ocr_engine: str = pdf_utils.DEFAULT_OCR_ENG
         ocr_success = pdf_utils.run_ocr(pdf_file, ocr_temp_pdf, engine=ocr_engine)
         
         if ocr_success:
-            # 2. OCR済みPDFを分割対象として処理する
-            result = split_pdf(str(ocr_temp_pdf), str(output_dir), base_filename)
-            
-            # 一時ファイルを削除
-            if ocr_temp_pdf.exists():
-                ocr_temp_pdf.unlink()
-                
+            try:
+                # 2. OCR済みPDFを分割対象として処理する
+                result = split_pdf(str(ocr_temp_pdf), str(output_dir), base_filename)
+            finally:
+                # 一時ファイルを確実に削除
+                if ocr_temp_pdf.exists():
+                    ocr_temp_pdf.unlink()
+
             if result:
                 total_files += 1
                 total_parts += len(result)
