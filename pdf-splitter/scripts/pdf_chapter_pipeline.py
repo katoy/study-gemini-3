@@ -3,8 +3,6 @@
 # requires-python = ">=3.12"
 # dependencies = [
 #     "pypdf",
-#     "ocrmypdf",
-#     "pikepdf",
 # ]
 # ///
 """
@@ -28,6 +26,11 @@ from pathlib import Path
 import pdf_utils
 from pypdf import PdfReader, PdfWriter
 
+TOC_LINE_PATTERNS = [
+    re.compile(r'^(?P<title>.+?)\s*[\.․…⋯・‥…]{2,}\s*(?P<page>\d{1,4})\s*$'),
+    re.compile(r'^(?P<title>\S(?:.*\S)?)\s{2,}(?P<page>\d{1,4})\s*$'),
+]
+
 
 @dataclass
 class TocEntry:
@@ -43,17 +46,13 @@ def find_toc_pages(reader: PdfReader, scan_limit: int = 30) -> list[int]:
     先頭scan_limitページから目次ページのインデックス (0-based) を返す。
     「目次」キーワード、または「タイトル + ドット/空白 + ページ番号」の密度で判定。
     """
-    toc_line_patterns = [
-        re.compile(r'^(?P<title>.+?)\s*[\.․…⋯・‥…]{2,}\s*(?P<page>\d{1,4})\s*$'),
-        re.compile(r'^(?P<title>\S(?:.*\S)?)\s{2,}(?P<page>\d{1,4})\s*$'),
-    ]
     keyword_re = re.compile(r'(目次|もくじ|Contents|CONTENTS)', re.IGNORECASE)
 
     def line_match_stats(text: str):
         lines = [l.strip() for l in text.splitlines() if l.strip()]
         if not lines:
             return 0, 0.0
-        matches = sum(1 for l in lines if any(p.match(l) for p in toc_line_patterns))
+        matches = sum(1 for l in lines if any(p.match(l) for p in TOC_LINE_PATTERNS))
         ratio = matches / len(lines) if lines else 0.0
         return matches, ratio
 
@@ -87,10 +86,6 @@ def find_toc_pages(reader: PdfReader, scan_limit: int = 30) -> list[int]:
 
 def parse_toc_entries(reader: PdfReader, toc_page_indices: list[int]) -> list[TocEntry]:
     """目次ページをパースして (タイトル, 印字ページ番号) の一覧を返す。"""
-    toc_line_patterns = [
-        re.compile(r'^(?P<title>.+?)\s*[\.․…⋯・‥…]{2,}\s*(?P<page>\d{1,4})\s*$'),
-        re.compile(r'^(?P<title>\S(?:.*\S)?)\s{2,}(?P<page>\d{1,4})\s*$'),
-    ]
     chapter_re = re.compile(
         r'^(第\s*[0-9〇一二三四五六七八九十百]+\s*章'
         r'|Chapter\s*\d+|CHAPTER\s*\d+'
@@ -107,7 +102,7 @@ def parse_toc_entries(reader: PdfReader, toc_page_indices: list[int]) -> list[To
             line = raw_line.strip()
             if not line:
                 continue
-            m = next((p.match(line) for p in toc_line_patterns if p.match(line)), None)
+            m = next((p.match(line) for p in TOC_LINE_PATTERNS if p.match(line)), None)
             if not m:
                 continue
             title = m.group("title").strip(" .・‥…")
@@ -167,29 +162,37 @@ def compute_offset(reader: PdfReader, entries: list[TocEntry], sample_size: int 
     if not votes:
         return None
 
-    offset, agree = sorted(votes.items(), key=lambda kv: (-kv[1], kv[0]))[0]
+    offset, agree = min(votes.items(), key=lambda kv: (-kv[1], kv[0]))
     if agree < max(1, len(chapter_entries) // 2):
         return None
 
     return offset
 
 
+def deduplicate_boundaries(entries: list[TocEntry], total_pages: int) -> list[TocEntry]:
+    """物理ページ番号が有効範囲内のエントリを昇順に並べ、重複ページを除去する。"""
+    valid = sorted(
+        (e for e in entries if e.physical_page is not None and 1 <= e.physical_page <= total_pages),
+        key=lambda e: e.physical_page,
+    )
+    cleaned: list[TocEntry] = []
+    last_page = 0
+    for e in valid:
+        if e.physical_page > last_page:
+            cleaned.append(e)
+            last_page = e.physical_page
+    return cleaned
+
+
 def build_chapter_boundaries(entries: list[TocEntry], offset: int, total_pages: int) -> list[TocEntry]:
     """
-    物理ページ番号を設定し、逆転・重複を除去した章エントリを返す。
+    全エントリ（細目含む）に物理ページ番号を設定し、
+    逆転・重複を除去した章エントリを返す。
     """
-    chapter_entries = sorted(
-        (e for e in entries if e.is_chapter),
-        key=lambda e: e.printed_page,
-    )
-    cleaned, last_page = [], 0
-    for e in chapter_entries:
+    for e in entries:
         phys = e.printed_page + offset
-        if 1 <= phys <= total_pages and phys > last_page:
-            e.physical_page = phys
-            cleaned.append(e)
-            last_page = phys
-    return cleaned
+        e.physical_page = phys if 1 <= phys <= total_pages else None
+    return deduplicate_boundaries([e for e in entries if e.is_chapter], total_pages)
 
 
 def sanitize_filename(title: str, max_len: int = 40) -> str:
@@ -274,7 +277,7 @@ def resplit_oversized(
         else:
             cut_points.append(target)
 
-    cut_points = sorted(set(p for p in cut_points if start < p <= end))
+    cut_points = sorted({p for p in cut_points if start < p <= end})
     sub_starts = [start] + cut_points
     sub_ends = cut_points + [end + 1]
 
@@ -295,7 +298,9 @@ def resplit_oversized(
             "end": e - 1,
             "size_mb": out_path.stat().st_size / (1024 ** 2),
         }
-        result = recursive_bisect_if_needed(reader, sub_info, output_dir, max_size_mb)
+        result = recursive_bisect_if_needed(
+            reader, sub_info, output_dir, max_size_mb, index_prefix=index_prefix
+        )
         outputs.extend(result)
 
     return outputs
@@ -307,6 +312,7 @@ def recursive_bisect_if_needed(
     output_dir: Path,
     max_size_mb: float,
     depth: int = 0,
+    index_prefix: str = "",
 ) -> list[dict]:
     """
     20MB超が残った場合、再帰的に二分割。深さ上限4、最小2ページで打ち切り。
@@ -318,12 +324,13 @@ def recursive_bisect_if_needed(
 
     mid = (info["start"] + info["end"]) // 2
     path.unlink()
+    prefix = f"{index_prefix}_" if index_prefix else ""
     result = []
     for j, (s, e) in enumerate([(info["start"], mid), (mid + 1, info["end"])], start=1):
         writer = PdfWriter()
         for p in range(s - 1, e):
             writer.add_page(reader.pages[p])
-        fname = f"{sanitize_filename(info['title'])}_bisect{j}_p{s}-{e}.pdf"
+        fname = f"{prefix}{sanitize_filename(info['title'])}_bisect{j}_p{s}-{e}.pdf"
         out_path = output_dir / fname
         with open(out_path, "wb") as f:
             writer.write(f)
@@ -334,16 +341,25 @@ def recursive_bisect_if_needed(
             "end": e,
             "size_mb": out_path.stat().st_size / (1024 ** 2),
         }
-        result.extend(recursive_bisect_if_needed(reader, sub_info, output_dir, max_size_mb, depth + 1))
+        result.extend(
+            recursive_bisect_if_needed(
+                reader, sub_info, output_dir, max_size_mb, depth + 1, index_prefix=index_prefix
+            )
+        )
 
     return result
 
 
-def detect_chapters_by_toc_titles(reader: PdfReader, toc_entries: list[TocEntry]) -> list[TocEntry]:
+def detect_chapters_by_toc_titles(
+    reader: PdfReader,
+    toc_entries: list[TocEntry],
+    toc_page_indices: list[int] | None = None,
+) -> list[TocEntry]:
     """
     目次から取得した章名テキストをPDF内で検索し、実際の開始ページを特定。
-    各章名が出現する最初のページを物理ページとして設定。
+    目次ページ自体は除外し、各章名が出現する最初のページを物理ページとして設定。
     """
+    excluded_pages = set(toc_page_indices or [])
     detected = []
 
     for entry in toc_entries:
@@ -358,6 +374,8 @@ def detect_chapters_by_toc_titles(reader: PdfReader, toc_entries: list[TocEntry]
         best_score = 0.0
 
         for page_idx in range(len(reader.pages)):
+            if page_idx in excluded_pages:
+                continue
             try:
                 page_text = reader.pages[page_idx].extract_text() or ""
                 if not page_text.strip():
@@ -376,17 +394,15 @@ def detect_chapters_by_toc_titles(reader: PdfReader, toc_entries: list[TocEntry]
                 if score >= 0.8:
                     break
 
-            except Exception:
+            except Exception as exc:  # noqa: BLE001
+                print(f"警告: ページ {page_idx + 1} のテキスト抽出に失敗: {exc}", file=sys.stderr)
                 continue
 
         if best_match_page is not None and best_score >= 0.5:
             entry.physical_page = best_match_page
             detected.append(entry)
 
-    return sorted(
-        (e for e in detected if e.physical_page is not None),
-        key=lambda e: e.physical_page,
-    )
+    return deduplicate_boundaries(detected, len(reader.pages))
 
 
 def chapter_key(title: str) -> str:
@@ -409,7 +425,7 @@ def detect_chapters_by_keywords(reader: PdfReader) -> list[TocEntry]:
         re.compile(r'^(Chapter\s+\d+|CHAPTER\s+\d+)(?:\s+|$)', re.IGNORECASE | re.MULTILINE),
         re.compile(r'^(Part\s+\d+|PART\s+\d+)(?:\s+|$)', re.IGNORECASE | re.MULTILINE),
         re.compile(r'^(はじめに|まえがき|序章|プロローグ|Preface|Introduction|Prologue)(?:\s+|$)', re.IGNORECASE | re.MULTILINE),
-        re.compile(r'^(おわりに|エピローグ|Epilogue|Conclusion|付録|Appendix|索引|Index)(?:\s+|$)', re.IGNORECASE | re.MULTILINE),
+        re.compile(r'^(おわりに|あとがき|エピローグ|Epilogue|Conclusion|付録|Appendix|索引|Index)(?:\s+|$)', re.IGNORECASE | re.MULTILINE),
     ]
 
     detected = []
@@ -427,6 +443,7 @@ def detect_chapters_by_keywords(reader: PdfReader) -> list[TocEntry]:
                 if not line or len(line) < 2:
                     continue
 
+                matched_line = False
                 for pattern in top_level_patterns:
                     match = pattern.search(line)
                     if match:
@@ -442,12 +459,35 @@ def detect_chapters_by_keywords(reader: PdfReader) -> list[TocEntry]:
                                 physical_page=physical_page,
                             ))
                             seen_pages.add(physical_page)
+                        matched_line = True
                         break
+                if matched_line and (page_idx + 1) in seen_pages:
+                    break
 
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
+            print(f"警告: ページ {page_idx + 1} のテキスト抽出に失敗: {exc}", file=sys.stderr)
             continue
 
     return sorted(detected, key=lambda e: e.physical_page)
+
+
+def split_and_resplit(
+    reader: PdfReader,
+    boundaries: list[TocEntry],
+    all_entries: list[TocEntry],
+    chapters_dir: Path,
+    max_size_mb: float,
+) -> list[dict]:
+    """章境界で分割し、max_size_mb を超えるファイルを再分割する。"""
+    outputs = split_by_boundaries(reader, boundaries, chapters_dir)
+    print(f"[3/3] {max_size_mb:g}MB超の再分割中...", file=sys.stderr)
+    resplit_outputs = []
+    for i, chapter_info in enumerate(outputs, start=1):
+        prefix = f"{i:02d}"
+        resplit_outputs.extend(
+            resplit_oversized(reader, chapter_info, all_entries, chapters_dir, max_size_mb, prefix)
+        )
+    return resplit_outputs
 
 
 def uniform_fallback_split(
@@ -533,29 +573,31 @@ def main():
         print(f"  指定されたJSONファイルから章境界をロード中: {args.chapters_json}", file=sys.stderr)
         with open(args.chapters_json, "r", encoding="utf-8") as f:
             data = json.load(f)
-        
-        boundaries = []
+
+        if not isinstance(data, list) or not data:
+            print("Error: --chapters-json は1件以上の章オブジェクトを含むJSON配列である必要があります", file=sys.stderr)
+            sys.exit(1)
+
+        raw_boundaries = []
         for item in data:
-            boundaries.append(TocEntry(
-                title=item["title"],
-                printed_page=item["page"],
+            if not isinstance(item, dict) or "title" not in item or "page" not in item:
+                print("Error: --chapters-json の各要素には 'title' と 'page' が必要です", file=sys.stderr)
+                sys.exit(1)
+            page = int(item["page"])
+            raw_boundaries.append(TocEntry(
+                title=str(item["title"]),
+                printed_page=page,
                 is_chapter=True,
-                physical_page=item["page"]
+                physical_page=page,
             ))
-        
-        # 物理ページでソート
-        boundaries = sorted(boundaries, key=lambda e: e.physical_page)
-        
-        outputs = split_by_boundaries(reader, boundaries, chapters_dir)
-        print("[3/3] 20MB超の再分割中...", file=sys.stderr)
-        resplit_outputs = []
-        for i, chapter_info in enumerate(outputs, start=1):
-            prefix = f"{i:02d}"
-            resplit_outputs.extend(
-                resplit_oversized(reader, chapter_info, boundaries, chapters_dir, args.max_size_mb, prefix)
-            )
-        outputs = resplit_outputs
-        
+
+        boundaries = deduplicate_boundaries(raw_boundaries, total_pages)
+        if not boundaries:
+            print(f"Error: --chapters-json に有効なページ範囲 (1..{total_pages}) の章がありません", file=sys.stderr)
+            sys.exit(1)
+
+        outputs = split_and_resplit(reader, boundaries, boundaries, chapters_dir, args.max_size_mb)
+
         # 互換性のための変数定義とレポート用
         toc_page_indices = []
         entries = boundaries
@@ -577,7 +619,9 @@ def main():
             detected_chapters = None
 
             if chapter_entries:
-                detected_chapters = detect_chapters_by_toc_titles(reader, chapter_entries)
+                detected_chapters = detect_chapters_by_toc_titles(
+                    reader, chapter_entries, toc_page_indices=toc_page_indices
+                )
                 if len(detected_chapters) >= 2:
                     print(f"  {len(detected_chapters)}個の章を検出。目次章名ベース分割を実行。", file=sys.stderr)
                     fallback_type = "toc_title_detection"
@@ -591,30 +635,15 @@ def main():
 
             if detected_chapters and len(detected_chapters) >= 2:
                 fallback_used = True
-                outputs = split_by_boundaries(reader, detected_chapters, chapters_dir)
-                print("[3/3] 20MB超の再分割中...", file=sys.stderr)
-                resplit_outputs = []
-                for i, chapter_info in enumerate(outputs, start=1):
-                    prefix = f"{i:02d}"
-                    resplit_outputs.extend(
-                        resplit_oversized(reader, chapter_info, detected_chapters, chapters_dir, args.max_size_mb, prefix)
-                    )
-                outputs = resplit_outputs
+                boundaries = detected_chapters
+                outputs = split_and_resplit(reader, boundaries, boundaries, chapters_dir, args.max_size_mb)
             else:
                 print("  キーワード検出失敗。均等ページ分割にフォールバック。", file=sys.stderr)
                 fallback_used = True
                 fallback_type = "uniform_split"
                 outputs = uniform_fallback_split(reader, chapters_dir, total_size_mb, args.max_size_mb)
         else:
-            outputs = split_by_boundaries(reader, boundaries, chapters_dir)
-            print("[3/3] 20MB超の再分割中...", file=sys.stderr)
-            resplit_outputs = []
-            for i, chapter_info in enumerate(outputs, start=1):
-                prefix = f"{i:02d}"
-                resplit_outputs.extend(
-                    resplit_oversized(reader, chapter_info, entries, chapters_dir, args.max_size_mb, prefix)
-                )
-            outputs = resplit_outputs
+            outputs = split_and_resplit(reader, boundaries, entries, chapters_dir, args.max_size_mb)
 
     report = {
         "input_pdf": str(input_pdf),

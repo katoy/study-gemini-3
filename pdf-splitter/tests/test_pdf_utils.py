@@ -97,3 +97,27 @@ def test_run_ocr_failure(ndlocr_dir, tmp_path):
         assert pdf_utils.run_ocr(in_pdf, tmp_path / "out.pdf") is False
     with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("uv", 1)):
         assert pdf_utils.run_ocr(in_pdf, tmp_path / "out.pdf") is False
+
+
+def test_unknown_ocr_engine_raises(tmp_path):
+    with pytest.raises(ValueError, match="未対応"):
+        pdf_utils.ensure_ocr_engine_available("unknown")
+    with pytest.raises(ValueError, match="未対応"):
+        pdf_utils.build_ocr_command("unknown", tmp_path / "in.pdf", tmp_path / "out.pdf", "jpn", tmp_path)
+
+
+def test_run_ocr_force_removes_stale_output(ndlocr_dir, tmp_path):
+    in_pdf, out_pdf = tmp_path / "in.pdf", tmp_path / "out.pdf"
+    in_pdf.write_bytes(b"%PDF")
+    out_pdf.write_bytes(b"%PDF-old")
+    with patch("subprocess.run"):
+        assert pdf_utils.run_ocr(in_pdf, out_pdf, force=True) is False
+    assert not out_pdf.exists()
+
+
+def test_run_ocr_non_utf8_stderr(ndlocr_dir, tmp_path):
+    in_pdf = tmp_path / "in.pdf"
+    in_pdf.write_bytes(b"%PDF")
+    error = subprocess.CalledProcessError(1, "uv", stderr=b"\xff\xfe invalid")
+    with patch("subprocess.run", side_effect=error):
+        assert pdf_utils.run_ocr(in_pdf, tmp_path / "out.pdf") is False

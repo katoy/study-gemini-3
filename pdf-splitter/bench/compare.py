@@ -26,7 +26,7 @@ from pathlib import Path
 BENCH_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BENCH_DIR.parent / "scripts"))
 
-from pdf_chapter_pipeline import detect_chapters_by_keywords  # noqa: E402
+from pdf_chapter_pipeline import detect_chapters_by_keywords
 
 # Kindle のタイトルバー・フッター（読了までの時間、進捗率）。本文ではないので CER の計算から除く
 NON_BODY_RE = re.compile(r"^(Kindle|章を読み終えるまで.*|\d+%)$")
@@ -87,20 +87,16 @@ def evaluate(engine_dir: Path, samples_dir: Path) -> dict[str, str]:
         total += len(gt)
 
     stems = list(outputs)
-    raw_hits = detected_chapter_pages(stems, list(outputs.values()))
+    chapter_hits = detected_chapter_pages(stems, list(outputs.values()))
     chapter_pages = CHAPTER_PAGES & set(stems)
-    nfkc_hits = detected_chapter_pages(
-        stems, [unicodedata.normalize("NFKC", t) for t in outputs.values()]
-    )
     spaces = sum(len(CJK_SPACE_RE.findall(t)) for t in outputs.values())
     n = len(chapter_pages)
     return {
         "engine": engine_dir.name,
         "cer": f"{errors / total:.1%}",
         "spaces": str(spaces),
-        "chapters": f"{len(raw_hits & chapter_pages)}/{n}" if n else "-",
-        "chapters_nfkc": f"{len(nfkc_hits & chapter_pages)}/{n}" if n else "-",
-        "false_chapters": str(len(nfkc_hits - chapter_pages)),
+        "chapters": f"{len(chapter_hits & chapter_pages)}/{n}" if n else "-",
+        "false_chapters": str(len(chapter_hits - chapter_pages)),
         "sec": f"{sum(timings.values()) / len(timings):.2f}",
     }
 
@@ -112,12 +108,12 @@ def main() -> None:
     args = parser.parse_args()
 
     rows = [evaluate(d, args.samples) for d in sorted(args.results.iterdir()) if d.is_dir()]
-    print("| エンジン | CER | 和文間空白 | 章検出 | 章検出 (NFKC 後) | 誤検出 | 秒/ページ |")
-    print("|---|---:|---:|---:|---:|---:|---:|")
+    print("| エンジン | CER | 和文間空白 | 章検出 | 誤検出 | 秒/ページ |")
+    print("|---|---:|---:|---:|---:|---:|")
     for r in rows:
         print(
             f"| {r['engine']} | {r['cer']} | {r['spaces']} | {r['chapters']} "
-            f"| {r['chapters_nfkc']} | {r['false_chapters']} | {r['sec']} |"
+            f"| {r['false_chapters']} | {r['sec']} |"
         )
 
 

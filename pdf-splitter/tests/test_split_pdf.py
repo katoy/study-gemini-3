@@ -96,3 +96,43 @@ def test_split_pdf_zero_pages():
         
         result = split_pdf.split_pdf("dummy.pdf", "out", "dummy.pdf")
         assert result == []
+
+
+def test_split_pdf_fewer_pages_than_parts():
+    # 50MB だが 2 ページしかない場合、空の 3 パート目を作らず 2 パートで終了する
+    mock_pages = [MagicMock(), MagicMock()]
+    with patch("split_pdf.pdf_utils.get_file_size_mb") as mock_size, \
+         patch("split_pdf.pdf_utils.get_page_count", return_value=2), \
+         patch("split_pdf.PdfReader") as mock_reader_cls, \
+         patch("split_pdf.PdfWriter") as mock_writer_cls, \
+         patch("builtins.open", mock_open()):
+        mock_size.side_effect = [50.0, 25.0, 25.0]
+        mock_reader = MagicMock()
+        mock_reader.pages = mock_pages
+        mock_reader_cls.return_value = mock_reader
+        mock_writers = [MagicMock(), MagicMock()]
+        mock_writer_cls.side_effect = mock_writers
+
+        result = split_pdf.split_pdf("dense.pdf", "out", "dense.pdf")
+        assert len(result) == 2
+        assert mock_writers[0].add_page.call_count == 1
+        assert mock_writers[1].add_page.call_count == 1
+
+
+def test_process_folder_cleans_up_temp_on_error(tmp_path):
+    pdf_file = tmp_path / "book.pdf"
+    pdf_file.write_bytes(b"%PDF")
+
+    def fake_run_ocr(in_pdf, out_pdf, **kwargs):
+        out_pdf.write_bytes(b"%PDF")
+        return True
+
+    with patch("split_pdf.pdf_utils.ensure_ocr_engine_available", return_value=True), \
+         patch("split_pdf.pdf_utils.run_ocr", side_effect=fake_run_ocr), \
+         patch("split_pdf.split_pdf", side_effect=RuntimeError("boom")):
+        try:
+            split_pdf.process_folder(str(tmp_path))
+        except RuntimeError:
+            pass
+
+    assert not (tmp_path / "split_output" / "book_ocr_temp.pdf").exists()

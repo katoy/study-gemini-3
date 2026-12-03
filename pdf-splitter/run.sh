@@ -6,7 +6,7 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+PIPELINE_SCRIPT="$SCRIPT_DIR/scripts/pdf_chapter_pipeline.py"
 
 # uv の確認
 if ! command -v uv &> /dev/null; then
@@ -28,10 +28,10 @@ if [ $# -eq 0 ]; then
     echo "  --max-size-mb <数値>            最大ファイルサイズ (MB) (既定: 20)"
     echo "  --force-ocr                     既存のOCR済みファイルを無視して再実行"
     echo ""
-    if [ -f "data/Kindle_14.pdf" ]; then
+    if [ -f "$SCRIPT_DIR/data/Kindle_14.pdf" ]; then
         echo "例 (サンプルデータで実行):"
         echo "  ./run.sh data/Kindle_14.pdf"
-        if [ -f "data/chapters.json" ]; then
+        if [ -f "$SCRIPT_DIR/data/chapters.json" ]; then
             echo "  ./run.sh data/Kindle_14.pdf --chapters-json data/chapters.json"
         fi
         echo ""
@@ -43,9 +43,9 @@ fi
 
 # -h または --help の場合は直接ヘルプを表示
 if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
-    uv run scripts/pdf_chapter_pipeline.py -h
+    uv run "$PIPELINE_SCRIPT" -h
     exit 0
 fi
 
-echo "実行コマンド: uv run scripts/pdf_chapter_pipeline.py $@"
-uv run scripts/pdf_chapter_pipeline.py "$@"
+echo "実行コマンド: uv run $PIPELINE_SCRIPT $*"
+uv run "$PIPELINE_SCRIPT" "$@"
