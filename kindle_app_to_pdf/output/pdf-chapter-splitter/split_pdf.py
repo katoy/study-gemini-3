@@ -18,7 +18,11 @@ MAX_PDF_SIZE_BYTES = 20 * 1024 * 1024
 
 def _validate_max_size_bytes(max_size_bytes: int) -> int:
     """サイズ上限の妥当性を検証する。"""
-    if isinstance(max_size_bytes, bool) or not isinstance(max_size_bytes, int) or max_size_bytes <= 0:
+    if (
+        isinstance(max_size_bytes, bool)
+        or not isinstance(max_size_bytes, int)
+        or max_size_bytes <= 0
+    ):
         raise ValueError("max_size_bytes は 1 以上の整数である必要があります")
     return max_size_bytes
 
@@ -60,7 +64,9 @@ def _validate_chapter_name(chapter_name: Any) -> str:
         or "\x00" in chapter_name
         or chapter_name in {".", ".."}
     ):
-        raise ValueError(f"チャプター名にパス区切りや不正な文字を含めることはできません: {chapter_name!r}")
+        raise ValueError(
+            f"チャプター名にパス区切りや不正な文字を含めることはできません: {chapter_name!r}"
+        )
     return chapter_name
 
 
@@ -226,9 +232,7 @@ def split_pdf(
         validated_chapters.append((chapter_name, start_page, end_page))
 
     for chapter_name, start_page, end_page in validated_chapters:
-        parts = _plan_pdf_parts(
-            reader, start_page, end_page, max_size_bytes=max_size_bytes
-        )
+        parts = _plan_pdf_parts(reader, start_page, end_page, max_size_bytes=max_size_bytes)
 
         if len(parts) == 1:
             _, _, pdf_bytes = parts[0]
@@ -254,7 +258,11 @@ def _parse_chapter_arg(spec: str) -> list[Any]:
     if "-" not in page_range:
         raise ValueError(f"ページ範囲は START-END 形式である必要があります: {spec!r}")
     start_str, end_str = page_range.split("-", 1)
-    return [name, _parse_page_number(start_str, "start_page"), _parse_page_number(end_str, "end_page")]
+    return [
+        name,
+        _parse_page_number(start_str, "start_page"),
+        _parse_page_number(end_str, "end_page"),
+    ]
 
 
 def _load_chapters_file(chapters_path: Path) -> list[list[Any]]:
@@ -281,12 +289,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="PDF を章ごとのページ範囲・サイズ上限に従って分割します。"
     )
-    parser.add_argument(
-        "-i", "--input", required=True, help="入力 PDF ファイルのパス"
-    )
-    parser.add_argument(
-        "-o", "--output", required=True, help="分割後 PDF の出力ディレクトリ"
-    )
+    parser.add_argument("-i", "--input", required=True, help="入力 PDF ファイルのパス")
+    parser.add_argument("-o", "--output", required=True, help="分割後 PDF の出力ディレクトリ")
     chapter_group = parser.add_mutually_exclusive_group(required=True)
     chapter_group.add_argument(
         "-c",
