@@ -8,6 +8,7 @@ from kindle_capture import (
     KINDLE_APP_NAMES,
     MacKindleCapturer,
     _calculate_md5,
+    SUBPROCESS_TIMEOUT_SECONDS,
     _escape_applescript_string,
     capture_kindle_pages,
     sanitize_filename,
@@ -26,10 +27,10 @@ def test_sanitize_filename() -> None:
 
 
 def test_escape_applescript_string() -> None:
-    """_escape_applescript_string: バックスラッシュとダブルクォートのエスケープ。"""
-    raw = r'Hello "World" \ Backslash'
+    """_escape_applescript_string: バックスラッシュ・ダブルクォート・改行のエスケープ。"""
+    raw = 'Hello "World" \\ Backslash\nLine2\rLine3'
     escaped = _escape_applescript_string(raw)
-    assert escaped == r"Hello \"World\" \\ Backslash"
+    assert escaped == r"Hello \"World\" \\ Backslash\nLine2\rLine3"
 
 
 def test_calculate_md5(tmp_path: Path) -> None:
@@ -52,7 +53,10 @@ class TestMacKindleCapturer:
             out = capturer._run_applescript("test script")
             assert out == "Success Output"
             mock_run.assert_called_once_with(
-                ["osascript", "-e", "test script"], capture_output=True, text=True
+                ["osascript", "-e", "test script"],
+                capture_output=True,
+                text=True,
+                timeout=SUBPROCESS_TIMEOUT_SECONDS,
             )
 
     def test_run_applescript_failure(self) -> None:
@@ -136,6 +140,7 @@ class TestMacKindleCapturer:
             mock_run.assert_called_once_with(
                 ["screencapture", "-x", "-R", "0,0,1000,800", "/tmp/shot.png"],
                 check=True,
+                timeout=SUBPROCESS_TIMEOUT_SECONDS,
             )
 
     def test_capture_window_region_zero_size(self) -> None:
@@ -433,7 +438,6 @@ def test_h2_windows_focus_click_coordinates() -> None:
 
     fake_py = MagicMock()
     with (
-        patch.object(capturer, "_get_window_dpi_scale", return_value=1.5),
         patch.dict("sys.modules", {"pyautogui": fake_py}),
         patch("time.sleep"),
     ):

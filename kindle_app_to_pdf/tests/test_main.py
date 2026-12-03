@@ -73,6 +73,28 @@ def test_run_images_dir_success(tmp_path: Path) -> None:
         assert expected_pdf.parent.exists()
 
 
+def test_run_images_dir_with_title(tmp_path: Path) -> None:
+    """run: --images-dir と --title を併用した場合に --title が優先されること。"""
+    img_dir = tmp_path / "images"
+    img_dir.mkdir()
+    (img_dir / "page_0001.png").touch()
+    out_dir = tmp_path / "output"
+
+    args = argparse.Namespace(
+        output_dir=str(out_dir),
+        images_dir=str(img_dir),
+        screenshots="delete",
+        page_delay=1.5,
+        direction="right",
+        title="Custom Title",
+    )
+
+    with patch("main.make_pdf") as mock_make_pdf, patch("main._print_summary") as mock_summary:
+        main.run(args)
+        mock_make_pdf.assert_called_once()
+        mock_summary.assert_called_once_with(out_dir / "Custom Title.pdf")
+
+
 def test_m5_images_dir_pdf_path_matches_duplicate(tmp_path: Path) -> None:
     """M-5 再現テスト: 既存 PDF がある場合、サマリー表示に渡されるパスが _2.pdf であること。"""
     img_dir = tmp_path / "my_book"

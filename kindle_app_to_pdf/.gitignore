@@ -18,3 +18,4 @@ output/**/__pycache__/
 # エディタ
 .idea/
 .vscode/
+*~

@@ -8,6 +8,7 @@ PDF を指定サイズ以下に分割するスクリプト。
 
 import argparse
 import io
+import math
 import sys
 from pathlib import Path
 
@@ -26,7 +27,12 @@ def split_pdf(input_path: str, max_mb: float, output_dir: str) -> list[str]:
     Returns:
         生成したファイルパスのリスト
     """
+    if not math.isfinite(max_mb) or max_mb <= 0:
+        raise ValueError("max_mb は正の有限数である必要があります")
+
     max_bytes = int(max_mb * 1024 * 1024)
+    if max_bytes < 1:
+        raise ValueError("max_mb が小さすぎるため 1 バイト以上を指定してください")
     input_file = Path(input_path)
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -45,6 +51,7 @@ def split_pdf(input_path: str, max_mb: float, output_dir: str) -> list[str]:
         # 二分探索で max_bytes に収まる最大ページ数を求める
         lo, hi = 1, total_pages - start
         best_end = start + 1  # 少なくとも 1 ページは書き出す
+        best_bytes: bytes | None = None
 
         while lo <= hi:
             mid = (lo + hi) // 2
@@ -57,10 +64,11 @@ def split_pdf(input_path: str, max_mb: float, output_dir: str) -> list[str]:
 
             buf = io.BytesIO()
             writer.write(buf)
-            size = buf.tell()
+            data = buf.getvalue()
 
-            if size <= max_bytes:
+            if len(data) <= max_bytes:
                 best_end = end
+                best_bytes = data
                 lo = mid + 1
             else:
                 hi = mid - 1
@@ -68,14 +76,17 @@ def split_pdf(input_path: str, max_mb: float, output_dir: str) -> list[str]:
         # 1 ページでも超える場合はそのまま書き出す（分割不可能なケース）
         end = best_end
 
-        writer = PdfWriter()
-        for i in range(start, end):
-            writer.add_page(reader.pages[i])
+        if best_bytes is None:
+            writer = PdfWriter()
+            for i in range(start, end):
+                writer.add_page(reader.pages[i])
+            buf = io.BytesIO()
+            writer.write(buf)
+            best_bytes = buf.getvalue()
 
         stem = input_file.stem
         out_path = out_dir / f"{stem}_part{part:02d}.pdf"
-        with open(out_path, "wb") as f:
-            writer.write(f)
+        out_path.write_bytes(best_bytes)
 
         size_mb = out_path.stat().st_size / 1_048_576
         print(f"  → {out_path.name}  (ページ {start + 1}〜{end}, {size_mb:.1f} MB)")

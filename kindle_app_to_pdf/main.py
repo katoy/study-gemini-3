@@ -135,7 +135,7 @@ def _prepare_screenshots(
             raise FileNotFoundError(
                 f"指定されたディレクトリ内に 'page_*.png' パターンにマッチする画像が見つかりませんでした: {shot_dir}"
             )
-        book_title = shot_dir.name
+        book_title = getattr(args, "title", None) or shot_dir.name
         logger.info(f"[1/2] 既存画像を使用: {book_title} ({len(screenshots)} ページ)")
         return book_title, screenshots, None
 
