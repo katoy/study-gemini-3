@@ -24,13 +24,37 @@ def test_split_pdf_multi_parts(tmp_path: Path) -> None:
 
     out_dir = tmp_path / "output"
 
-    # 極小の max_mb (0.0001 MB = 104 bytes) を指定して、1ページずつ分割されるようにする
-    # これにより size > max_bytes の分岐と 1 ページ書き出しのフォールバックが通る
-    result_files = split_pdf(str(pdf_path), max_mb=0.0001, output_dir=str(out_dir))
+    # 1 ページは収まり、複数ページでは超える上限を指定する
+    result_files = split_pdf(str(pdf_path), max_mb=0.0005, output_dir=str(out_dir))
 
     assert len(result_files) == 6
     for f in result_files:
         assert Path(f).exists()
+        assert Path(f).stat().st_size <= int(0.0005 * 1024 * 1024)
+
+
+def test_split_pdf_rejects_oversized_single_page(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "sample.pdf"
+    _create_sample_pdf(pdf_path, num_pages=1)
+
+    with pytest.raises(ValueError, match="上限を超えます"):
+        split_pdf(str(pdf_path), max_mb=0.0001, output_dir=str(tmp_path / "out"))
+
+    assert not list((tmp_path / "out").glob("*.pdf"))
+
+
+def test_split_pdf_preserves_existing_part(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "sample.pdf"
+    _create_sample_pdf(pdf_path, num_pages=1)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    existing = out_dir / "sample_part01.pdf"
+    existing.write_bytes(b"existing PDF")
+
+    with pytest.raises(FileExistsError):
+        split_pdf(str(pdf_path), max_mb=1, output_dir=str(out_dir))
+
+    assert existing.read_bytes() == b"existing PDF"
 
 
 def test_split_pdf_single_part(tmp_path: Path) -> None:

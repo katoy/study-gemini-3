@@ -5,6 +5,8 @@ Mac Kindle デスクトップアプリをキャプチャして画像 PDF を生�
 
 import argparse
 import logging
+import math
+import re
 import sys
 from pathlib import Path
 
@@ -65,7 +67,12 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="書籍タイトル（省略時は自動取得。macOS等で自動取得できない場合に指定可能）",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if not math.isfinite(args.page_delay) or args.page_delay < 0:
+        parser.error("--page-delay は 0 以上の有限数で指定してください")
+    if args.max_pages < 1:
+        parser.error("--max-pages は 1 以上の整数で指定してください")
+    return args
 
 
 def run(args: argparse.Namespace) -> None:
@@ -130,11 +137,21 @@ def _prepare_screenshots(
         if not shot_dir.exists():
             raise FileNotFoundError(f"指定されたディレクトリが見つかりません: {shot_dir}")
 
-        screenshots = sorted([str(p) for p in shot_dir.glob("page_*.png")])
-        if not screenshots:
+        page_files = list(shot_dir.glob("page_*.png"))
+        if not page_files:
             raise FileNotFoundError(
                 f"指定されたディレクトリ内に 'page_*.png' パターンにマッチする画像が見つかりませんでした: {shot_dir}"
             )
+        numbered_pages: dict[int, Path] = {}
+        for page_file in page_files:
+            match = re.fullmatch(r"page_(\d+)\.png", page_file.name)
+            if match is None:
+                raise ValueError(f"ページ画像の名前が不正です: {page_file.name}")
+            page_number = int(match.group(1))
+            if page_number in numbered_pages:
+                raise ValueError(f"ページ番号が重複しています: {page_number}")
+            numbered_pages[page_number] = page_file
+        screenshots = [str(numbered_pages[number]) for number in sorted(numbered_pages)]
         book_title = getattr(args, "title", None) or shot_dir.name
         logger.info(f"[1/2] 既存画像を使用: {book_title} ({len(screenshots)} ページ)")
         return book_title, screenshots, None

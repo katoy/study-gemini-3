@@ -6,6 +6,7 @@ Windows: pygetwindow と PIL.ImageGrab を使用
 
 import hashlib
 import logging
+import math
 import platform
 import re
 import subprocess
@@ -59,7 +60,6 @@ else:
 # 定数
 KINDLE_APP_NAMES = ["Kindle", "Amazon Kindle"]
 MAX_SAME_PAGES = 3  # 同じ画面が何回続いたら終端とみなすか
-MAX_HASH_HISTORY = 5  # 重複検出用のハッシュ履歴保持数
 SUBPROCESS_TIMEOUT_SECONDS = 30.0  # 外部コマンド実行時のタイムアウト（秒）
 
 
@@ -98,7 +98,10 @@ def _run_capture_loop(
     send_next_page: Callable[[str], None],
     platform_name: str = "",
 ) -> tuple[str, list[str]]:
-    """OS に依存しない共通のページキャプチャループ処理（ディレクトリ採番、ハッシュ重複検知、終端制御）。"""
+    """OS に依存しない共通のページキャプチャループ処理。"""
+    if not math.isfinite(page_delay) or page_delay < 0 or max_pages < 1:
+        raise ValueError("page_delay は 0 以上、max_pages は 1 以上で指定してください")
+
     book_dir = Path(output_dir) / book_title
     counter = 2
     while book_dir.exists():
@@ -107,7 +110,7 @@ def _run_capture_loop(
     book_dir.mkdir(parents=True, exist_ok=True)
 
     screenshots: list[str] = []
-    hash_history: list[str] = []
+    last_hash: str | None = None
     same_count = 0
 
     prefix = f"{platform_name}: " if platform_name else ""
@@ -127,8 +130,10 @@ def _run_capture_loop(
         try:
             capture_screenshot(shot_path)
         except Exception as e:
-            logger.error(f"{prefix}キャプチャエラー: {e}")
-            break
+            shot_path.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"{prefix}キャプチャに失敗しました。取得済みの画像は {book_dir} に保持しています"
+            ) from e
 
         # 2. 撮影直後のチェック (重要: 撮影中に評価ダイアログが出た場合)
         if is_dialog_active():
@@ -142,7 +147,7 @@ def _run_capture_loop(
         cur_hash = _calculate_md5(shot_path)
 
         # 3. ハッシュによる重複チェック
-        if cur_hash in hash_history:
+        if cur_hash == last_hash:
             same_count += 1
             logger.debug(f"重複検出: {same_count}/{MAX_SAME_PAGES}")
             if shot_path.exists():
@@ -153,9 +158,7 @@ def _run_capture_loop(
         else:
             same_count = 0
             screenshots.append(str(shot_path))
-            hash_history.append(cur_hash)
-            if len(hash_history) > MAX_HASH_HISTORY:
-                hash_history.pop(0)
+            last_hash = cur_hash
 
             print(f"キャプチャ中: {len(screenshots)} ページ目...")
 
@@ -169,8 +172,9 @@ def _run_capture_loop(
         try:
             send_next_page(direction)
         except Exception as e:
-            logger.warning(f"ページ送り エラー: {e}")
-            break
+            raise RuntimeError(
+                f"{prefix}ページ送りに失敗しました。取得済みの画像は {book_dir} に保持しています"
+            ) from e
 
         time.sleep(page_delay)
 
@@ -564,6 +568,7 @@ class WindowsKindleCapturer:  # pragma: no cover
                 if owner_hwnd == window._hWnd:
                     logger.info("Windows: 子ダイアログウィンドウを検出しました。")
                     return True
+                raise RuntimeError("Kindle ウィンドウが前面にありません。撮影を中断します")
 
             # 2. ウィンドウタイトルの変化をチェック（本のタイトルが変わったら終端とみなす）
             current_title = window.title
@@ -574,6 +579,8 @@ class WindowsKindleCapturer:  # pragma: no cover
                 return True
 
             return False
+        except RuntimeError:
+            raise
         except Exception as e:
             logger.debug(f"Windows ダイアログチェック失敗 (無視して継続): {e}")
             return False

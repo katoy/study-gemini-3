@@ -8,11 +8,81 @@ from kindle_capture import (
     KINDLE_APP_NAMES,
     MacKindleCapturer,
     _calculate_md5,
+    _run_capture_loop,
     SUBPROCESS_TIMEOUT_SECONDS,
     _escape_applescript_string,
     capture_kindle_pages,
     sanitize_filename,
 )
+
+
+def test_capture_loop_keeps_nonconsecutive_identical_pages(tmp_path: Path) -> None:
+    pages = iter([b"A", b"B", b"A", b"C"])
+
+    def capture(path: Path) -> None:
+        path.write_bytes(next(pages))
+
+    with patch("time.sleep"):
+        _, shots = _run_capture_loop(
+            book_title="Book",
+            raw_book_title="Book",
+            output_dir=str(tmp_path),
+            page_delay=0,
+            direction="space",
+            max_pages=4,
+            is_dialog_active=lambda: False,
+            dismiss_dialog=lambda: None,
+            capture_screenshot=capture,
+            send_next_page=lambda direction: None,
+        )
+
+    assert [Path(shot).read_bytes() for shot in shots] == [b"A", b"B", b"A", b"C"]
+
+
+def test_capture_failure_keeps_completed_images(tmp_path: Path) -> None:
+    calls = 0
+
+    def capture(path: Path) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("capture failed")
+        path.write_bytes(b"first page")
+
+    with patch("time.sleep"), pytest.raises(RuntimeError, match="画像は"):
+        _run_capture_loop(
+            book_title="Book",
+            raw_book_title="Book",
+            output_dir=str(tmp_path),
+            page_delay=0,
+            direction="space",
+            max_pages=4,
+            is_dialog_active=lambda: False,
+            dismiss_dialog=lambda: None,
+            capture_screenshot=capture,
+            send_next_page=lambda direction: None,
+        )
+
+    assert (tmp_path / "Book" / "page_0001.png").read_bytes() == b"first page"
+    assert not (tmp_path / "Book" / "page_0002.png").exists()
+
+
+def test_capture_loop_rejects_invalid_limits_before_creating_directory(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="page_delay"):
+        _run_capture_loop(
+            book_title="Book",
+            raw_book_title="Book",
+            output_dir=str(tmp_path),
+            page_delay=-1,
+            direction="space",
+            max_pages=4,
+            is_dialog_active=lambda: False,
+            dismiss_dialog=lambda: None,
+            capture_screenshot=lambda path: None,
+            send_next_page=lambda direction: None,
+        )
+
+    assert not (tmp_path / "Book").exists()
 
 
 def test_sanitize_filename() -> None:
@@ -359,8 +429,8 @@ class TestMacKindleCapturer:
             assert len(shots) == 3
             assert call_count == 3
 
-    def test_m3_mac_capture_error_returns_partial_results(self, tmp_path: Path) -> None:
-        """M-3 再現テスト: 途中でキャプチャやページ送りに失敗しても、それまでに取得したページを返すこと。"""
+    def test_m3_mac_capture_error_preserves_partial_results(self, tmp_path: Path) -> None:
+        """撮影失敗時は例外を返し、取得済み画像を保持する。"""
         capturer = MacKindleCapturer()
         call_count = 0
 
@@ -380,13 +450,13 @@ class TestMacKindleCapturer:
             patch.object(capturer, "_send_next_page"),
             patch("time.sleep"),
         ):
-            title, shots = capturer.capture_pages(str(tmp_path), page_delay=0.0)
+            with pytest.raises(RuntimeError, match="キャプチャに失敗"):
+                capturer.capture_pages(str(tmp_path), page_delay=0.0)
 
-            # 期待値: 失敗時にクラッシュせず、取得済みの2ページが返ること
-            assert len(shots) == 2
+            assert len(list((tmp_path / "Book").glob("page_*.png"))) == 2
 
-    def test_m3_send_next_page_error_returns_partial_results(self, tmp_path: Path) -> None:
-        """M-3: ページ送り送信で例外が発生した場合もそれまでに取得したページを返すこと。"""
+    def test_m3_send_next_page_error_preserves_partial_results(self, tmp_path: Path) -> None:
+        """ページ送り失敗時は例外を返し、取得済み画像を保持する。"""
         capturer = MacKindleCapturer()
 
         def fake_capture(proc: str, path_str: str) -> None:
@@ -400,9 +470,10 @@ class TestMacKindleCapturer:
             patch.object(capturer, "_send_next_page", side_effect=RuntimeError("key send error")),
             patch("time.sleep"),
         ):
-            title, shots = capturer.capture_pages(str(tmp_path), page_delay=0.0)
+            with pytest.raises(RuntimeError, match="ページ送りに失敗"):
+                capturer.capture_pages(str(tmp_path), page_delay=0.0)
 
-            assert len(shots) == 1
+            assert (tmp_path / "Book" / "page_0001.png").exists()
 
 
 def test_h1_windows_long_title_false_positive() -> None:
@@ -423,6 +494,20 @@ def test_h1_windows_long_title_false_positive() -> None:
         # 判定用生タイトルを渡して判定
         is_dialog = capturer._is_dialog_active(window, long_title)
         assert is_dialog is False
+
+
+def test_windows_foreign_foreground_interrupts_capture() -> None:
+    from kindle_capture import WindowsKindleCapturer
+
+    window = MagicMock()
+    window._hWnd = 100
+    fake_ctypes = MagicMock()
+    fake_ctypes.windll.user32.GetForegroundWindow.return_value = 200
+    fake_ctypes.windll.user32.GetWindow.return_value = 0
+
+    with patch("kindle_capture.ctypes", fake_ctypes):
+        with pytest.raises(RuntimeError, match="前面にありません"):
+            WindowsKindleCapturer()._is_dialog_active(window, "Book")
 
 
 def test_h2_windows_focus_click_coordinates() -> None:

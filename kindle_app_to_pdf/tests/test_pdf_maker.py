@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import BinaryIO
 from unittest.mock import patch
 import pytest
 from PIL import Image
@@ -63,3 +64,31 @@ def test_l5_make_pdf_cleans_up_file_on_error(tmp_path: Path) -> None:
             make_pdf([dummy_img], str(output_path))
 
     assert not output_path.exists(), "エラー発生時に 0 バイトの出力ファイルが残ってしまっています"
+
+
+def test_make_pdf_preserves_existing_output(tmp_path: Path) -> None:
+    output_path = tmp_path / "existing.pdf"
+    output_path.write_bytes(b"existing PDF")
+
+    with pytest.raises(FileExistsError), patch("img2pdf.convert") as convert:
+        make_pdf([tmp_path / "page.png"], output_path)
+
+    assert output_path.read_bytes() == b"existing PDF"
+    convert.assert_not_called()
+
+
+def test_make_pdf_removes_only_new_output_when_copy_fails(tmp_path: Path) -> None:
+    output_path = tmp_path / "new.pdf"
+
+    def write_pdf(_paths: object, outputstream: BinaryIO) -> None:
+        outputstream.write(b"PDF data")
+
+    with (
+        patch("img2pdf.convert", side_effect=write_pdf),
+        patch("pdf_maker.shutil.copyfileobj", side_effect=OSError("disk full")),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        make_pdf([tmp_path / "page.png"], output_path)
+
+    assert not output_path.exists()
+    assert not list(tmp_path.glob("*.pdf"))

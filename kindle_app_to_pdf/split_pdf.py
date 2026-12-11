@@ -50,7 +50,7 @@ def split_pdf(input_path: str, max_mb: float, output_dir: str) -> list[str]:
     while start < total_pages:
         # 二分探索で max_bytes に収まる最大ページ数を求める
         lo, hi = 1, total_pages - start
-        best_end = start + 1  # 少なくとも 1 ページは書き出す
+        best_end = start
         best_bytes: bytes | None = None
 
         while lo <= hi:
@@ -73,20 +73,15 @@ def split_pdf(input_path: str, max_mb: float, output_dir: str) -> list[str]:
             else:
                 hi = mid - 1
 
-        # 1 ページでも超える場合はそのまま書き出す（分割不可能なケース）
-        end = best_end
-
         if best_bytes is None:
-            writer = PdfWriter()
-            for i in range(start, end):
-                writer.add_page(reader.pages[i])
-            buf = io.BytesIO()
-            writer.write(buf)
-            best_bytes = buf.getvalue()
+            raise ValueError(f"ページ {start + 1} は {max_bytes} バイトの上限を超えます")
+
+        end = best_end
 
         stem = input_file.stem
         out_path = out_dir / f"{stem}_part{part:02d}.pdf"
-        out_path.write_bytes(best_bytes)
+        with out_path.open("xb") as output_file:
+            output_file.write(best_bytes)
 
         size_mb = out_path.stat().st_size / 1_048_576
         print(f"  → {out_path.name}  (ページ {start + 1}〜{end}, {size_mb:.1f} MB)")

@@ -51,6 +51,16 @@ def test_parse_args_custom() -> None:
         assert args.title == "Custom Book"
 
 
+@pytest.mark.parametrize(
+    "option,value", [("--page-delay", "-1"), ("--page-delay", "nan"), ("--max-pages", "0")]
+)
+def test_parse_args_rejects_invalid_capture_limits(option: str, value: str) -> None:
+    with patch.object(sys, "argv", ["main.py", option, value]):
+        with pytest.raises(SystemExit) as exc:
+            main.parse_args()
+    assert exc.value.code == 2
+
+
 def test_run_images_dir_success(tmp_path: Path) -> None:
     """run: --images-dir 指定での正常系フロー。"""
     img_dir = tmp_path / "images"
@@ -214,12 +224,68 @@ def test_run_capture_loop_outer_exception(tmp_path: Path) -> None:
         main.run(args)
 
 
+def test_run_capture_failure_does_not_build_pdf_or_delete_images(tmp_path: Path) -> None:
+    shot_dir = tmp_path / "out" / "Book"
+    shot_dir.mkdir(parents=True)
+    image = shot_dir / "page_0001.png"
+    image.write_bytes(b"completed page")
+    args = argparse.Namespace(
+        output_dir=str(tmp_path / "out"),
+        images_dir=None,
+        screenshots="delete",
+        page_delay=0,
+        direction="space",
+        max_pages=10,
+    )
+
+    with (
+        patch("builtins.input", side_effect=["", "q"]),
+        patch("main.capture_kindle_pages", side_effect=RuntimeError("capture failed")),
+        patch("main.make_pdf") as make_pdf,
+    ):
+        main.run(args)
+
+    make_pdf.assert_not_called()
+    assert image.read_bytes() == b"completed page"
+
+
 def test_prepare_screenshots_images_dir_no_files(tmp_path: Path) -> None:
     """_prepare_screenshots: images_dir に対象画像がない場合に FileNotFoundError。"""
     empty_dir = tmp_path / "empty"
     empty_dir.mkdir()
     args = argparse.Namespace(images_dir=str(empty_dir))
     with pytest.raises(FileNotFoundError, match="見つかりませんでした"):
+        main._prepare_screenshots(args, tmp_path)
+
+
+def test_prepare_screenshots_sorts_page_numbers(tmp_path: Path) -> None:
+    for number in (1, 2, 10):
+        (tmp_path / f"page_{number}.png").touch()
+    args = argparse.Namespace(images_dir=str(tmp_path))
+
+    _, screenshots, _ = main._prepare_screenshots(args, tmp_path)
+
+    assert [Path(path).name for path in screenshots] == [
+        "page_1.png",
+        "page_2.png",
+        "page_10.png",
+    ]
+
+
+def test_prepare_screenshots_rejects_duplicate_page_numbers(tmp_path: Path) -> None:
+    (tmp_path / "page_1.png").touch()
+    (tmp_path / "page_01.png").touch()
+    args = argparse.Namespace(images_dir=str(tmp_path))
+
+    with pytest.raises(ValueError, match="重複"):
+        main._prepare_screenshots(args, tmp_path)
+
+
+def test_prepare_screenshots_rejects_invalid_page_name(tmp_path: Path) -> None:
+    (tmp_path / "page_notes.png").touch()
+    args = argparse.Namespace(images_dir=str(tmp_path))
+
+    with pytest.raises(ValueError, match="名前が不正"):
         main._prepare_screenshots(args, tmp_path)
 
 

@@ -19,20 +19,20 @@ Kindle デスクトップアプリの書籍を、高品質な PNG 画像とし�
 - **UI干渉の最小化**: ウィンドウ領域を自動検出し、Kindle アプリのみをキャプチャします。
 - **高度な終端検知**: 画像の重複を検知し、本の終わりに達すると自動停止します。
 - **インタラクティブな連続処理**: 1 冊の処理が終わると、そのまま次の本を処理するか確認するため、複数の書籍を効率的に PDF 化できます。
-- **柔軟なページ送り**: デフォルトで右矢印キーによるページ送りに対応しているほか、スペースキーや左矢印キーも利用可能です。
+- **柔軟なページ送り**: デフォルトのスペースキーに加えて、右矢印キーや左矢印キーも利用できます。
 - **検索可能 PDF への拡張**: 生成された高画質 PDF に OCR 処理（NDLOCR-Lite や ocrmypdf）を適用することで、文字選択や全文検索が可能な PDF へ変換できます（詳細は [OCR による検索可能 PDF の作成方法](#ocr-による検索可能-pdf-の作成方法) を参照）。
 
 ## 動作環境
 
 ### macOS
 - **OS**: macOS 12 (Monterey) 以降推奨 (Intel / Apple Silicon 両対応)
-- **Python**: 3.13 推奨 (3.11 以上対応、`.python-version` により uv で自動管理)
+- **Python**: 3.11 以上（`.python-version` では 3.15 を指定）
 - **必須アプリ**: Kindle デスクトップアプリ (App Store 版または Amazon 公式サイト版)
 - **依存コマンド**: `osascript`, `screencapture` (macOS 標準搭載)
 
 ### Windows
 - **OS**: Windows 10 / 11
-- **Python**: 3.13 推奨 (3.11 以上対応)
+- **Python**: 3.11 以上（`.python-version` では 3.15 を指定）
 - **必須アプリ**: Kindle for PC（Microsoft Store または Amazon 公式サイト版）
 - **表示設定**: 推奨スケール 100%（高 DPI 環境では調整が必要な場合があります）
 
@@ -55,7 +55,7 @@ bash setup.sh
 # uv がインストールされていない場合は先にインストール
 # brew install uv
 
-# 自動セットアップ (推奨): .python-version (Python 3.13) と uv.lock に基づいて仮想環境と依存関係を同期
+# 自動セットアップ (推奨): .python-version (Python 3.15) と uv.lock に基づいて仮想環境と依存関係を同期
 uv sync --all-extras --dev
 
 # または従来方式の手動セットアップ
@@ -157,7 +157,7 @@ Kindle アプリで本を開き、**最初のページ（またはキャプチ�
 
 ### 最も簡単な方法
 
-**macOS/Linux:**
+**macOS:**
 ```bash
 ./run.sh
 ```
@@ -204,10 +204,13 @@ python main.py --screenshots keep
 
 - `--direction {right,left,space}`: ページめくりの方向（デフォルト: `space`。縦書き・横書きを意識せずに済みます）
 - `--title TITLE`: 書籍のタイトル（macOS などウィンドウタイトルから書籍名が取得できない場合に指定。PDF ファイル名に使用されます）
-- `--page-delay SECONDS`: ページ送り後の待機秒数（デフォルト: `1.5`）
+- `--page-delay SECONDS`: ページ送り後の待機秒数（0 以上。デフォルト: `1.5`）
+- `--max-pages N`: キャプチャする最大ページ数（1 以上。デフォルト: `2000`）
 - `--output-dir DIR`: PDF の保存先ディレクトリ（デフォルト: `output`）
-- `--images-dir DIR`: 既存の PNG 画像ディレクトリを入力として使用し、キャプチャをスキップします。
+- `--images-dir DIR`: `page_1.png` や `page_0001.png` 形式の既存画像をページ番号順に読み込み、キャプチャをスキップします。
 - `--screenshots {delete,keep}`: キャプチャした PNG の後処理。`delete` は PDF 生成後に削除（デフォルト）、`keep` は保持します。
+
+撮影またはページ送りに失敗した場合は処理を中断し、取得済みの PNG を残します。原因を修正した後、`--images-dir` でその画像から PDF を生成できます。
 
 ## OCR による検索可能 PDF の作成方法
 
@@ -371,7 +374,7 @@ Mac の Homebrew で手軽にインストールでき、英語主体の書籍や
 
 ## テストと品質保証（変換の自動テスト）
 
-本ツールでは、キャプチャロジックや PDF 変換処理の信頼性を担保するため、ユニットテスト（カバレッジ 100% 維持）に加えて、**縦書き書籍・横書き書籍を対象とした 2 種類の変換自動テスト**を用意しています。
+本ツールでは、キャプチャロジックや PDF 変換処理のテストに加えて、**縦書き書籍・横書き書籍を対象とした 2 種類の変換自動テスト**を用意しています。
 
 ### 1. CI・ローカル用モック自動テスト（Kindle アプリ不要・推奨）
 
@@ -437,16 +440,15 @@ NDLOCR-Lite (`ocr.py`)、`ocrmypdf` (Tesseract)、および `pdf_chapter_pipelin
   uv run pytest tests/test_ocr_and_pipeline.py -v -s
   ```
 
-### 4. 全体テストスイート・品質チェック・カバレッジ 100% 保証
+### 4. 全体テストスイート・品質チェック
 
-全 86 件のテスト（ユニットテスト・統合テスト・OCR連携テスト）および静的解析（Linter / 型チェック）、テストカバレッジ 100% の検証を一括実行できます。
-本プロジェクトでは `pyproject.toml` の `[tool.coverage.report]` に `fail_under = 100` を設定しており、**全ステートメントのカバレッジ 100%（Missing: 0）** を厳格に保証しています。
+ルートの `tests/` と同梱の章分割ツールの `output/tests/` を収集します。実機 Kindle テストには起動中の Kindle と操作権限が必要です。OCR 連携テストには外部ツールが必要です。`pyproject.toml` のカバレッジ閾値は 100% に設定しています。
 
 ```bash
-# 全テスト実行（全 86 件・全件パス）
+# 全テスト実行（実機・OCR 連携テストを含む）
 uv run pytest
 
-# カバレッジ測定（カバレッジ 100% を検証・未カバー行なし）
+# カバレッジ測定
 uv run pytest --cov --cov-report=term-missing
 
 # Ruff によるコードフォーマット・Lint チェック
@@ -479,7 +481,7 @@ uv run mypy .
 
 **2. 画面のクリック位置がずれて、フォーカスが当たらない（高 DPI 環境）**
 - Windows のディスプレイ設定で画面のスケーリングが 100% 以外（例: 125% や 150%）に設定されている場合、PyAutoGUI のクリック座標系がズレる問題が発生することがあります。
-- 本ツールでは自動的に DPI スケールを補正する処理（`_focus_window` 内）を導入していますが、それでもクリックがずれる場合は、一時的に Windows のディスプレイ設定にて画面スケールを「100%」に変更してからお試しください。
+- クリック位置がずれる場合は、一時的に Windows のディスプレイ設定にて画面スケールを「100%」に変更してからお試しください。
 
 ### macOS
 
@@ -505,17 +507,17 @@ kindle_app_to_pdf/
 ├── split_pdf.py         # (ツール) 巨大な PDF を分割するスクリプト
 │
 ├── # セットアップスクリプト
-├── setup.sh             # (macOS/Linux) セットアップスクリプト
+├── setup.sh             # (macOS) セットアップスクリプト
 ├── setup.bat            # (Windows) セットアップスクリプト (batch版)
 ├── setup.ps1            # (Windows) セットアップスクリプト (PowerShell版)
 │
 ├── # 実行スクリプト
-├── run.sh               # (macOS/Linux) uv で実行するスクリプト
+├── run.sh               # (macOS) uv で実行するスクリプト
 ├── run.bat              # (Windows) uv で実行するスクリプト
 │
 ├── # 設定ファイル
-├── .python-version      # uv / pyenv 向け Python バージョン指定 (3.13)
-├── .tool-versions       # asdf / mise 向け Python バージョン指定 (3.13.5)
+├── .python-version      # uv / pyenv 向け Python バージョン指定 (3.15)
+├── .tool-versions       # asdf / mise 向け Python バージョン指定 (3.15.2)
 ├── requirements.txt     # 依存 Python ライブラリの一覧（pip/uv用）
 ├── pyproject.toml       # Python プロジェクト設定（uv/ruff/mypy/coverage用）
 ├── uv.lock              # パッケージバージョン固定用ロックファイル (Pillow 12.x, pypdf 6.x 等)
@@ -530,7 +532,7 @@ kindle_app_to_pdf/
 │   ├── test_pdf_maker.py               # PDF 作成ロジックテスト
 │   └── test_split_pdf.py               # PDF 分割テスト
 │
-└── output/              # デフォルトの保存先（書籍ごとの PNG 群と PDF）
+└── output/              # デフォルトの保存先と章分割ツール（独立した tests/ を含む）
 ```
 
 ### 各ファイルの役割
@@ -540,8 +542,8 @@ kindle_app_to_pdf/
   - **macOS**: `osascript` (AppleScript) を使用
   - **Windows**: `pygetwindow` と `PIL.ImageGrab` を使用
 - **pdf_maker.py**: キャプチャされた PNG を `img2pdf` に渡し、品質を落とさずに PDF を生成します。
-- **split_pdf.py**: 大きな PDF を扱いやすいサイズに分割するツールです。
-- **tests/**: 100% カバレッジを維持する自動テストスイート。Kindle アプリ不要のモック変換テストや実機 E2E テストを含みます。
+- **split_pdf.py**: 大きな PDF を指定サイズ以下に分割します。1 ページでも上限を超える場合や同名の出力ファイルがある場合は中断します。
+- **tests/**: Kindle アプリ不要のモック変換テストや実機 E2E テストを含みます。
 
 ## ライセンス
 
