@@ -1,5 +1,6 @@
 """pdf-chapter-splitter/split_pdf.py のユニットテスト。"""
 
+import io
 import json
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -52,8 +53,8 @@ def test_split_pdf_auto_splits_when_exceeding_max_size(tmp_path: Path) -> None:
     output_dir = tmp_path / "chapters"
 
     reader = PdfReader(source_pdf)
-    full_size = split_pdf_module._measure_pdf_size(reader, 1, 6)
-    single_page_size = split_pdf_module._measure_pdf_size(reader, 1, 1)
+    full_size = len(split_pdf_module._render_pdf_bytes(reader, 1, 6))
+    single_page_size = len(split_pdf_module._render_pdf_bytes(reader, 1, 1))
     assert full_size > single_page_size
 
     # 1 ページ分のサイズを上限にすることで、複数回の分割数インクリメントを経て収束させる
@@ -86,6 +87,19 @@ def test_split_pdf_preserves_existing_files_in_output_dir(tmp_path: Path) -> Non
 
     assert existing_file.exists()
     assert (output_dir / "ch_01.pdf").exists()
+
+
+def test_split_pdf_refuses_to_overwrite_existing_chapter(tmp_path: Path) -> None:
+    source_pdf = _create_sample_pdf(tmp_path / "sample.pdf", page_count=1)
+    output_dir = tmp_path / "chapters"
+    output_dir.mkdir()
+    existing_file = output_dir / "ch_01.pdf"
+    existing_file.write_bytes(b"existing PDF")
+
+    with pytest.raises(FileExistsError):
+        split_pdf(str(source_pdf), str(output_dir), [["ch_01", 1, 1]])
+
+    assert existing_file.read_bytes() == b"existing PDF"
 
 
 @pytest.mark.parametrize(
@@ -191,13 +205,13 @@ def test_split_pdf_raises_when_single_page_exceeds_limit(tmp_path: Path) -> None
 
 
 def test_internal_helpers_direct_behavior(tmp_path: Path) -> None:
-    """内部ヘルパー関数の境界チェック・互換 API の動作を検証する。"""
+    """現在の内部ヘルパー関数の境界チェックを検証する。"""
     source_pdf = _create_sample_pdf(tmp_path / "sample.pdf", page_count=3)
     reader = PdfReader(source_pdf)
 
-    # _validate_page_range の下限チェック
-    with pytest.raises(ValueError, match="start_page は 1 以上"):
-        split_pdf_module._validate_page_range(reader, 0, 2)
+    # ページ番号の下限は _parse_page_number が検証する
+    with pytest.raises(ValueError, match="1 以上"):
+        split_pdf_module._parse_page_number(0, "start_page")
 
     # _resolve_output_file のディレクトリ外パス検出
     output_dir = tmp_path / "out"
@@ -205,19 +219,8 @@ def test_internal_helpers_direct_behavior(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="許可ディレクトリ外"):
         split_pdf_module._resolve_output_file(output_dir, "../escape.pdf")
 
-    # _write_pdf_range の直接書き出し
-    direct_file = output_dir / "direct.pdf"
-    split_pdf_module._write_pdf_range(reader, 1, 2, direct_file)
-    assert len(PdfReader(direct_file).pages) == 2
-
-    # _split_page_range_evenly の異常系
-    with pytest.raises(ValueError, match="start_page は 1 以上"):
-        split_pdf_module._split_page_range_evenly(0, 2, 2)
-    with pytest.raises(ValueError, match="end_page 以下"):
-        split_pdf_module._split_page_range_evenly(3, 2, 2)
-
-    # _plan_pdf_ranges 互換ラッパー
-    assert split_pdf_module._plan_pdf_ranges(reader, 1, 3) == [(1, 3)]
+    assert len(PdfReader(io.BytesIO(split_pdf_module._render_pdf_bytes(reader, 1, 2))).pages) == 2
+    assert split_pdf_module._plan_pdf_page_ranges(reader, 1, 3) == [(1, 3)]
 
 
 def test_cli_with_chapter_flags(tmp_path: Path) -> None:

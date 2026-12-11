@@ -192,9 +192,14 @@ def split_pdf(
 
     # 既存ファイルを誤って削除しないよう、出力ディレクトリは作成のみ行う
     output_path.mkdir(parents=True, exist_ok=True)
+    for output_file, _, _ in planned_outputs:
+        if output_file.exists():
+            raise FileExistsError(f"出力先の PDF は既に存在します: {output_file}")
 
     for output_file, range_start, range_end in planned_outputs:
-        output_file.write_bytes(_render_pdf_bytes(reader, range_start, range_end))
+        pdf_bytes = _render_pdf_bytes(reader, range_start, range_end)
+        with output_file.open("xb") as result:
+            result.write(pdf_bytes)
         print(f"✓ {output_file.name} を作成しました（ページ {range_start}-{range_end}）")
 
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Kindle App to PDF - Run script (macOS/Linux)
+# Kindle App to PDF - Run script (macOS)
 # uv を使用して実行します
 
 set -e
@@ -16,7 +16,7 @@ if ! command -v uv &> /dev/null; then
     exit 1
 fi
 
-echo "=== Kindle App to PDF (macOS/Linux) ==="
+echo "=== Kindle App to PDF (macOS) ==="
 echo ""
 
 # 仮想環境がない場合は作成

@@ -57,8 +57,9 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "output/tests"]
 pythonpath = ["."]
+addopts = ["--import-mode=importlib"]
 markers = [
     "e2e: End-to-end tests that interact with real applications",
 ]
@@ -67,6 +68,7 @@ markers = [
 source = ["."]
 omit = [
     "tests/*",
+    "output/tests/*",
     ".venv/*",
     "setup.py",
 ]

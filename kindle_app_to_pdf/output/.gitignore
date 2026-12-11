@@ -1,17 +1,13 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-.venv/
+# このディレクトリは通常、PDF とキャプチャ画像の出力先。
+# 併置されている分割ツールのソース、テスト、文書だけ追跡する。
+/*
+!/.gitignore
+!/README.md
+!/pyproject.toml
+!/docs/
+!/tests/
+!/pdf-chapter-splitter/
 
-# Test & coverage artifacts
-.pytest_cache/
-.coverage
-htmlcov/
-
-# macOS
-.DS_Store
-
-# Generated outputs
+# 追跡対象のディレクトリ内でも生成先は無視する
 output/
 chapters/

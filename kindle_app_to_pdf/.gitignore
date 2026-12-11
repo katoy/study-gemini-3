@@ -4,16 +4,18 @@
 # Python
 __pycache__/
 *.py[cod]
-*.pyo
 .venv/
 venv/
 *.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.env
 
-# 出力ファイル
-output/*
-!output/pdf-chapter-splitter/
-!output/pdf-chapter-splitter/*.py
-output/**/__pycache__/
+# 生成物と追跡対象の区別は output/.gitignore で管理する
 
 # エディタ
 .idea/
