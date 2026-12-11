@@ -123,7 +123,13 @@ def normalize(s: str) -> str:
     return re.sub(r'\s+', '', unicodedata.normalize("NFKC", s))
 
 
-def compute_offset(reader: PdfReader, entries: list[TocEntry], sample_size: int = 4, threshold: float = 0.55) -> int | None:
+def compute_offset(
+    reader: PdfReader,
+    entries: list[TocEntry],
+    sample_size: int = 4,
+    threshold: float = 0.55,
+    toc_page_indices: list[int] | None = None,
+) -> int | None:
     """
     印字ページ番号から物理ページ番号へのオフセットを推定。
     章レベルエントリの先頭数件について、複数のオフセット候補を試し、
@@ -135,6 +141,7 @@ def compute_offset(reader: PdfReader, entries: list[TocEntry], sample_size: int 
         return None
 
     total_pages = len(reader.pages)
+    excluded_pages = set(toc_page_indices or [])
     votes: dict[int, int] = {}
     offset_range = range(-5, 60)
 
@@ -147,6 +154,8 @@ def compute_offset(reader: PdfReader, entries: list[TocEntry], sample_size: int 
         for offset in offset_range:
             phys = entry.printed_page + offset
             if not (1 <= phys <= total_pages):
+                continue
+            if phys - 1 in excluded_pages:
                 continue
             page_text = reader.pages[phys - 1].extract_text() or ""
             head = normalize("\n".join(page_text.splitlines()[:6]))
@@ -163,7 +172,7 @@ def compute_offset(reader: PdfReader, entries: list[TocEntry], sample_size: int 
         return None
 
     offset, agree = min(votes.items(), key=lambda kv: (-kv[1], kv[0]))
-    if agree < max(1, len(chapter_entries) // 2):
+    if agree <= len(chapter_entries) // 2:
         return None
 
     return offset
@@ -259,7 +268,7 @@ def resplit_oversized(
 
     start, end = chapter_info["start"], chapter_info["end"]
     page_count = end - start + 1
-    num_parts = max(2, math.ceil(size_mb / max_size_mb))
+    num_parts = min(page_count, max(2, math.ceil(size_mb / max_size_mb)))
 
     fine_candidates = sorted({
         e.physical_page for e in all_entries
@@ -282,7 +291,6 @@ def resplit_oversized(
     sub_starts = [start] + cut_points
     sub_ends = cut_points + [end + 1]
 
-    path.unlink()
     outputs = []
     for j, (s, e) in enumerate(zip(sub_starts, sub_ends), start=1):
         writer = PdfWriter()
@@ -304,6 +312,7 @@ def resplit_oversized(
         )
         outputs.extend(result)
 
+    path.unlink()
     return outputs
 
 
@@ -312,19 +321,19 @@ def recursive_bisect_if_needed(
     info: dict,
     output_dir: Path,
     max_size_mb: float,
-    depth: int = 0,
     index_prefix: str = "",
 ) -> list[dict]:
     """
-    20MB超が残った場合、再帰的に二分割。深さ上限4、最小2ページで打ち切り。
+    上限以下になるまで二分割。1ページでも超過する場合は明示的に失敗する。
     """
     path = Path(info["path"])
     size_mb = path.stat().st_size / (1024 ** 2)
-    if size_mb <= max_size_mb or depth >= 4 or info["end"] - info["start"] < 2:
+    if size_mb <= max_size_mb:
         return [info]
+    if info["start"] == info["end"]:
+        raise ValueError(f"1ページがサイズ上限を超えています: {path} ({size_mb:.2f} MB)")
 
     mid = (info["start"] + info["end"]) // 2
-    path.unlink()
     prefix = f"{index_prefix}_" if index_prefix else ""
     result = []
     for j, (s, e) in enumerate([(info["start"], mid), (mid + 1, info["end"])], start=1):
@@ -344,10 +353,11 @@ def recursive_bisect_if_needed(
         }
         result.extend(
             recursive_bisect_if_needed(
-                reader, sub_info, output_dir, max_size_mb, depth + 1, index_prefix=index_prefix
+                reader, sub_info, output_dir, max_size_mb, index_prefix=index_prefix
             )
         )
 
+    path.unlink()
     return result
 
 
@@ -412,7 +422,9 @@ def chapter_key(title: str) -> str:
     return (m.group(1) or m.group(2)) if m else title.lower()
 
 
-def detect_chapters_by_keywords(reader: PdfReader) -> list[TocEntry]:
+def detect_chapters_by_keywords(
+    reader: PdfReader, excluded_page_indices: list[int] | None = None
+) -> list[TocEntry]:
     """
     PDF全体をスキャンして、トップレベルの章開始キーワード・章番号を検出。
     目次ページがない場合のフォールバック用。
@@ -431,8 +443,11 @@ def detect_chapters_by_keywords(reader: PdfReader) -> list[TocEntry]:
 
     detected: list[TocEntry] = []
     seen_pages = set()
+    excluded_pages = set(excluded_page_indices or [])
 
     for page_idx in range(len(reader.pages)):
+        if page_idx in excluded_pages:
+            continue
         try:
             page_text = unicodedata.normalize("NFKC", reader.pages[page_idx].extract_text() or "")
             if not page_text.strip():
@@ -518,15 +533,33 @@ def uniform_fallback_split(
         out_path = output_dir / fname
         with open(out_path, "wb") as f:
             writer.write(f)
-        outputs.append({
+        info = {
             "path": str(out_path),
             "title": f"part{i+1}",
             "start": start,
             "end": end,
             "size_mb": out_path.stat().st_size / (1024 ** 2),
-        })
+        }
+        outputs.extend(recursive_bisect_if_needed(reader, info, output_dir, max_size_mb))
 
     return outputs
+
+
+def remove_stale_outputs(report_path: Path, chapters_dir: Path, outputs: list[dict]) -> None:
+    """前回のレポートが列挙した生成物のうち、今回生成しなかったものだけを削除する。"""
+    if not report_path.exists():
+        return
+    try:
+        previous = json.loads(report_path.read_text(encoding="utf-8"))
+        old_paths = [item["path"] for item in previous["outputs"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        print(f"警告: 前回のレポートを読めず、古い出力を削除できません: {report_path}", file=sys.stderr)
+        return
+    current_paths = {Path(item["path"]).resolve() for item in outputs}
+    for old_path in old_paths:
+        path = Path(old_path).resolve()
+        if path.parent == chapters_dir.resolve() and path not in current_paths and path.is_file():
+            path.unlink()
 
 
 def main():
@@ -539,6 +572,9 @@ def main():
     parser.add_argument("--force-ocr", action="store_true", help="既存のOCR済みファイルを無視して再実行")
     parser.add_argument("--chapters-json", help="章のタイトルと開始物理ページを指定するJSONファイルのパス")
     args = parser.parse_args()
+
+    if not math.isfinite(args.max_size_mb) or args.max_size_mb <= 0:
+        parser.error("--max-size-mb は有限の正数で指定してください")
 
     input_pdf = Path(args.input_pdf).resolve()
     if not input_pdf.exists():
@@ -611,7 +647,7 @@ def main():
         toc_page_indices = find_toc_pages(reader)
         entries = parse_toc_entries(reader, toc_page_indices) if toc_page_indices else []
         chapter_entries = [e for e in entries if e.is_chapter]
-        offset = compute_offset(reader, entries) if chapter_entries else None
+        offset = compute_offset(reader, entries, toc_page_indices=toc_page_indices) if chapter_entries else None
         boundaries = build_chapter_boundaries(entries, offset, total_pages) if offset is not None else []
 
         if len(boundaries) < 2:
@@ -629,7 +665,7 @@ def main():
 
             if not detected_chapters or len(detected_chapters) < 2:
                 print("  本文内の章番号・キーワードを検出中...", file=sys.stderr)
-                detected_chapters = detect_chapters_by_keywords(reader)
+                detected_chapters = detect_chapters_by_keywords(reader, excluded_page_indices=toc_page_indices)
                 if len(detected_chapters) >= 2:
                     print(f"  {len(detected_chapters)}個の章キーワードを検出。キーワードベース分割を実行。", file=sys.stderr)
                     fallback_type = "keyword_detection"
@@ -664,6 +700,7 @@ def main():
     }
 
     report_path = output_base / "report.json"
+    remove_stale_outputs(report_path, chapters_dir, outputs)
     with open(report_path, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
 

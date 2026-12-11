@@ -13,12 +13,46 @@ PDF 分割スクリプト
 import argparse
 import math
 import os
+import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pdf_utils
 from pypdf import PdfReader, PdfWriter
+
+MAX_SIZE_MB = 20
+
+
+def _write_range(reader: PdfReader, start: int, end: int, output_dir: Path) -> list[Path]:
+    """0-based のページ範囲を実サイズで二分し、20 MB 以下のファイルを返す。"""
+    path = output_dir / f"p{start + 1}-{end}.pdf"
+    writer = PdfWriter()
+    for page_num in range(start, end):
+        writer.add_page(reader.pages[page_num])
+    with path.open("wb") as output_file:
+        writer.write(output_file)
+    if pdf_utils.get_file_size_mb(path) <= MAX_SIZE_MB:
+        return [path]
+    if end - start == 1:
+        raise ValueError(f"1ページが{MAX_SIZE_MB}MBを超えています: {start + 1}ページ")
+    path.unlink()
+    mid = (start + end) // 2
+    return [*_write_range(reader, start, mid, output_dir), *_write_range(reader, mid, end, output_dir)]
+
+
+def _remove_obsolete_outputs(output_dir: Path, base_filename: str, current: list[Path], source: Path) -> None:
+    stem = Path(base_filename).stem
+    current_paths = {path.resolve() for path in current}
+    for path in output_dir.iterdir():
+        if (
+            (path.name == base_filename or re.fullmatch(rf"{re.escape(stem)}_part\d+\.pdf", path.name))
+            and path.resolve() not in current_paths
+            and path.resolve() != source.resolve()
+            and path.is_file()
+        ):
+            path.unlink()
 
 
 def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
@@ -27,6 +61,8 @@ def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
     各パートがなるべく同じページ数になるように分割します。
     """
     try:
+        output_dir_path = Path(output_dir)
+        output_dir_path.mkdir(parents=True, exist_ok=True)
         file_size_mb = pdf_utils.get_file_size_mb(pdf_path)
         page_count = pdf_utils.get_page_count(pdf_path)
 
@@ -35,12 +71,13 @@ def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
             return []
 
         # 分割数を計算
-        num_parts = max(1, math.ceil(file_size_mb / 20))
+        num_parts = min(page_count, max(1, math.ceil(file_size_mb / MAX_SIZE_MB)))
 
-        if num_parts == 1:
+        if file_size_mb <= MAX_SIZE_MB:
             # 20MB 以下なのでコピーするだけ
             output_path = os.path.join(output_dir, base_filename)
             shutil.copy2(pdf_path, output_path)
+            _remove_obsolete_outputs(output_dir_path, base_filename, [Path(output_path)], Path(pdf_path))
             print(f"✓ コピー: {base_filename} ({file_size_mb:.2f} MB)")
             return [output_path]
 
@@ -54,33 +91,25 @@ def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
         pages_per_part = max(1, math.ceil(page_count / num_parts))
 
         output_files = []
+        with tempfile.TemporaryDirectory(prefix=".split-", dir=output_dir_path) as temp_dir:
+            staged = []
+            for part_num in range(num_parts):
+                start_page = part_num * pages_per_part
+                end_page = min((part_num + 1) * pages_per_part, page_count)
+                if start_page >= page_count:
+                    break
+                staged.extend(_write_range(reader, start_page, end_page, Path(temp_dir)))
 
-        for part_num in range(num_parts):
-            start_page = part_num * pages_per_part
-            end_page = min((part_num + 1) * pages_per_part, page_count)
-            if start_page >= page_count:
-                break
+            for part_num, staged_path in enumerate(staged, start=1):
+                output_filename = f"{Path(base_filename).stem}_part{part_num}.pdf"
+                output_path = output_dir_path / output_filename
+                staged_path.replace(output_path)
+                output_files.append(output_path)
+                print(f"   ✓ {output_filename} ({pdf_utils.get_file_size_mb(output_path):.2f} MB)")
 
-            writer = PdfWriter()
+        _remove_obsolete_outputs(output_dir_path, base_filename, output_files, Path(pdf_path))
 
-            # このパートにページを追加
-            for page_num in range(start_page, end_page):
-                writer.add_page(reader.pages[page_num])
-
-            # ファイル名を生成（拡張子なしの部分と拡張子を分離）
-            name_without_ext = base_filename.rsplit('.', 1)[0]
-            output_filename = f"{name_without_ext}_part{part_num + 1}.pdf"
-            output_path = os.path.join(output_dir, output_filename)
-
-            # ファイルを保存
-            with open(output_path, 'wb') as output_file:
-                writer.write(output_file)
-
-            output_size_mb = pdf_utils.get_file_size_mb(output_path)
-            output_files.append(output_path)
-            print(f"   ✓ {output_filename} ({end_page - start_page} ページ, {output_size_mb:.2f} MB)")
-
-        return output_files
+        return [str(path) for path in output_files]
 
     except Exception as e:  # noqa: BLE001
         print(f"❌ エラー: {base_filename} の分割に失敗しました: {e}", file=sys.stderr)
@@ -128,6 +157,7 @@ def process_folder(folder_path: str | Path, ocr_engine: str = pdf_utils.DEFAULT_
     # 各 PDF を処理
     total_files = 0
     total_parts = 0
+    failed_files = []
 
     for pdf_file in pdf_files:
         base_filename = pdf_file.name
@@ -135,7 +165,7 @@ def process_folder(folder_path: str | Path, ocr_engine: str = pdf_utils.DEFAULT_
         
         # 1. まず OCR 処理を行う
         ocr_temp_pdf = output_dir / f"{pdf_file.stem}_ocr_temp.pdf"
-        ocr_success = pdf_utils.run_ocr(pdf_file, ocr_temp_pdf, engine=ocr_engine)
+        ocr_success = pdf_utils.run_ocr(pdf_file, ocr_temp_pdf, engine=ocr_engine, cache=False)
         
         if ocr_success:
             try:
@@ -149,8 +179,12 @@ def process_folder(folder_path: str | Path, ocr_engine: str = pdf_utils.DEFAULT_
             if result:
                 total_files += 1
                 total_parts += len(result)
+            else:
+                failed_files.append(base_filename)
         else:
             print(f"❌ {base_filename} のOCR処理に失敗したため、分割処理をスキップします。")
+            failed_files.append(base_filename)
+            ocr_temp_pdf.unlink(missing_ok=True)
 
     # 結果をサマリー
     print(f"\n{'='*50}")
@@ -158,7 +192,10 @@ def process_folder(folder_path: str | Path, ocr_engine: str = pdf_utils.DEFAULT_
     print(f"   処理済みファイル: {total_files}")
     print(f"   出力ファイル: {total_parts}")
     print(f"   出力先: {output_dir}")
+    print(f"   失敗ファイル: {', '.join(failed_files) if failed_files else 'なし'}")
     print(f"{'='*50}")
+    if failed_files:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
