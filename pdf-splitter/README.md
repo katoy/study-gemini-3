@@ -1,298 +1,167 @@
-# PDF Splitter & OCR Chapter Pipeline Plugin
+# PDF Splitter
 
-カレントディレクトリ内のスキャンPDFをOCR処理して検索可能にし、目次（TOC）情報を解析して章ごとに自動分割するエージェントとスクリプトのプラグインです。
+スキャン PDF を OCR して検索可能にし、章ごと、またはフォルダ内の PDF をページ単位で分割するツールです。章分割には目次や見出しを使い、各出力ファイルのサイズを確認します。
 
----
+## 目次
 
-## 目次 (Table of Contents)
+- [できること](#できること)
+- [準備](#準備)
+- [実行方法](#実行方法)
+- [出力](#出力)
+- [章境界の決定](#章境界の決定)
+- [OCRとキャッシュ](#ocrとキャッシュ)
+- [サイズ上限とエラー](#サイズ上限とエラー)
+- [プラグインと開発](#プラグインと開発)
 
-1. [概要](#概要)
-2. [プロジェクト構成](#プロジェクト構成)
-3. [依存関係とセットアップ](#依存関係とセットアップ)
-4. [OCR について](#ocr-について)
-5. [実行方法とオプション](#実行方法とオプション)
-6. [グローバルな設定・更新方法](#グローバルな設定・更新方法)
-   - [初期設定（シンボリックリンクの作成）](#初期設定シンボリックリンクの作成)
-   - [更新方法（Gitによる一元管理）](#更新方法gitによる一元管理)
-7. [クライアント別の利用方法](#クライアント別の利用方法)
-   - [Antigravity CLI (agy) & Desktop App](#1-antigravity-cli-agy--desktop-app)
-   - [Codex (Antigravity IDE)](#2-codex-antigravity-ide)
-   - [Claude Code](#3-claude-code)
+## できること
 
----
+| 用途 | コマンド | 処理 |
+| --- | --- | --- |
+| 1冊を章ごとに分割 | `./run.sh book.pdf` | OCR → 目次・見出しの解析 → 章分割 |
+| フォルダ内の PDF を一括分割 | `uv run scripts/split_pdf.py /path/to/folder` | 各 PDF を OCR → おおむね均等なページ数で分割 |
 
-## 概要
+両方とも既定の OCR エンジンは NDLOCR-Lite です。章分割は既定で **20 MB**、フォルダ一括分割は **20 MB 固定**です。この文書の MB は 1 MB = 1,048,576 バイトを指します。
 
-このプラグインは、以下の2つの主要な処理機能を提供します。
+## 準備
 
-- **`pdf-ocr-chapter-splitter`**: 電子書籍などのスキャンPDFをOCR処理（既定は NDLOCR-Lite、`--ocr-engine tesseract` で `ocrmypdf`）し、出力されたテキストから目次情報を解析して章ごとにPDFを分割します。また、分割後のファイルが20MBを超える場合は、自動的にさらに細かく分割します。
-- **`pdf-splitter`**: 指定フォルダ内のすべてのPDFファイルをスキャンし、単純に20MB以下の均等なページ数になるように自動分割します。
+リポジトリのルート（この README があるディレクトリ）でコマンドを実行してください。
 
----
+1. [uv](https://docs.astral.sh/uv/getting-started/installation/) をインストールします。macOS / Linux の例:
 
-## プロジェクト構成
-
-本リポジトリ（`/Users/katoy/github/study-gemini-3/pdf-splitter`）のディレクトリ構成は以下の通りです。
-
-```text
-pdf-splitter/
-├── plugin.json                           # プラグインのメタデータ定義
-├── run.sh                                # パイプライン実行用シェルスクリプト
-├── .python-version                       # Python バージョン指定 (3.15)
-├── .gitignore                            # キャッシュやPDF成果物の無視設定
-├── agents/
-│   ├── pdf-ocr-chapter-splitter/
-│   │   └── agent.md                      # 章分割エージェントの指示書
-│   └── pdf-splitter/
-│       └── agent.md                      # 均等分割エージェントの指示書
-├── skills/
-│   └── pdf-splitter/
-│       └── SKILL.md                      # スキル説明ドキュメント
-├── scripts/
-│   ├── pdf_chapter_pipeline.py           # OCR & 目次解析・章分割スクリプト (Python)
-│   ├── pdf_utils.py                      # OCR 実行 (NDLOCR-Lite / ocrmypdf) などの共通処理
-│   └── split_pdf.py                      # 均等分割スクリプト (Python)
-├── tests/                                # pytest による単体テスト
-├── bench/                                # OCR エンジン比較ベンチ (engines/ 各エンジンのラッパー、compare.py 集計)
-├── docs/
-│   └── myocr_evaluation.md               # OCR エンジンの評価レポート
-└── README.md                             # 本ファイル
-```
-
----
-
-## 依存関係とセットアップ
-
-実行環境に以下のツールがインストールされている必要があります。
-
-1. **Python / uv** (スクリプトの依存関係マネージャ)
-   ```bash
-   # uv がインストールされていない場合はインストールしてください
+   ~~~bash
    curl -LsSf https://astral.sh/uv/install.sh | sh
-   ```
-2. **NDLOCR-Lite** (既定の OCR エンジン。縦書き・横書きの日本語に対応し、句読点も保持する)
-   ```bash
-   # 任意の場所に clone し、その場所を環境変数 NDLOCR_LITE_DIR で指定する（モデル約 150MB を含む）
-   git clone --depth 1 --branch 1.3.1 https://github.com/ndl-lab/ndlocr-lite ~/tools/ndlocr-lite
-   export NDLOCR_LITE_DIR=~/tools/ndlocr-lite
-   ```
-   - 毎回設定しなくて済むよう、`export NDLOCR_LITE_DIR="$HOME/tools/ndlocr-lite"` を `~/.zshrc` に追記しておくことを推奨します。
-   - 実行時に `uv` が NDLOCR-Lite 固定版の依存（`requirements.txt`）を一時環境に入れて起動します。
-   - v1.3.1 は `uv tool install` だと `pdf_output_utils` が欠けて起動できないため、clone して使います。
-   - ライセンス: CC BY 4.0（同梱モデルには DINOv3 License も適用）。出典「国立国会図書館 NDLOCR-Lite」。再配布時は LICENCE と LICENCE_DEPENDENCEIES を同梱してください。
-   - ocrmypdf の `--skip-text` と違い、既存の文字層があるページも OCR し直します（画像のみの Kindle 由来 PDF では問題ありません）。
-3. **ocrmypdf** (`--ocr-engine tesseract` を指定する場合のみ)
-   ```bash
-   # macOS の場合 (Tesseract OCR 等の依存パッケージも自動でインストールされます)
+   ~~~
+
+   `.python-version` は Python 3.15 を指定します。各実行スクリプトの Python パッケージは `uv run` が解決します。
+
+2. 既定の OCR を使う場合は、[NDLOCR-Lite 1.3.1](https://github.com/ndl-lab/ndlocr-lite/tree/1.3.1) を clone し、場所を指定します。このツールは clone 内の `src/ocr.py` と `requirements.txt` を使います。
+
+   ~~~bash
+   git clone --depth 1 --branch 1.3.1 https://github.com/ndl-lab/ndlocr-lite "$HOME/tools/ndlocr-lite"
+   export NDLOCR_LITE_DIR="$HOME/tools/ndlocr-lite"
+   ~~~
+
+   次回以降も使う場合は `NDLOCR_LITE_DIR` の設定をシェルの設定ファイルに保存してください。OCR 実行時は NDLOCR-Lite 用に Python 3.12 の一時環境を使います。
+
+3. Tesseract を選ぶ場合は [OCRmyPDF](https://ocrmypdf.readthedocs.io/en/latest/installation.html) をインストールします。macOS / Homebrew の例:
+
+   ~~~bash
    brew install ocrmypdf
-   ```
+   brew install tesseract-lang  # jpn など英語以外の言語データを使う場合
+   ~~~
 
-> [!IMPORTANT]
-> `uv`・NDLOCR-Lite・`ocrmypdf` はスクリプトやエージェントによって**自動インストールされません**。
-> インストールされていない場合はエラー終了するため、事前に上記のコマンドで手動インストールを完了させておいてください。
+`uv`、NDLOCR-Lite、OCRmyPDF はこのツールから自動インストールしません。選んだ OCR エンジンが見つからない場合はエラーになります。
 
----
+## 実行方法
 
-## OCR について
+### 章ごとに分割
 
-### エンジンの選択
+~~~bash
+./run.sh /path/to/book.pdf
+# または
+uv run scripts/pdf_chapter_pipeline.py /path/to/book.pdf
+~~~
 
-| エンジン | 指定方法 | 向いている用途 |
-|---|---|---|
-| **NDLOCR-Lite**（既定） | `--ocr-engine ndlocr` | 日本語の本全般（縦書き・横書きの両方） |
-| Tesseract (ocrmypdf) | `--ocr-engine tesseract --lang jpn+eng` | NDLOCR-Lite を用意できない環境、英語中心の PDF |
+`./run.sh -h` で全オプションを確認できます。主要なオプションは次のとおりです。
 
-Kindle 本のページ画像で比較した結果（文字誤り率 CER、詳細は [docs/myocr_evaluation.md](docs/myocr_evaluation.md)）:
+| オプション | 内容 |
+| --- | --- |
+| `--max-size-mb 20` | 出力 PDF のサイズ上限。有限の正数を指定 |
+| `--ocr-engine` | `ndlocr` または `tesseract` を選択 |
+| `--lang jpn+eng` | Tesseract の言語。NDLOCR-Lite では使わない |
+| `--force-ocr` | 有効な OCR キャッシュがあっても再実行 |
+| `--chapters-json chapters.json` | 章の開始ページを手動で指定 |
 
-| | NDLOCR-Lite | Tesseract |
-|---|---:|---:|
-| 横書き CER | 2.4% | 9.1% |
-| 縦書き CER | 4.8% | 21.5%（`jpn_vert`） |
-| 和文の文字間に入る余計な空白 | ほぼなし | 多数（目次・章検出を壊す） |
+Tesseract を使う例:
 
-- NDLOCR-Lite は縦書きの読み順（右→左）とルビの除外を自動で処理し、句読点もほぼ保持します。
-- 他に RapidOCR・YomiToku・MyOCR も検証しました。縦書きで句読点が消える（RapidOCR）、遅く非商用ライセンス（YomiToku）などの理由で不採用です。
+~~~bash
+./run.sh /path/to/book.pdf --ocr-engine tesseract --lang jpn+eng
+~~~
 
-### 処理の流れ（NDLOCR-Lite）
+章境界を手動で指定する場合、`page` は PDF の **1 から始まる物理ページ番号**です。タイトルと開始ページを持つ JSON 配列を渡します。
 
-1. `pdf_utils.run_ocr` が `uv run` で NDLOCR-Lite の `ocr.py` を `--sourcepdf <入力> --pdf-output <出力>` 付きで起動します。
-2. NDLOCR-Lite が各ページを 150dpi で画像化して OCR し、元のページ画像に透明な文字層を重ねた PDF を書き出します。ページ画像の解像度は変わらず、ファイルサイズもほぼ同じです。
-3. 出力 PDF は `<入力PDFのフォルダ>/output/<名前>/<名前>_ocr.pdf` に保存され、2 回目以降は再利用されます（やり直す場合は `--force-ocr`）。
-
-### 処理時間の目安
-
-- 約 3 秒/ページ（CPU、Apple M1 で計測）。164 ページの本で約 8 分です。
-- タイムアウトは 30 分です。約 600 ページを超える本では打ち切られる可能性があります。
-- 初回はモデルと依存ライブラリの準備に余分な時間がかかります。
-
-### OCR 結果からの章検出
-
-目次ページに印字されたページ番号があれば、それを使って章の開始ページを決めます。Kindle 本の目次はリンクのみでページ番号を持たないことが多いため、その場合は各ページ先頭の見出し（「第1章」「CHAPTER 1」「はじめに」など）を探すキーワード検出に切り替わります。
-
-キーワード検出では、OCR 結果の揺れを次のように吸収します。
-
-- テキストを NFKC 正規化してから照合します（全角の「第１章」も検出）。
-- 「第1章Obsidian」のように「章」の直後に空白がない見出しも検出します。
-- 「第5章では、…」のように、後ろに助詞や句読点が続くものは本文中の言及とみなして無視します。
-- 「CHAPTER 1」と「第1章」は同じ章として扱い、ページ上端の柱（章タイトル）が続くページでは新しい章を始めません。
-
-### 注意点
-
-- NDLOCR-Lite は既存の文字層があるページも OCR し直します（ocrmypdf の `--skip-text` に相当する機能はありません）。
-- 縦中横（縦書き中の横向き数字）の検出は無効のままです。
-- 「……」（三点リーダー）は取りこぼしやすい傾向があります。
-
----
-
-## 実行方法とオプション
-
-### 基本的な実行方法
-
-付属の実行スクリプト `run.sh` または `uv run` を使用して、依存ライブラリを自動解決しながら実行します。
-
-#### 方法 1: `run.sh` を使用（推奨）
-
-```bash
-# ヘルプ・使い方の確認
-./run.sh -h
-
-# 対象 PDF を指定して実行
-./run.sh "<対象PDFの絶対パスまたは相対パス>"
-
-# 例: サンプルデータで実行
-./run.sh data/Kindle_14.pdf
-```
-
-#### 方法 2: `uv run` で直接実行
-
-```bash
-uv run scripts/pdf_chapter_pipeline.py "<対象PDFの絶対パス>"
-```
-
-### 高度なオプションとトラブルシューティング
-
-#### 1. 使用する Python バージョン
-本プロジェクトは Python 3.15 系（`.python-version` にて 3.15 を指定）で動作確認されています。
-明示的にバージョンを指定する場合は `--python 3.15` を付与してください。
-
-```bash
-uv run --python 3.15 scripts/pdf_chapter_pipeline.py "<対象PDFの絶対パス>" --max-size-mb 20
-```
-
-Tesseract (ocrmypdf) で OCR する場合は `--ocr-engine tesseract --lang jpn+eng`（縦書きは `--lang jpn_vert`）を指定します。`scripts/split_pdf.py` も同じ `--ocr-engine` を受け付けます。
-
-#### 2. 目次解析の失敗（フォールバック）と手動による章指定 (`--chapters-json`)
-OCRのテキスト化精度やPDFのレイアウトによっては、自動的な目次ページの判定・解析に失敗し、キーワード検出や均等分割にフォールバックすることがあります。
-正確な章分割を行いたい場合は、手動で章の開始「物理ページ番号」を記述した JSON ファイルを作成し、`--chapters-json` で指定して再実行します。
-
-**JSON ファイルの作成例 (`chapters.json`)**:
-```json
+~~~json
 [
   {"title": "まえがき", "page": 4},
-  {"title": "第 1 章 Agent Skills って何だろう", "page": 18},
-  {"title": "第 2 章 Agent Skills の仕組み", "page": 49},
+  {"title": "第1章", "page": 18},
+  {"title": "第2章", "page": 49},
   {"title": "付録", "page": 291}
 ]
-```
+~~~
 
-**実行コマンド**:
-```bash
-# run.sh を使用する場合
-./run.sh "<対象PDFのパス>" --chapters-json "<作成したchapters.jsonのパス>"
+~~~bash
+./run.sh /path/to/book.pdf --chapters-json chapters.json
+~~~
 
-# uv run を直接使用する場合
-uv run scripts/pdf_chapter_pipeline.py "<対象PDFの絶対パス>" --chapters-json "<作成したchapters.jsonの絶対パス>"
-```
+### フォルダ内を一括分割
 
----
+~~~bash
+uv run scripts/split_pdf.py /path/to/folder
+uv run scripts/split_pdf.py /path/to/folder --ocr-engine tesseract
+~~~
 
-## グローバルな設定・更新方法
+対象は指定フォルダ直下の `*.pdf` です。出力用サブフォルダは走査しません。このコマンドで指定できるオプションは `--ocr-engine` のみです。
 
-プラグインをグローバルに登録することで、どのプロジェクトで作業していても `pdf-ocr-chapter-splitter` などのエージェントを呼び出せるようになります。
+## 出力
 
-### 初期設定（シンボリックリンクの作成）
+`/books/book.pdf` を章分割した場合:
 
-現在のワークスペースフォルダから、Antigravityプラットフォームのグローバルプラグイン領域へのシンボリックリンクを作成します。
+~~~text
+/books/
+├── book.pdf
+└── output/book/
+    ├── book_ocr.pdf
+    ├── book_ocr.pdf.meta.json
+    ├── report.json
+    └── chapters/
+        └── *.pdf
+~~~
 
-ターミナルで以下のコマンドを実行してください。
+`report.json` に入力・OCR 出力のパス、検出した目次ページ、章境界、フォールバック方法、生成した各 PDF のページ範囲とサイズを記録します。`fallback_type` は `toc_title_detection`、`keyword_detection`、`uniform_split`、`explicit_json`、または `null` です。
 
-```bash
-# 1. 既存のグローバルプラグイン設定を削除
-rm -rf ~/.gemini/config/plugins/pdf-splitter
+フォルダ一括分割では `<指定フォルダ>/split_output/` に、元の名前または `_part1.pdf` などの名前で保存します。OCR 中間 PDF は処理後に削除します。
 
-# 2. 本フォルダからグローバルプラグインへのシンボリックリンクを作成
-ln -s /Users/katoy/github/study-gemini-3/pdf-splitter ~/.gemini/config/plugins/pdf-splitter
+再実行時、章分割は前回の `report.json` に載った古い章 PDF のうち、今回生成しなかったものを削除します。フォルダ一括分割も同じ入力の古い分割ファイルを整理します。
 
-# 3. 必要に応じて、グローバルのスクリプト領域にもリンクを作成
-rm -f ~/.gemini/antigravity-cli/scripts/pdf_chapter_pipeline.py
-ln -s /Users/katoy/github/study-gemini-3/pdf-splitter/scripts/pdf_chapter_pipeline.py ~/.gemini/antigravity-cli/scripts/pdf_chapter_pipeline.py
-```
+## 章境界の決定
 
-### 更新方法（Gitによる一元管理）
+自動検出は次の順で試します。
 
-ファイルの実体は本フォルダ（`/Users/katoy/github/study-gemini-3/pdf-splitter`）にのみ存在するため、更新作業はすべてこのフォルダ内で行います。
+1. 冒頭の目次ページと印字ページ番号を読み、本文の見出しと照合して物理ページへのオフセットを推定します。オフセットは照合した章の過半数が一致した場合だけ使います。
+2. オフセットが決まらなければ、目次から得た章タイトルを本文ページで探します。
+3. 章タイトルでも決まらなければ、「第1章」「CHAPTER 1」「はじめに」などの見出しを探します。検出済みの目次ページは候補から除外します。
+4. 章を十分に検出できなければ、ページ数を基準に均等分割します。この場合、区切りは章境界とは限りません。
 
-- **エージェント指示の調整やスクリプトの編集**:
-  本フォルダ内のファイルを直接編集・保存するだけで、シンボリックリンクを通じてグローバル側にも**即座に自動反映**されます。
-- **最新版への更新 / 変更の保存**:
-  ```bash
-  # 最新のコードを適用する場合
-  git pull origin main
+OCR のレイアウトや文字認識が原因で境界がずれる場合は、`report.json` を確認し、`--chapters-json` で物理ページを指定してください。
 
-  # 変更を保存する場合
-  git add .
-  git commit -m "Update agent rules or scripts"
-  git push origin main
-  ```
+## OCRとキャッシュ
 
----
+| エンジン | 指定方法 | 備考 |
+| --- | --- | --- |
+| NDLOCR-Lite 1.3.1（既定） | `--ocr-engine ndlocr` | 日本語の縦書き・横書き向け |
+| OCRmyPDF / Tesseract | `--ocr-engine tesseract` | `--lang` で認識言語を指定 |
 
-## クライアント別の利用方法
+章分割の OCR 出力は、入力 PDF の内容、エンジン、Tesseract の言語設定、出力 PDF の内容と有効性が一致する場合に再利用します。旧版が作成したメタデータのない出力は、最初の再実行時に OCR し直します。
 
-### 1. Antigravity CLI (`agy`) & Desktop App
+OCR は一時ファイルに出力し、有効な PDF と確認してから確定します。失敗・タイムアウトで残った不完全な PDF は次回のキャッシュとして使いません。OCR のタイムアウトは 30 分です。
 
-グローバルプラグインに登録されているため、起動時に自動的に読み込まれます。
+フォルダ一括分割では一時的な OCR 出力を毎回作り直します。
 
-- **エージェントの呼び出し**:
-  対話中に以下のようにエージェントを直接呼び出すか、処理を委任します。
-  ```text
-  /invoke pdf-ocr-chapter-splitter
-  ```
-- **スキルの使用**:
-  ```text
-  現在のフォルダにある「sample.pdf」を章ごとに分割して。
-  ```
-  エージェントが自動的に `pdf-splitter` スキルや `pdf-ocr-chapter-splitter` サブエージェントを実行して処理します。
+## サイズ上限とエラー
 
-### 2. Codex (Antigravity IDE)
+分割後の **実際のファイルサイズ** を確認し、上限を超える複数ページの PDF はさらに分割します。1 ページだけで上限を超える場合は分割できず、エラーになります。元 PDF の画像を圧縮するか、章分割なら `--max-size-mb` を上げてください。
 
-IDEを起動すると、左側または右側のサイドバーパネルにグローバルエージェントとして `pdf-ocr-chapter-splitter` および `pdf-splitter` が表示されます。
+フォルダ一括分割は、対象のうち 1 件でも OCR または分割に失敗すると、失敗したファイルを表示して終了コード 1 を返します。章分割の結果は `report.json` の `outputs` で確認できます。
 
-- **操作方法**:
-  1. チャットパネルのエージェント選択ドロップダウンから `pdf-ocr-chapter-splitter` を選択します。
-  2. チャットに `分割対象のPDFファイル` もしくは `対象フォルダ` を指定して指示を送信します。
-  3. エージェントが裏で `uv run` を用いてスクリプトを呼び出し、進行状況と結果を視覚的にレポートします。
+## プラグインと開発
 
-### 3. Claude Code
+`plugin.json` がプラグイン名を定義し、`agents/` に章分割・フォルダ分割のエージェント指示、`skills/pdf-splitter/` にスキル定義があります。CLI と `run.sh` はプラグイン登録なしでも使えます。利用するクライアントへの登録方法は、そのクライアントの設定に従ってください。
 
-Claude Code はローカルでのシェルコマンド実行を自律的に行えるため、本プロジェクトのスクリプトをグローバルなコマンドとして登録しておくか、Claude Code に直接実行させることで利用できます。
+テストと静的チェック:
 
-#### 方法 A: パスを通して直接指示する（推奨）
-スクリプトへのシンボリックリンクをユーザーの `bin` ディレクトリなどに配置します。
+~~~bash
+uv run --python 3.15 --with pytest --with pypdf pytest tests/ -q
+uv run ruff check scripts bench tests --output-format concise
+~~~
 
-```bash
-# 例: ~/.local/bin/ 配下にリンクを作成 (パスが通っている必要があります)
-ln -s /Users/katoy/github/study-gemini-3/pdf-splitter/scripts/pdf_chapter_pipeline.py ~/.local/bin/pdf_chapter_pipeline
-```
-設定後、Claude Code のプロンプトで以下のように指示します：
-> 「現在のディレクトリにある book.pdf を `pdf_chapter_pipeline` コマンドを使って章ごとに分割して。」
-
-Claude Code は自律的に `pdf_chapter_pipeline book.pdf` などのコマンドを実行し、完了まで待機します。
-
-#### 方法 B: Antigravity 委任コマンドの利用
-Claude Code から `agy` プラグイン経由で処理を委任します。
-
-```text
-/antigravity:delegate "現在のディレクトリにある book.pdf を章ごとに分割して"
-```
-これにより、Claude Code からバックグラウンドの `agy` にタスクが投げられ、処理完了後にレポートが返ってきます。
+OCR エンジンの比較結果は [評価レポート](docs/myocr_evaluation.md) を参照してください。`bench/compare.py` はローカルのサンプルと OCR 結果を集計します。章検出の正解ページはサンプルセット内の `chapter_pages.json` で指定します。正解データがないセットでは章検出指標を表示しません。

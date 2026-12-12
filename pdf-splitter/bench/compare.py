@@ -32,10 +32,6 @@ from pdf_chapter_pipeline import detect_chapters_by_keywords
 NON_BODY_RE = re.compile(r"^(Kindle|章を読み終えるまで.*|\d+%)$")
 CJK = r"[぀-ヿ㐀-鿿！-｠]"
 CJK_SPACE_RE = re.compile(rf"(?<={CJK})[ \t　]+(?={CJK})")
-# 章見出しを含むサンプルページ（目視で確認済み）
-CHAPTER_PAGES = {"k13_p007", "k13_p008", "k13_p018", "k13_p019", "k13_p045"}
-
-
 class _FakePage:
     """detect_chapters_by_keywords に渡すための PdfReader.pages 要素の代用品。"""
 
@@ -74,7 +70,7 @@ def detected_chapter_pages(stems: list[str], texts: list[str]) -> set[str]:
     return {stems[e.physical_page - 1] for e in entries}
 
 
-def evaluate(engine_dir: Path, samples_dir: Path) -> dict[str, str]:
+def evaluate(engine_dir: Path, samples_dir: Path, chapter_pages: set[str] | None) -> dict[str, str]:
     """1 エンジン分の指標を計算する。"""
     outputs = {p.stem: p.read_text(encoding="utf-8") for p in sorted(engine_dir.glob("*.txt"))}
     timings = json.loads((engine_dir / "timings.json").read_text(encoding="utf-8"))
@@ -88,15 +84,13 @@ def evaluate(engine_dir: Path, samples_dir: Path) -> dict[str, str]:
 
     stems = list(outputs)
     chapter_hits = detected_chapter_pages(stems, list(outputs.values()))
-    chapter_pages = CHAPTER_PAGES & set(stems)
     spaces = sum(len(CJK_SPACE_RE.findall(t)) for t in outputs.values())
-    n = len(chapter_pages)
     return {
         "engine": engine_dir.name,
         "cer": f"{errors / total:.1%}",
         "spaces": str(spaces),
-        "chapters": f"{len(chapter_hits & chapter_pages)}/{n}" if n else "-",
-        "false_chapters": str(len(chapter_hits - chapter_pages)),
+        "chapters": f"{len(chapter_hits & chapter_pages)}/{len(chapter_pages)}" if chapter_pages is not None else "-",
+        "false_chapters": str(len(chapter_hits - chapter_pages)) if chapter_pages is not None else "-",
         "sec": f"{sum(timings.values()) / len(timings):.2f}",
     }
 
@@ -105,9 +99,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--samples", type=Path, default=BENCH_DIR / "samples")
     parser.add_argument("--results", type=Path, default=BENCH_DIR / "results")
+    parser.add_argument("--chapter-pages", type=Path, help="正解章ページの JSON 配列（既定: samples/chapter_pages.json）")
     args = parser.parse_args()
 
-    rows = [evaluate(d, args.samples) for d in sorted(args.results.iterdir()) if d.is_dir()]
+    chapter_pages_path = args.chapter_pages or args.samples / "chapter_pages.json"
+    chapter_pages = set(json.loads(chapter_pages_path.read_text(encoding="utf-8"))) if chapter_pages_path.exists() else None
+    rows = [evaluate(d, args.samples, chapter_pages) for d in sorted(args.results.iterdir()) if d.is_dir()]
     print("| エンジン | CER | 和文間空白 | 章検出 | 誤検出 | 秒/ページ |")
     print("|---|---:|---:|---:|---:|---:|")
     for r in rows:

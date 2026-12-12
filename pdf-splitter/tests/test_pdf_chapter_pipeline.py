@@ -118,6 +118,23 @@ def test_compute_offset():
     offset = pdf_chapter_pipeline.compute_offset(mock_reader, entries, sample_size=2)
     assert offset == 4
 
+
+def test_compute_offset_requires_majority_and_skips_toc():
+    mock_reader = MagicMock()
+    pages = [MagicMock() for _ in range(25)]
+    for page in pages:
+        page.extract_text.return_value = ""
+    pages[4].extract_text.return_value = "第1章"
+    mock_reader.pages = pages
+    entries = [TocEntry(f"第{i}章", page, True) for i, page in [(1, 1), (2, 10), (3, 20)]]
+    assert pdf_chapter_pipeline.compute_offset(mock_reader, entries, threshold=0.9) is None
+
+    pages[0].extract_text.return_value = "目次\n第1章"
+    pages[13].extract_text.return_value = "第2章"
+    assert pdf_chapter_pipeline.compute_offset(
+        mock_reader, entries[:2], threshold=0.9, toc_page_indices=[0]
+    ) == 4
+
 def test_build_chapter_boundaries():
     entries = [
         TocEntry("はじめに", 1, is_chapter=True),
@@ -264,6 +281,26 @@ def test_detect_chapters_by_keywords():
     assert "おわりに" in detected[2].title
     assert detected[2].physical_page == 9
 
+
+def test_detect_chapters_by_keywords_skips_toc_page():
+    texts = [
+        "目次\n第1章 概要\n第2章 詳細",
+        "序文",
+        "第1章 概要\n本文",
+        "本文",
+        "第2章 詳細\n本文",
+    ]
+    reader = MagicMock()
+    reader.pages = [MagicMock() for _ in texts]
+    for page, text in zip(reader.pages, texts):
+        page.extract_text.return_value = text
+
+    toc_pages = pdf_chapter_pipeline.find_toc_pages(reader)
+    assert toc_pages == [0]
+    assert pdf_chapter_pipeline.parse_toc_entries(reader, toc_pages) == []
+    detected = pdf_chapter_pipeline.detect_chapters_by_keywords(reader, excluded_page_indices=toc_pages)
+    assert [(entry.title, entry.physical_page) for entry in detected] == [("第1章", 3), ("第2章", 5)]
+
 def test_detect_chapters_by_keywords_fullwidth_and_no_space():
     mock_reader = MagicMock()
     mock_pages = [MagicMock() for _ in range(3)]
@@ -403,6 +440,75 @@ def test_recursive_bisect_keeps_index_prefix(tmp_path):
     assert len(result) == 2
     assert Path(result[0]["path"]).name.startswith("02_")
     assert Path(result[1]["path"]).name.startswith("02_")
+
+
+def test_recursive_bisect_splits_two_oversized_pages(tmp_path):
+    reader = MagicMock()
+    reader.pages = [MagicMock(), MagicMock()]
+    target_path = tmp_path / "oversized.pdf"
+    target_path.touch()
+    info = {"path": str(target_path), "title": "章", "start": 1, "end": 2, "size_mb": 50.0}
+
+    with patch("pdf_chapter_pipeline.PdfWriter", side_effect=[MagicMock(), MagicMock()]), \
+         patch("pdf_chapter_pipeline.open", mock_open()), \
+         patch("pathlib.Path.stat", mock_path_stat):
+        result = pdf_chapter_pipeline.recursive_bisect_if_needed(reader, info, tmp_path, 20)
+    assert [(item["start"], item["end"]) for item in result] == [(1, 1), (2, 2)]
+
+
+def test_recursive_bisect_rejects_oversized_single_page(tmp_path):
+    target_path = tmp_path / "oversized.pdf"
+    target_path.touch()
+    info = {"path": str(target_path), "title": "章", "start": 1, "end": 1, "size_mb": 50.0}
+    with patch("pathlib.Path.stat", mock_path_stat), pytest.raises(ValueError, match="1ページ"):
+        pdf_chapter_pipeline.recursive_bisect_if_needed(MagicMock(), info, tmp_path, 20)
+
+
+def test_uniform_fallback_resplits_oversized_output(tmp_path):
+    from pypdf import PdfReader, PdfWriter
+
+    source = tmp_path / "source.pdf"
+    writer = PdfWriter()
+    for _ in range(4):
+        writer.add_blank_page(width=72, height=72)
+    writer.write(source)
+
+    def varying_stat(path, *args, **kwargs):
+        result = mock_path_stat(path, *args, **kwargs)
+        if Path(path).name == "part01_p1-2.pdf":
+            result.st_size = 50 * 1024 * 1024
+        return result
+
+    with patch("pathlib.Path.stat", varying_stat):
+        outputs = pdf_chapter_pipeline.uniform_fallback_split(
+            PdfReader(source), tmp_path / "out", total_size_mb=30, max_size_mb=20
+        )
+    assert [(item["start"], item["end"]) for item in outputs] == [(1, 1), (2, 2), (3, 4)]
+
+
+def test_remove_stale_outputs_keeps_unrelated_files(tmp_path):
+    chapters_dir = tmp_path / "chapters"
+    chapters_dir.mkdir()
+    old = chapters_dir / "old.pdf"
+    current = chapters_dir / "current.pdf"
+    unrelated = chapters_dir / "notes.txt"
+    for path in (old, current, unrelated):
+        path.write_bytes(b"contents")
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps({"outputs": [{"path": str(old)}, {"path": str(current)}]}))
+
+    pdf_chapter_pipeline.remove_stale_outputs(report_path, chapters_dir, [{"path": str(current)}])
+    assert not old.exists()
+    assert current.exists()
+    assert unrelated.exists()
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
+def test_main_rejects_invalid_max_size_before_ocr(monkeypatch, value):
+    monkeypatch.setattr(sys, "argv", ["pdf_chapter_pipeline.py", "missing.pdf", "--max-size-mb", value])
+    with pytest.raises(SystemExit) as exc:
+        pdf_chapter_pipeline.main()
+    assert exc.value.code == 2
 
 
 def test_main_chapters_json_validation_and_fallback_report(tmp_path, monkeypatch):
