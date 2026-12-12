@@ -33,6 +33,8 @@
 `pdf-ocr`:
 
 - ページの見た目を変えずに文字の層を加えます。[NDLOCR-Lite](https://github.com/ndl-lab/ndlocr-lite) を使い、日本語の横書きと縦書きに対応します。
+- 文字のないページだけを OCR します。元からある文字、しおり、題名、リンクは残ります。
+- 破損、ページ数、元からある文字、全ページの見た目を検証します。
 - 文字が取れなかったページと、誤認識の例を報告します。
 
 どちらも元の PDF は変更しません。
@@ -94,6 +96,12 @@ Claude Code に日本語で頼みます。先頭に `/pdf-chapter-splitter` や 
 
 元の PDF と同じフォルダに `book_ocr.pdf` を作ります。OCR の結果には誤りが残り、誤認識された語は検索しても見つかりません。96 ppi の Kindle のキャプチャを 1 ページずつ測ると、本文の文字の誤りは日本語の横書きで 3.7%、縦書きで 0.3% でした。英語だけの本では、誤りが増えます。
 
+Claude Code を使わずに、スクリプトを直接実行することもできます。
+
+~~~bash
+uv run skills/pdf-ocr/scripts/ocr_pdf.py /path/to/book.pdf
+~~~
+
 章ごとに分割したファイルも検索したい場合は、先に OCR し、できた `book_ocr.pdf` を分割します。
 
 ## 分割の対象
@@ -124,17 +132,18 @@ chapters/
 | `skills/pdf-chapter-splitter/SKILL.md` | 分割の手順（Claude 向け） |
 | `skills/pdf-chapter-splitter/scripts/split_by_plan.py` | 分割と検証を行うスクリプト |
 | `skills/pdf-ocr/SKILL.md` | OCR の手順（Claude 向け） |
+| `skills/pdf-ocr/scripts/ocr_pdf.py` | OCR と検証を行うスクリプト |
 | `tests/` | スクリプトと、評価用サンプル本のテスト |
 | `evals/` | Claude に分割させる評価 |
 
 ### テスト
 
-テストと静的チェックには uv を使います。テストは実際の qpdf と poppler を呼び出します。
+テストと静的チェックには uv を使います。テストは実際の qpdf と poppler を呼び出します。NDLOCR-Lite は代役を使うので、なくても動きます。
 
 ~~~bash
-uv run --python 3.15 --with pytest pytest tests/ -q
+uv run --python 3.15 --with pytest --with pypdf==6.4.0 pytest tests/ -q
 uv run --with ruff ruff check skills/ tests/ evals/
-uv run --python 3.15 --with mypy mypy skills/pdf-chapter-splitter/scripts/ evals/
+uv run --python 3.15 --with mypy --with pypdf==6.4.0 mypy skills/pdf-chapter-splitter/scripts/ skills/pdf-ocr/scripts/ evals/
 ~~~
 
 ### Claude による評価
