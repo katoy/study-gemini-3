@@ -1,6 +1,11 @@
 # PDF Splitter
 
-書籍の PDF を、目次の章ごとに分割する Claude Code スキル `pdf-chapter-splitter` です。
+書籍の PDF を扱う Claude Code スキル集です。
+
+| スキル | できること |
+| --- | --- |
+| `pdf-chapter-splitter` | 目次の章ごとに分割する |
+| `pdf-ocr` | 画像だけの PDF を OCR して、文字を検索できるようにする |
 
 ## 目次
 
@@ -9,19 +14,28 @@
 - [使い方](#使い方)
   - [章ごとに分割する](#章ごとに分割する)
   - [分割し直す](#分割し直す)
-- [対象の PDF](#対象の-pdf)
-- [出力](#出力)
+  - [OCR する](#ocr-する)
+- [分割の対象](#分割の対象)
+- [分割の出力](#分割の出力)
 - [開発](#開発)
   - [テスト](#テスト)
-  - [Claude に分割させる評価](#claude-に分割させる評価)
+  - [Claude による評価](#claude-による評価)
 - [ライセンス](#ライセンス)
 
 ## できること
 
+`pdf-chapter-splitter`:
+
 - Claude が目次と章の扉を画像で読み、章の境界を決めて分割します。
 - サイズ上限を指定すると、上限を超える章だけを節の境界でさらに分割します。
 - 分割後の全ファイルについて、破損、ページ数、内容の一致、サイズ上限を検証します。
-- 元の PDF は変更しません。
+
+`pdf-ocr`:
+
+- OCRmyPDF で、ページの見た目を変えずに文字の層を加えます。日本語の横書きと縦書き、英語に対応します。
+- 文字が取れなかったページと、誤認識の例を報告します。
+
+どちらも元の PDF は変更しません。
 
 ## 準備
 
@@ -29,6 +43,7 @@
 
    ~~~bash
    brew install python qpdf poppler imagemagick
+   brew install ocrmypdf tesseract-lang  # pdf-ocr を使う場合
    ~~~
 
 2. リポジトリを取得し、スキルを個人用スキルのフォルダにリンクします。
@@ -37,14 +52,14 @@
    git clone https://github.com/katoy/study-gemini-3.git
    cd study-gemini-3/pdf-splitter
    mkdir -p ~/.claude/skills
-   ln -s "$PWD/skills/pdf-chapter-splitter" ~/.claude/skills/
+   ln -s "$PWD/skills/pdf-chapter-splitter" "$PWD/skills/pdf-ocr" ~/.claude/skills/
    ~~~
 
 3. Claude Code を起動し直します。
 
 ## 使い方
 
-Claude Code に日本語で頼みます。先頭に `/pdf-chapter-splitter` を付けると、スキルを明示できます。
+Claude Code に日本語で頼みます。先頭に `/pdf-chapter-splitter` や `/pdf-ocr` を付けると、スキルを明示できます。
 
 ### 章ごとに分割する
 
@@ -64,15 +79,25 @@ Claude Code に日本語で頼みます。先頭に `/pdf-chapter-splitter` を�
 
 新しいファイルは、分割済みのフォルダに保存します。すべて検証を通ると、分割前の章ファイルを削除します。分け方が変わらない章のファイルは残ります。
 
-## 対象の PDF
+### OCR する
+
+~~~text
+/pdf-ocr /path/to/book.pdf を検索できるようにして
+~~~
+
+元の PDF と同じフォルダに `book_ocr.pdf` を作ります。OCR の結果には誤りが残り、誤認識された語は検索しても見つかりません。96 ppi の Kindle のキャプチャを 1 ページずつ測ると、本文の文字の誤りは横書きで約 1 割、縦書きで約 2 割でした。縦書きでは、ふりがなのある行が丸ごと抜けることもあります。
+
+章ごとに分割したファイルも検索したい場合は、先に OCR し、できた `book_ocr.pdf` を分割します。
+
+## 分割の対象
 
 | PDF | 分割 | 補足 |
 | --- | --- | --- |
 | 目次があり、OCR 済み | できる | 内容の一致はテキストで確かめます |
-| 目次があり、OCR していない | できる | 内容の一致は画像で確かめます。分割後も文字を検索できないので、検索が必要なら先に OCR してください |
+| 目次があり、OCR していない | できる | 内容の一致は画像で確かめます。分割後も文字を検索できないので、検索が必要なら先に `pdf-ocr` で OCR してください |
 | 目次がない | できない | |
 
-## 出力
+## 分割の出力
 
 ファイル名は `章の名前_開始ページ_終了ページ.pdf` です。ページは、本に印字された番号ではなく PDF の物理ページです。上限を超えた章は、同じ章の名前で複数のファイルになります。
 
@@ -89,10 +114,11 @@ chapters/
 
 | パス | 内容 |
 | --- | --- |
-| `skills/pdf-chapter-splitter/SKILL.md` | Claude への手順 |
+| `skills/pdf-chapter-splitter/SKILL.md` | 分割の手順（Claude 向け） |
 | `skills/pdf-chapter-splitter/scripts/split_by_plan.py` | 分割と検証を行うスクリプト |
+| `skills/pdf-ocr/SKILL.md` | OCR の手順（Claude 向け） |
 | `tests/` | スクリプトと、評価用サンプル本のテスト |
-| `evals/` | Claude に分割させる評価 |
+| `evals/` | Claude に分割や OCR をさせる評価 |
 
 ### テスト
 
@@ -104,9 +130,9 @@ uv run --with ruff ruff check skills/ tests/ evals/
 uv run --python 3.15 --with mypy mypy skills/pdf-chapter-splitter/scripts/ evals/
 ~~~
 
-### Claude に分割させる評価
+### Claude による評価
 
-`claude plugin eval` で、Claude がスキルを使ってサンプル本を正しく分割できるかを採点します。2 ケースを 1 回ずつ実行して約 0.7 ドルかかるため、CI では実行しません。
+`claude plugin eval` で、Claude がスキルを使ってサンプル本を正しく処理できるかを採点します。2 ケースを 1 回ずつ実行して約 0.7 ドルかかるため、CI では実行しません。
 
 ~~~bash
 PATH="$(brew --prefix)/bin:$PATH" claude plugin eval . \
@@ -119,6 +145,7 @@ PATH="$(brew --prefix)/bin:$PATH" claude plugin eval . \
 | --- | --- |
 | `split-by-toc` | 目次から章の境界を決め、1 MB を超える第 2 章だけを節の境界で分割する |
 | `resplit` | 分割済みのフォルダを分割し直し、分割前の章ファイルを削除する |
+| `ocr` | 画像だけの PDF に文字の層を加え、元の PDF を残す |
 
 サンプル本は、実行のたびに `evals/make_book.py` が作る架空の 31 ページの本です。目次のページ番号と PDF の物理ページの差が途中で変わるため、章の扉を画像で確かめないと正しく分割できません。
 
