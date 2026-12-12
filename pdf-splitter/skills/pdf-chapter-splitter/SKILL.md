@@ -15,10 +15,10 @@ description: Use when a PDF of a book (Kindle スキャン、OCR 済み PDF な�
 
 ## 手順
 
-作業用の画像と `plan.json` はスクラッチパッドに置く。
+作業用の画像と `plan.json` は一時フォルダに置く。
 
 1. **目次を探す。** `qpdf --json --json-key=outlines in.pdf` でしおりを確認し、`pdftotext -f 1 -l 20 -layout in.pdf -` で目次のページを特定する。
-2. **目次を画像で読む。** `pdftoppm -f 8 -l 10 -r 110 -png in.pdf toc` の出力を Read で開き、章名、章の開始ページ、章内の節の開始ページを書き出す。100 MB を超える PDF は Read で直接開けない。
+2. **目次を画像で読む。** `pdftoppm -f 8 -l 10 -r 110 -png in.pdf toc` で書き出した画像を開いて目で見て、章名、章の開始ページ、章内の節の開始ページを書き出す。大きな PDF は直接開けないので、必ず画像にする。
 3. **ページのずれを確認する。** 各章の開始ページとその直前、および巻末を 36 dpi で画像化し、1 枚にまとめて見る。
 
    ```bash
