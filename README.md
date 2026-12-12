@@ -18,13 +18,10 @@
 - **仕組み**: `Playwright` を使用してブラウザを自動操作します。
 - **主な機能**: 自動 Chrome 起動、リモートデバッグ接続、レンダリング安定待機。
 
-### 3. [PDF Splitter & OCR Chapter Pipeline](./pdf-splitter/)
-**スキャンPDF をOCR処理して章ごとに自動分割するエージェントとスクリプト**です。
-- **特徴**: 電子書籍などのスキャンPDFを `ocrmypdf` で処理し、テキストから目次を抽出して章単位で分割します。
-- **2つのモード**:
-  - `pdf-ocr-chapter-splitter`: OCR + 目次解析による知的な章分割
-  - `pdf-splitter`: 単純な均等分割（20MB以下に自動調整）
-- **主な機能**: 日本語・英語対応 OCR、自動章分割、20MB超ファイルの自動細分割。
+### 3. [PDF Splitter](./pdf-splitter/)
+**書籍の PDF を目次の章ごとに分割する Claude Code スキル** (`pdf-chapter-splitter`) です。
+- **特徴**: Claude が目次と章の扉を画像で読み、章の境界を決めます。
+- **主な機能**: 章単位の分割、サイズ上限を超える章の節単位での再分割、分割結果の検証。
 
 ---
 
@@ -64,16 +61,9 @@ python main.py --launch-chrome
 ```
 
 ### PDF Splitter を使用する場合
-```bash
-cd pdf-splitter
-# 依存関係のインストール（初回のみ）
-uv pip install ocrmypdf pypdf
-
-# 章ごとに分割（OCR+目次解析）
-uv run scripts/pdf_chapter_pipeline.py input.pdf
-
-# または均等分割（20MB以下）
-uv run scripts/split_pdf.py input.pdf
+[スキルを登録](./pdf-splitter/README.md#準備)してから、Claude Code で依頼します。
+```text
+/pdf-chapter-splitter /path/to/book.pdf を 20MB 以下で章ごとに分割して
 ```
 
 詳細は各ツールのディレクトリ内の `README.md` をご覧ください。
@@ -94,9 +84,8 @@ uv run scripts/split_pdf.py input.pdf
 │   ├── main.py
 │   ├── setup.sh
 │   └── README.md
-├── pdf-splitter/            # PDF OCR & 章分割エージェント・スクリプト
-│   ├── agents/
-│   ├── scripts/
+├── pdf-splitter/            # PDF を章ごとに分割するスキル
+│   ├── skills/
 │   ├── plugin.json
 │   └── README.md
 └── memo/                    # 関連メモ・資料
