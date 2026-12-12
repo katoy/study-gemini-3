@@ -93,8 +93,7 @@ async def _connect_to_browser(p, cdp_url: str, browser_type: str = "chrome") -> 
                 )
             elif os_name == "Windows":
                 browser_cmd = (
-                    '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" '
-                    "--remote-debugging-port=9222"
+                    '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --remote-debugging-port=9222'
                 )
             else:
                 browser_cmd = "microsoft-edge --remote-debugging-port=9222"
@@ -106,8 +105,7 @@ async def _connect_to_browser(p, cdp_url: str, browser_type: str = "chrome") -> 
                 )
             elif os_name == "Windows":
                 browser_cmd = (
-                    '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" '
-                    "--remote-debugging-port=9222"
+                    '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port=9222'
                 )
             else:
                 browser_cmd = "google-chrome --remote-debugging-port=9222"
