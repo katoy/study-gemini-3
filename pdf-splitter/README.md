@@ -7,6 +7,7 @@
 - [できること](#できること)
 - [準備](#準備)
 - [実行方法](#実行方法)
+- [スキルの使い方](#スキルの使い方)
 - [出力](#出力)
 - [章境界の決定](#章境界の決定)
 - [OCRとキャッシュ](#ocrとキャッシュ)
@@ -101,6 +102,52 @@ uv run scripts/split_pdf.py /path/to/folder --ocr-engine tesseract
 ~~~
 
 対象は指定フォルダ直下の `*.pdf` です。出力用サブフォルダは走査しません。このコマンドで指定できるオプションは `--ocr-engine` のみです。
+
+## スキルの使い方
+
+`skills/` のスキルを登録すると、Claude Code に日本語で頼むだけで分割できます。
+
+| スキル | 用途 | 入力 | 1 MB |
+| --- | --- | --- | --- |
+| `pdf-chapter-splitter` | 目次を画像で読み、章ごとに分割。上限を超える章は節の境界でさらに分割 | 目次のある OCR 済み PDF 1 冊 | 1,000,000 バイト |
+| `pdf-splitter` | フォルダ内の PDF を OCR し、20 MB を超えるものをページ数で等分 | PDF の入ったフォルダ | 1,048,576 バイト |
+
+`./run.sh` は OCR テキストから章を自動検出します。`pdf-chapter-splitter` は Claude が目次と章の扉を画像で照合するため、OCR の誤認識で章の境界がずれる本に向いています。
+
+### 登録
+
+リポジトリのルートで、個人用スキルのフォルダにシンボリックリンクを作ります。登録後に Claude Code を起動し直してください。
+
+~~~bash
+mkdir -p ~/.claude/skills
+ln -s "$PWD/skills/pdf-chapter-splitter" ~/.claude/skills/
+ln -s "$PWD/skills/pdf-splitter" ~/.claude/skills/
+~~~
+
+スキルごとに必要なもの:
+
+- `pdf-chapter-splitter`: Python 3.10 以降と、次のコマンド（macOS / Homebrew の例）
+
+  ~~~bash
+  brew install qpdf poppler imagemagick
+  ~~~
+
+- `pdf-splitter`: [準備](#準備) の uv と OCR エンジン。このリポジトリの `scripts/split_pdf.py` を使うため、Claude Code はリポジトリのルートで起動します。
+
+### 依頼の例
+
+~~~text
+/path/to/book.pdf を目次の章ごとに分割して。20MB を超える章は区切りの良い箇所でさらに分割して
+/path/to/folder の PDF をすべて 20MB 以下に分割して
+~~~
+
+スキルを明示する場合は、先頭にスキル名を付けます。
+
+~~~text
+/pdf-chapter-splitter /path/to/book.pdf を 20MB 以下で章ごとに分割して
+~~~
+
+`pdf-chapter-splitter` は `第1章 はじめに_11_54.pdf` のように、章の名前と PDF の物理ページ範囲をファイル名にします。出力先は新規または空のフォルダに限ります。OCR していない PDF は、先に `./run.sh` を実行し、できた `output/<元の名前>/<元の名前>_ocr.pdf` を渡してください。
 
 ## 出力
 
