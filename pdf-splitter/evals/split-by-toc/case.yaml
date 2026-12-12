@@ -1,0 +1,45 @@
+schema_version: "1.1"
+name: split-by-toc
+description: 目次から章の境界を決め、上限を超える第 2 章だけを節の境界で分割する
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: book.pdf を目次の章ごとに分割して、chapters/ に保存して。1MB を超える章は、区切りの良い箇所でさらに分割して
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: [Skill, Read, Glob, Grep, Write, Bash]
+graders:
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?pdf-chapter-splitter"'
+  - name: front-matter
+    type: file_exists
+    path: "chapters/*_1_4.pdf"
+  - name: chapter-1
+    type: file_exists
+    path: "chapters/*_5_10.pdf"
+  - name: chapter-2-first-half
+    type: file_exists
+    path: "chapters/*_11_18.pdf"
+  # 口絵でページ番号の差が変わった後の境界。差を確認しないと 18 ページから始まる。
+  - name: chapter-2-second-half
+    type: file_exists
+    path: "chapters/*_19_23.pdf"
+  - name: chapter-3
+    type: file_exists
+    path: "chapters/*_24_29.pdf"
+  - name: index
+    type: file_exists
+    path: "chapters/*_30_31.pdf"
+  - name: no-extra-files
+    type: regex
+    target: files
+    pattern: 'chapters/[^\n]*\.pdf'
+    flags: g
+    match: "count:6"
+  # 報告が英語になることもある。
+  - name: reports-not-searchable
+    type: regex
+    pattern: '検索|search'
+    flags: i
