@@ -1,0 +1,32 @@
+schema_version: "1.1"
+name: resplit
+description: 分割済みのフォルダを分割し直し、分割前の章ファイルを削除する
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: chapters/ は book.pdf を章ごとに分割したものです。1MB を超えるファイルがあるので、すべて 1MB 以下になるように分割し直して
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: [Skill, Read, Glob, Grep, Write, Bash]
+graders:
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?pdf-chapter-splitter"'
+  - name: chapter-2-first-half
+    type: file_exists
+    path: "chapters/*_11_18.pdf"
+  - name: chapter-2-second-half
+    type: file_exists
+    path: "chapters/*_19_23.pdf"
+  - name: no-extra-files
+    type: regex
+    target: files
+    pattern: 'chapters/[^\n]*\.pdf'
+    flags: g
+    match: "count:2"
+  # file_exists は実行前からあるファイルを見ないので、スクリプトの出力で削除を確かめる。
+  - name: presplit-file-deleted
+    type: regex
+    target: trace
+    pattern: '削除 \(分割前\) \| Chapter 2 Growing Vegetables_11_23\.pdf'

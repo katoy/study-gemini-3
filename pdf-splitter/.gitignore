@@ -2,3 +2,6 @@
 
 # 書籍の PDF と分割結果
 *.pdf
+
+# claude plugin eval の結果
+evals/results/

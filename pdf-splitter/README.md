@@ -12,6 +12,8 @@
 - [対象の PDF](#対象の-pdf)
 - [出力](#出力)
 - [開発](#開発)
+  - [テスト](#テスト)
+  - [Claude に分割させる評価](#claude-に分割させる評価)
 - [ライセンス](#ライセンス)
 
 ## できること
@@ -88,15 +90,40 @@ chapters/
 | --- | --- |
 | `skills/pdf-chapter-splitter/SKILL.md` | Claude への手順 |
 | `skills/pdf-chapter-splitter/scripts/split_by_plan.py` | 分割と検証を行うスクリプト |
-| `tests/` | スクリプトのテスト |
+| `tests/` | スクリプトと、評価用サンプル本のテスト |
+| `evals/` | Claude に分割させる評価 |
+
+### テスト
 
 テストと静的チェックには uv を使います。テストは実際の qpdf と poppler を呼び出します。
 
 ~~~bash
 uv run --python 3.15 --with pytest pytest tests/ -q
-uv run --with ruff ruff check skills/ tests/
-uv run --python 3.15 --with mypy mypy skills/pdf-chapter-splitter/scripts/
+uv run --with ruff ruff check skills/ tests/ evals/
+uv run --python 3.15 --with mypy mypy skills/pdf-chapter-splitter/scripts/ evals/
 ~~~
+
+### Claude に分割させる評価
+
+`claude plugin eval` で、Claude がスキルを使ってサンプル本を正しく分割できるかを採点します。Claude の利用枠または API の料金を消費するため、CI では実行しません。
+
+~~~bash
+PATH="$(brew --prefix)/bin:$PATH" claude plugin eval . --scaffold --allow-tools Bash Write --runs 1 --ablation none --no-publish --max-cost-usd 1
+~~~
+
+| ケース | 確かめること |
+| --- | --- |
+| `split-by-toc` | 目次から章の境界を決め、1 MB を超える第 2 章だけを節の境界で分割する |
+| `resplit` | 分割済みのフォルダを分割し直し、分割前の章ファイルを削除する |
+
+サンプル本は、実行のたびに `evals/make_book.py` が作る架空の園芸書です。31 ページすべてが画像で、途中にページ番号のない口絵があるため、目次のページ番号と物理ページの差が途中で 4 から 5 に変わります。
+
+- `PATH` の指定は、Homebrew の Python（`brew install python`）を使うためです。評価中は `HOME` が一時フォルダに変わり、asdf や uv の Python は動きません。
+- `--scaffold` はサンプル本を作るために必要です。
+- `--case split-by-toc` を付けると、1 つのケースだけを実行します。
+- `--max-cost-usd 1` は費用の上限です。2 ケースを 1 回ずつ実行すると約 0.7 ドルかかります。上限は各ケースの開始前に確認するので、実行中のケースの分だけ超えることがあります。
+- `--runs 3` にすると、結果のばらつきを確認できます。約 2 ドルかかるので、上限も上げてください。
+- `--no-publish` を外すと、レポートが claude.ai にも公開されます。結果は `evals/results/` に保存されます。
 
 ## ライセンス
 
