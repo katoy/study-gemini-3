@@ -80,6 +80,21 @@ $pdf-ocr /path/to/book.pdf を検索できるようにして
 
 ---
 
+## 🧹 キャッシュやログの削除
+
+リポジトリ全体のキャッシュ、ログ、テスト実行の成果物は、`scripts/purge.sh` でまとめて削除できます。
+```bash
+scripts/purge.sh        # 対象とサイズを表示する（削除はしない）
+scripts/purge.sh --yes  # 実際に削除する
+```
+
+- **削除するもの**: `__pycache__`、`.pytest_cache`、`.mypy_cache`、`.ruff_cache`、`.cache`、`*.log`、カバレッジやテストのレポート、`.DS_Store` など。
+- **削除しないもの**: git で追跡中のファイル、`.venv` と `node_modules`、キャプチャした PDF やダウンロードした番組。
+
+削除したものは元に戻せません。先に引数なしで実行し、対象を確かめてください。
+
+---
+
 ## 📂 リポジトリ構成
 
 ```text
@@ -98,6 +113,7 @@ $pdf-ocr /path/to/book.pdf を検索できるようにして
 │   ├── skills/
 │   ├── plugin.json
 │   └── README.md
+├── scripts/                 # リポジトリ全体の補助スクリプト（purge.sh など）
 └── memo/                    # 関連メモ・資料
 ```
 
