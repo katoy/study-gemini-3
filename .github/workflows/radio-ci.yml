@@ -7,12 +7,14 @@ on:
       - "radio/**"
       - ".github/workflows/radio-ci.yml"
       - ".gitignore"
+      - "README.md"
       - "scripts/**"
   pull_request:
     paths:
       - "radio/**"
       - ".github/workflows/radio-ci.yml"
       - ".gitignore"
+      - "README.md"
       - "scripts/**"
 
 defaults:
