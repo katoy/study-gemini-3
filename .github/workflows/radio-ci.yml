@@ -1,14 +1,19 @@
 name: radio CI
 
+# .gitignore と scripts/ だけの変更でも、main の必須チェックが動くようにする。
 on:
   push:
     paths:
       - "radio/**"
       - ".github/workflows/radio-ci.yml"
+      - ".gitignore"
+      - "scripts/**"
   pull_request:
     paths:
       - "radio/**"
       - ".github/workflows/radio-ci.yml"
+      - ".gitignore"
+      - "scripts/**"
 
 defaults:
   run:
