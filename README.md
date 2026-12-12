@@ -19,8 +19,8 @@
 - **主な機能**: 自動 Chrome 起動、リモートデバッグ接続、レンダリング安定待機。
 
 ### 3. [PDF Splitter](./pdf-splitter/)
-**書籍の PDF を扱う Claude Code スキル集**です。Gemini CLI と Codex でも使えます。
-- **`pdf-chapter-splitter`**: Claude が目次と章の扉を画像で読み、章ごとに分割します。サイズ上限を超える章は節の境界でさらに分割します。
+**書籍の PDF を扱うスキル集**です。Claude Code、Gemini CLI、Codex で使えます。
+- **`pdf-chapter-splitter`**: AI が目次と章の扉を画像で読み、章ごとに分割します。サイズ上限を超える章は節の境界でさらに分割します。
 - **`pdf-ocr`**: 画像だけの PDF を NDLOCR-Lite で OCR し、文字を検索できるようにします。
 
 ---
@@ -61,10 +61,19 @@ python main.py --launch-chrome
 ```
 
 ### PDF Splitter を使用する場合
-[スキルを登録](./pdf-splitter/README.md#準備)してから、Claude Code で依頼します。
+[スキルを登録](./pdf-splitter/README.md#準備)してから、使うツールで依頼します。
 ```text
+# Claude Code
 /pdf-chapter-splitter /path/to/book.pdf を 20MB 以下で章ごとに分割して
 /pdf-ocr /path/to/book.pdf を検索できるようにして
+
+# Gemini CLI
+pdf-chapter-splitter スキルで /path/to/book.pdf を 20MB 以下で章ごとに分割して
+pdf-ocr スキルで /path/to/book.pdf を検索できるようにして
+
+# Codex
+$pdf-chapter-splitter /path/to/book.pdf を 20MB 以下で章ごとに分割して
+$pdf-ocr /path/to/book.pdf を検索できるようにして
 ```
 
 詳細は各ツールのディレクトリ内の `README.md` をご覧ください。
