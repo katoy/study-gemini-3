@@ -67,7 +67,7 @@ def test_build_ocr_command(ndlocr_dir, tmp_path, monkeypatch):
         pdf_utils.build_ocr_command("ndlocr", in_pdf, out_pdf, "jpn", work)
 
 
-def test_run_ocr_skip_existing(tmp_path):
+def test_run_ocr_skip_existing(ndlocr_dir, tmp_path):
     in_pdf = tmp_path / "in.pdf"
     in_pdf.write_bytes(b"source")
     out_pdf = tmp_path / "out.pdf"

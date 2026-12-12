@@ -12,7 +12,6 @@ PDF 分割スクリプト
 
 import argparse
 import math
-import os
 import re
 import shutil
 import sys
@@ -75,11 +74,11 @@ def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
 
         if file_size_mb <= MAX_SIZE_MB:
             # 20MB 以下なのでコピーするだけ
-            output_path = os.path.join(output_dir, base_filename)
+            output_path = output_dir_path / base_filename
             shutil.copy2(pdf_path, output_path)
-            _remove_obsolete_outputs(output_dir_path, base_filename, [Path(output_path)], Path(pdf_path))
+            _remove_obsolete_outputs(output_dir_path, base_filename, [output_path], Path(pdf_path))
             print(f"✓ コピー: {base_filename} ({file_size_mb:.2f} MB)")
-            return [output_path]
+            return [str(output_path)]
 
         # 分割処理
         print(f"📄 分割中: {base_filename}")
@@ -90,7 +89,7 @@ def split_pdf(pdf_path: str, output_dir: str, base_filename: str) -> list[str]:
         reader = PdfReader(pdf_path)
         pages_per_part = max(1, math.ceil(page_count / num_parts))
 
-        output_files = []
+        output_files: list[Path] = []
         with tempfile.TemporaryDirectory(prefix=".split-", dir=output_dir_path) as temp_dir:
             staged = []
             for part_num in range(num_parts):
