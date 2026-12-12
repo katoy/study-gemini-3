@@ -36,7 +36,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.15"
-      - run: uv run --python 3.15 --with mypy mypy skills/pdf-chapter-splitter/scripts/ evals/
+      - run: uv run --python 3.15 --with mypy --with pypdf==6.4.0 mypy skills/pdf-chapter-splitter/scripts/ skills/pdf-ocr/scripts/ evals/
 
   test:
     # main のブランチ保護が必須とする "Tests" チェック
@@ -48,4 +48,4 @@ jobs:
         with:
           python-version: "3.15"
       - run: sudo apt-get update && sudo apt-get install -y qpdf poppler-utils
-      - run: uv run --python 3.15 --with pytest pytest tests/ -v
+      - run: uv run --python 3.15 --with pytest --with pypdf==6.4.0 pytest tests/ -v
