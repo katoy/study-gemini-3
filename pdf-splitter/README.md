@@ -1,6 +1,6 @@
 # PDF Splitter
 
-書籍の PDF を扱う Claude Code スキル集です。
+書籍の PDF を扱う Claude Code スキル集です。Gemini CLI と Codex でも使えます。
 
 | スキル | できること |
 | --- | --- |
@@ -15,6 +15,7 @@
   - [章ごとに分割する](#章ごとに分割する)
   - [分割し直す](#分割し直す)
   - [OCR する](#ocr-する)
+  - [Gemini CLI と Codex で使う](#gemini-cli-と-codex-で使う)
 - [分割の対象](#分割の対象)
 - [分割の出力](#分割の出力)
 - [開発](#開発)
@@ -64,7 +65,14 @@
    ln -s "$PWD/skills/pdf-chapter-splitter" "$PWD/skills/pdf-ocr" ~/.claude/skills/
    ~~~
 
-3. Claude Code を起動し直します。
+   Gemini CLI と Codex は、どちらも `~/.agents/skills` を見ます。
+
+   ~~~bash
+   mkdir -p ~/.agents/skills
+   ln -s "$PWD/skills/pdf-chapter-splitter" "$PWD/skills/pdf-ocr" ~/.agents/skills/
+   ~~~
+
+3. 使うツールを起動し直します。
 
 ## 使い方
 
@@ -103,6 +111,25 @@ uv run skills/pdf-ocr/scripts/ocr_pdf.py /path/to/book.pdf
 ~~~
 
 章ごとに分割したファイルも検索したい場合は、先に OCR し、できた `book_ocr.pdf` を分割します。
+
+### Gemini CLI と Codex で使う
+
+頼み方は Claude Code と同じですが、スキルの指定と実行の許可が異なります。
+
+| ツール | スキルの指定 | 実行の許可 |
+| --- | --- | --- |
+| Gemini CLI | 「pdf-ocr スキルで」のように、名前を文中に書く | スキルを使う前の確認で承認する |
+| Codex | `$pdf-ocr` のように、先頭に `$` を付ける | `pdf-ocr` の実行時に、制限された環境の外で動かすことを承認する |
+
+Codex の標準の環境では、`uv` がキャッシュへの書き込みと通信をできないため、承認しないと `pdf-ocr` は止まります。毎回の承認を省く場合は、`~/.codex/config.toml` に次の設定を加えます。OCR 以外のコマンドにも通信を許すことになるので、注意してください。
+
+~~~toml
+[sandbox_workspace_write]
+writable_roots = ["/Users/<ユーザー名>/.cache/uv"]  # uv cache dir で表示される場所
+network_access = true
+~~~
+
+Gemini CLI 0.72.0 と Codex 0.177.1 がスキルを見つけることと、Codex の制限された環境でスクリプトが動くことを確かめました。モデルに頼んで最後まで処理させる確認は、どちらでも行っていません。
 
 ## 分割の対象
 

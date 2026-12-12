@@ -19,7 +19,7 @@
 - **主な機能**: 自動 Chrome 起動、リモートデバッグ接続、レンダリング安定待機。
 
 ### 3. [PDF Splitter](./pdf-splitter/)
-**書籍の PDF を扱う Claude Code スキル集**です。
+**書籍の PDF を扱う Claude Code スキル集**です。Gemini CLI と Codex でも使えます。
 - **`pdf-chapter-splitter`**: Claude が目次と章の扉を画像で読み、章ごとに分割します。サイズ上限を超える章は節の境界でさらに分割します。
 - **`pdf-ocr`**: 画像だけの PDF を NDLOCR-Lite で OCR し、文字を検索できるようにします。
 
