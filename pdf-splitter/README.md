@@ -12,6 +12,7 @@
 - [対象の PDF](#対象の-pdf)
 - [出力](#出力)
 - [開発](#開発)
+- [ライセンス](#ライセンス)
 
 ## できること
 
@@ -96,3 +97,7 @@ uv run --python 3.15 --with pytest pytest skills/ -q
 uv run --with ruff ruff check skills/
 uv run --python 3.15 --with mypy mypy skills/pdf-chapter-splitter/scripts/
 ~~~
+
+## ライセンス
+
+[MIT License](LICENSE)
