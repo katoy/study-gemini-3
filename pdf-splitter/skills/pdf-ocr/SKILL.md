@@ -16,7 +16,7 @@ OCRmyPDF で、ページの見た目を変えずに文字の層を加える。�
 1. **文字の有無を調べる。** 文字が 10 字未満のページを一覧にする。
 
    ```bash
-   pdftotext in.pdf - | awk 'BEGIN{RS="\f"} {gsub(/[ \t\n]/,""); if (length($0)<10) printf "%s ", NR} END{print "/ 全", NR}'
+   pdftotext in.pdf - | awk 'BEGIN{RS="\f"} {gsub(/[ \t\n]/,""); if (length()<10) printf "%s ", NR} END{print "/ 全", NR}'
    ```
 
    該当するページがなければ OCR は不要なので、そう伝えて終わる。
@@ -38,7 +38,7 @@ OCRmyPDF で、ページの見た目を変えずに文字の層を加える。�
    - `--mode skip`: すでに文字があるページはそのまま残す
    - `--output-type pdf`: PDF/A への変換で画像が再圧縮されるのを防ぐ
    - 目安は 100 ページで約 10 秒。数百ページを超える本はバックグラウンドで実行する
-4. **検証する。** 手順 1 のコマンドを `in_ocr.pdf` に実行して文字が取れなかったページを調べ、次のコマンドで破損、ページ数、見た目を確かめる。
+4. **検証する。** 手順 1 のコマンドを `in_ocr.pdf` に実行して文字が取れなかったページを調べ、次のコマンドで破損、ページ数、見た目を確かめる。サイズの上限があれば、それも確かめる。
 
    ```bash
    qpdf --check in_ocr.pdf && qpdf --show-npages in.pdf && qpdf --show-npages in_ocr.pdf
@@ -62,6 +62,7 @@ OCR の結果には誤りが残る。96 ppi の Kindle のキャプチャを 1 �
 | 症状 | 対処 |
 |---|---|
 | `PriorOcrFoundError`（終了コード 6） | `--mode skip` を付ける |
+| 文字の層が加わってサイズの上限を超えた | `qpdf --recompress-flate --compression-level=9 --object-streams=generate in_ocr.pdf small.pdf` で画質を落とさずに圧縮し直し、手順 4 で確かめる。それでも超えるなら分割する |
 | 既存の文字が文字化けしている | ユーザーに確認してから `--mode redo` で文字の層を作り直す |
 | 言語データがないというエラー | `tesseract --list-langs` で確かめ、`brew install tesseract-lang` を案内する |
 | 結果がほとんど読めない | 縦書きに `jpn+eng` を使っていないか確かめる |
