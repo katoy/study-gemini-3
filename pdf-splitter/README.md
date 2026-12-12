@@ -32,7 +32,7 @@
 
 `pdf-ocr`:
 
-- OCRmyPDF で、ページの見た目を変えずに文字の層を加えます。日本語の横書きと縦書き、英語に対応します。
+- ページの見た目を変えずに文字の層を加えます。[NDLOCR-Lite](https://github.com/ndl-lab/ndlocr-lite) を使い、日本語の横書きと縦書きに対応します。
 - 文字が取れなかったページと、誤認識の例を報告します。
 
 どちらも元の PDF は変更しません。
@@ -43,7 +43,14 @@
 
    ~~~bash
    brew install python qpdf poppler imagemagick
-   brew install ocrmypdf tesseract-lang  # pdf-ocr を使う場合
+   brew install uv  # pdf-ocr を使う場合
+   ~~~
+
+   `pdf-ocr` を使う場合は、NDLOCR-Lite も取得し、場所を環境変数で指定します。必要な Python とライブラリは、初回の実行時に `uv` が用意します。
+
+   ~~~bash
+   git clone --depth 1 --branch 1.3.1 https://github.com/ndl-lab/ndlocr-lite.git ~/tools/ndlocr-lite
+   echo 'export NDLOCR_LITE_DIR="$HOME/tools/ndlocr-lite"' >> ~/.zshrc
    ~~~
 
 2. リポジトリを取得し、スキルを個人用スキルのフォルダにリンクします。
@@ -85,7 +92,7 @@ Claude Code に日本語で頼みます。先頭に `/pdf-chapter-splitter` や 
 /pdf-ocr /path/to/book.pdf を検索できるようにして
 ~~~
 
-元の PDF と同じフォルダに `book_ocr.pdf` を作ります。OCR の結果には誤りが残り、誤認識された語は検索しても見つかりません。96 ppi の Kindle のキャプチャを 1 ページずつ測ると、本文の文字の誤りは横書きで約 1 割、縦書きで約 2 割でした。縦書きでは、ふりがなのある行が丸ごと抜けることもあります。
+元の PDF と同じフォルダに `book_ocr.pdf` を作ります。OCR の結果には誤りが残り、誤認識された語は検索しても見つかりません。96 ppi の Kindle のキャプチャを 1 ページずつ測ると、本文の文字の誤りは日本語の横書きで 3.7%、縦書きで 0.3% でした。英語だけの本では、誤りが増えます。
 
 章ごとに分割したファイルも検索したい場合は、先に OCR し、できた `book_ocr.pdf` を分割します。
 
@@ -118,7 +125,7 @@ chapters/
 | `skills/pdf-chapter-splitter/scripts/split_by_plan.py` | 分割と検証を行うスクリプト |
 | `skills/pdf-ocr/SKILL.md` | OCR の手順（Claude 向け） |
 | `tests/` | スクリプトと、評価用サンプル本のテスト |
-| `evals/` | Claude に分割や OCR をさせる評価 |
+| `evals/` | Claude に分割させる評価 |
 
 ### テスト
 
@@ -132,7 +139,7 @@ uv run --python 3.15 --with mypy mypy skills/pdf-chapter-splitter/scripts/ evals
 
 ### Claude による評価
 
-`claude plugin eval` で、Claude がスキルを使ってサンプル本を正しく処理できるかを採点します。2 ケースを 1 回ずつ実行して約 0.7 ドルかかるため、CI では実行しません。
+`claude plugin eval` で、Claude が `pdf-chapter-splitter` を使ってサンプル本を正しく分割できるかを採点します。`pdf-ocr` は、評価用の隔離された環境から NDLOCR-Lite を読めないため、対象外です。2 ケースを 1 回ずつ実行して約 0.7 ドルかかるため、CI では実行しません。
 
 ~~~bash
 PATH="$(brew --prefix)/bin:$PATH" claude plugin eval . \
@@ -145,7 +152,6 @@ PATH="$(brew --prefix)/bin:$PATH" claude plugin eval . \
 | --- | --- |
 | `split-by-toc` | 目次から章の境界を決め、1 MB を超える第 2 章だけを節の境界で分割する |
 | `resplit` | 分割済みのフォルダを分割し直し、分割前の章ファイルを削除する |
-| `ocr` | 画像だけの PDF に文字の層を加え、元の PDF を残す |
 
 サンプル本は、実行のたびに `evals/make_book.py` が作る架空の 31 ページの本です。目次のページ番号と PDF の物理ページの差が途中で変わるため、章の扉を画像で確かめないと正しく分割できません。
 
