@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -121,6 +122,25 @@ def verify(src: Path, part: Path, start: int, end: int, limit: int | None) -> li
     return problems
 
 
+def delete_presplit_files(src: Path, out_dir: Path, starts: list[int]) -> None:
+    """さらに細かく分割したページ範囲の、分割前のファイルを out_dir から削除する。
+
+    src 自身と、src の該当ページと内容が一致しないファイルは残す。
+    """
+    for path in sorted(out_dir.glob("*.pdf")):
+        match = re.fullmatch(r".+_(\d+)_(\d+)\.pdf", path.name)
+        if match is None or path.samefile(src):
+            continue
+        start, end = int(match[1]), int(match[2])
+        if not any(start < s <= end for s in starts):
+            continue
+        if verify(src, path, start, end, None):
+            print(f"残した (元の PDF の {start}-{end} ページと一致しない) | {path.name}")
+        else:
+            path.unlink()
+            print(f"削除 (分割前) | {path.name}")
+
+
 def main(argv: list[str] | None = None) -> int:
     """コマンドラインから分割を実行し、終了コードを返す。"""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -128,11 +148,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("plan", type=Path, help="章の計画 (JSON)")
     parser.add_argument("out_dir", type=Path, help="出力先 (新規または空のフォルダ)")
     parser.add_argument("--limit-mb", type=float, help="1 ファイルの上限 (1 MB = 1,000,000 バイト)")
+    parser.add_argument(
+        "--resplit", action="store_true", help="分割済みの出力先で分割し直し、検証後に分割前のファイルを削除する"
+    )
     args = parser.parse_args(argv)
     limit = None if args.limit_mb is None else int(args.limit_mb * BYTES_PER_MB)
 
     try:
-        if args.out_dir.exists() and any(args.out_dir.iterdir()):
+        if not args.resplit and args.out_dir.exists() and any(args.out_dir.iterdir()):
             raise PlanError(f"出力先が空ではありません: {args.out_dir}")
         total = count_pages(args.pdf)
         chapters = load_chapters(args.plan, total)
@@ -143,10 +166,13 @@ def main(argv: list[str] | None = None) -> int:
         failed = False
         for name, start, end in parts:
             dest = args.out_dir / f"{name.translate(UNSAFE_CHARS)}_{start}_{end}.pdf"
-            size = extract(args.pdf, start, end, dest)
+            # --resplit では、分け方が変わらない章のファイルが既にある。上書きせず検証だけする。
+            size = dest.stat().st_size if dest.exists() else extract(args.pdf, start, end, dest)
             problems = verify(args.pdf, dest, start, end, limit)
             failed = failed or bool(problems)
             print(f"{'NG: ' + ', '.join(problems) if problems else 'OK'} | {size / BYTES_PER_MB:.1f} MB | {dest.name}")
+        if args.resplit and not failed:
+            delete_presplit_files(args.pdf, args.out_dir, [start for _, start, _ in parts])
     except PlanError as error:
         print(f"エラー: {error}", file=sys.stderr)
         return 1

@@ -96,6 +96,49 @@ def test_main_refuses_non_empty_output(pdf: Path, tmp_path: Path) -> None:
     assert names(out) == {"keep.txt"}
 
 
+def resplit_args(src: Path, tmp_path: Path) -> list[str]:
+    """3-10 ページの章を 2 つに分け直す引数を返す。"""
+    plan = write_plan(tmp_path, [{"name": "前付", "start": 1}, {"name": "章", "start": 3, "sections": [7]}])
+    limit_mb = src.stat().st_size * 0.6 / sbp.BYTES_PER_MB
+    return [str(src), str(plan), str(tmp_path / "out"), "--limit-mb", str(limit_mb), "--resplit"]
+
+
+def test_main_resplit_deletes_presplit_file(pdf: Path, tmp_path: Path) -> None:
+    """分割し直した章の分割前のファイルだけを削除する。"""
+    args = resplit_args(pdf, tmp_path)
+    assert sbp.main(args[:3]) == 0
+    assert names(tmp_path / "out") == {"前付_1_2.pdf", "章_3_10.pdf"}
+    assert sbp.main(args) == 0
+    assert names(tmp_path / "out") == {"前付_1_2.pdf", "章_3_6.pdf", "章_7_10.pdf"}
+
+
+def test_main_resplit_keeps_presplit_file_when_verification_fails(
+    pdf: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """新しいファイルの検証に失敗したら、分割前のファイルを残す。"""
+    args = resplit_args(pdf, tmp_path)
+    assert sbp.main(args[:3]) == 0
+    monkeypatch.setattr(sbp, "verify", lambda *_: ["テキストが不一致"])
+    assert sbp.main(args) == 1
+    assert "章_3_10.pdf" in names(tmp_path / "out")
+
+
+def test_main_resplit_keeps_source_and_unrelated_files(
+    pdf: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """元の PDF、内容の異なる PDF、ほかのファイルは削除しない。"""
+    out = tmp_path / "out"
+    out.mkdir()
+    source = out / "book_1_10.pdf"
+    source.write_bytes(pdf.read_bytes())
+    sbp.extract(pdf, 1, 8, out / "別の本_3_10.pdf")
+    (out / "memo.txt").write_text("x")
+    assert sbp.main(resplit_args(source, tmp_path)) == 0
+    kept = {"book_1_10.pdf", "別の本_3_10.pdf", "memo.txt"}
+    assert names(out) == kept | {"前付_1_2.pdf", "章_3_6.pdf", "章_7_10.pdf"}
+    assert "別の本_3_10.pdf" in capsys.readouterr().out
+
+
 def test_main_returns_error_when_verification_fails(
     pdf: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
