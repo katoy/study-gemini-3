@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).parent.parent / "skills/pdf-chapter-splitter/scripts"))
 import split_by_plan as sbp
 
 PAGE_BYTES = 100_000

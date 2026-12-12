@@ -88,13 +88,13 @@ chapters/
 | --- | --- |
 | `skills/pdf-chapter-splitter/SKILL.md` | Claude への手順 |
 | `skills/pdf-chapter-splitter/scripts/split_by_plan.py` | 分割と検証を行うスクリプト |
-| `skills/pdf-chapter-splitter/tests/` | スクリプトのテスト |
+| `tests/` | スクリプトのテスト |
 
 テストと静的チェックには uv を使います。テストは実際の qpdf と poppler を呼び出します。
 
 ~~~bash
-uv run --python 3.15 --with pytest pytest skills/ -q
-uv run --with ruff ruff check skills/
+uv run --python 3.15 --with pytest pytest tests/ -q
+uv run --with ruff ruff check skills/ tests/
 uv run --python 3.15 --with mypy mypy skills/pdf-chapter-splitter/scripts/
 ~~~
 
