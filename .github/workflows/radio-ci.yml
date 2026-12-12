@@ -1,6 +1,6 @@
 name: radio CI
 
-# .gitignore と scripts/ だけの変更でも、main の必須チェックが動くようにする。
+# .gitignore、ルートの README.md、scripts/ だけの変更でも、main の必須チェックが動くようにする。
 on:
   push:
     paths:
