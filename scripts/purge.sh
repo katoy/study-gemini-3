@@ -29,9 +29,9 @@ cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 find_candidates() {
   find . \( -name .git -o -name .venv -o -name node_modules \) -prune -o \( \
     -type d \( \
-      -name __pycache__ -o -name .pytest_cache -o -name .mypy_cache -o -name .ruff_cache -o -name .vite \
+      -name __pycache__ -o -name .pytest_cache -o -name .mypy_cache -o -name .ruff_cache -o -name .vite -o -name .cache \
       -o -name htmlcov -o -name coverage -o -name test-results -o -name playwright-report \
-      -o -path ./paper_to_pdf/tests/reports \
+      -o -path ./paper_to_pdf/tests/reports -o -path ./pdf-splitter/evals/results \
     \) -o -type f \( \
       -name '*.log' -o -name .coverage -o -name '.coverage.*' -o -name .eslintcache -o -name .DS_Store \
     \) \
