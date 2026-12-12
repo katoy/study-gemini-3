@@ -1,37 +1,4 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-.pytest_cache/
-.venv/
-venv/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
+# Python のキャッシュやエディタの設定などは、リポジトリのルートの .gitignore で除外している
 
-# OS / Editor
-.DS_Store
-.AppleDouble
-.LSOverride
-Icon?
-Thumbs.db
-.vscode/
-.idea/
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.swp
-*~
-
-# Project-specific output dirs (Local PDFs and split outputs)
-output/
-split_output/
-data/
+# 書籍の PDF と分割結果
 *.pdf
-
-# OCR ベンチの出力（書籍本文を含むため処理時間だけを追跡する）
-bench/results*/*/*.xml
-bench/results*/*/*.json
-!bench/results*/*/timings.json
