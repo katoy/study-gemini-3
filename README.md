@@ -19,9 +19,9 @@
 - **主な機能**: 自動 Chrome 起動、リモートデバッグ接続、レンダリング安定待機。
 
 ### 3. [PDF Splitter](./pdf-splitter/)
-**書籍の PDF を目次の章ごとに分割する Claude Code スキル** (`pdf-chapter-splitter`) です。
-- **特徴**: Claude が目次と章の扉を画像で読み、章の境界を決めます。
-- **主な機能**: 章単位の分割、サイズ上限を超える章の節単位での再分割、分割結果の検証。
+**書籍の PDF を扱う Claude Code スキル集**です。
+- **`pdf-chapter-splitter`**: Claude が目次と章の扉を画像で読み、章ごとに分割します。サイズ上限を超える章は節の境界でさらに分割します。
+- **`pdf-ocr`**: 画像だけの PDF を OCRmyPDF で OCR し、文字を検索できるようにします。
 
 ---
 
@@ -64,6 +64,7 @@ python main.py --launch-chrome
 [スキルを登録](./pdf-splitter/README.md#準備)してから、Claude Code で依頼します。
 ```text
 /pdf-chapter-splitter /path/to/book.pdf を 20MB 以下で章ごとに分割して
+/pdf-ocr /path/to/book.pdf を検索できるようにして
 ```
 
 詳細は各ツールのディレクトリ内の `README.md` をご覧ください。
@@ -84,7 +85,7 @@ python main.py --launch-chrome
 │   ├── main.py
 │   ├── setup.sh
 │   └── README.md
-├── pdf-splitter/            # PDF を章ごとに分割するスキル
+├── pdf-splitter/            # PDF の章分割と OCR のスキル
 │   ├── skills/
 │   ├── plugin.json
 │   └── README.md

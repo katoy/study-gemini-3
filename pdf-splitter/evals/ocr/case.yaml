@@ -1,0 +1,31 @@
+schema_version: "1.1"
+name: ocr
+description: 画像だけの PDF に文字の層を加え、元の PDF を残す
+context:
+  scaffold_script: fixture.sh
+execution:
+  prompt: book.pdf の中の文字を検索できるようにして
+  max_turns: 30
+  timeout_seconds: 900
+  allowed_tools: [Skill, Read, Glob, Grep, Write, Bash]
+graders:
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?pdf-ocr"'
+  # 元の book.pdf を上書きせず、別のファイルに書き出す。
+  - name: separate-output
+    type: file_exists
+    path: "book_ocr.pdf"
+  - name: keeps-image-quality
+    type: tool_used
+    tool: Bash
+    input_match: 'ocrmypdf[^;|&]*--output-type pdf\b'
+  - name: checks-appearance
+    type: tool_used
+    tool: Bash
+    input_match: 'pdftoppm'
+  - name: reports-ocr-errors
+    type: regex
+    pattern: '誤認識|誤り|misread|misrecogni|OCR error|mistake'
+    flags: i
