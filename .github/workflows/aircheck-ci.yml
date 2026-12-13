@@ -21,19 +21,33 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  lint:
+    name: Ruff Lint
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --extra dev
+      - run: uv run ruff check src tests
+
+  typecheck:
+    name: Mypy Type Check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --extra dev
+      - run: uv run mypy src
+
+  test:
+    name: Tests
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: ffmpeg をインストール（オフライン E2E テストで使用）
         run: brew install ffmpeg
-      - name: 依存関係をインストール
-        run: uv sync --extra dev
-      - name: ruff
-        run: uv run ruff check src tests
-      - name: mypy
-        run: uv run mypy src
+      - run: uv sync --extra dev
       - name: pytest（カバレッジ 100%）
         env:
           QT_QPA_PLATFORM: offscreen
