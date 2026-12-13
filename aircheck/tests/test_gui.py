@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import httpx
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QPixmap
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QMessageBox, QPushButton
 
 from aircheck.core.config import AppSettings, ConfigStore
 from aircheck.core.models import (
@@ -1024,5 +1024,90 @@ def test_settings_ui_scale_persists_and_applies_immediately(tmp_path: Path):
     assert AppSettings(ui_scale=9.9).ui_scale == 2.0
     assert AppSettings(ui_scale=0.1).ui_scale == 0.75
     assert AppSettings(ui_scale="bad").ui_scale == 1.0  # type: ignore[arg-type]
+
+
+def test_settings_tab_set_ui_scale_fits_label_and_button_text(tmp_path: Path):
+    # 表示倍率 175% でも設定タブの固定幅ラベル・ボタンの文字が見切れず、100% に戻すと基準幅へ戻る
+    QApplication.instance() or QApplication([])
+    store = ConfigStore(config_dir=tmp_path)
+    store.save_settings(AppSettings(save_dir=str(tmp_path / "rec"), ui_scale=1.75))
+
+    win = MainWindow(config_store=store, auto_load=False)
+    try:
+        tab = win.settings_tab
+        widgets = [*tab.findChildren(QLabel), *tab.findChildren(QPushButton)]
+        fixed = [w for w in widgets if 0 < w.minimumWidth() == w.maximumWidth()]
+        assert len(fixed) >= 10
+        for w in fixed:
+            w.ensurePolished()
+            assert w.fontMetrics().horizontalAdvance(w.text()) <= w.maximumWidth(), w.text()
+
+        # チェックボックスの字下げは「Drive フォルダ」ラベルの右端に揃う
+        assert tab._keep_row.contentsMargins().left() == 16 + int(round(96 * 1.75)) + 8
+
+        idx_100 = tab.ui_scale_combo.findData(1.0)
+        tab.ui_scale_combo.setCurrentIndex(idx_100)
+        assert tab.reset_dir_btn.maximumWidth() == 84
+        assert tab.premium_check_btn.maximumWidth() == 112
+        assert tab._keep_row.contentsMargins().left() == 120
+
+        # 100% 未満ではボタンの左右余白が足りなくなるため基準幅より縮めない
+        tab.set_ui_scale(0.75)
+        assert tab.reset_dir_btn.maximumWidth() == 84
+    finally:
+        win.close()
+
+
+def test_settings_tab_set_ui_scale_scales_status_path_bar_and_edits():
+    # 接続状態ラベルの文字・パスバー・固定幅入力欄も表示倍率に追従する
+    from aircheck.gui.tabs.settings_tab import SettingsTab
+
+    QApplication.instance() or QApplication([])
+    tab = SettingsTab(AppSettings(), gdrive_connected=True)
+    assert "font-size: 12px;" in tab.gdrive_status_label.styleSheet()
+    assert tab.email_edit.maximumWidth() == 200
+
+    tab.set_ui_scale(1.75)
+    assert "font-size: 21px;" in tab.gdrive_status_label.styleSheet()
+    assert tab.gdrive_folder_edit.maximumWidth() == 315
+    assert tab.email_edit.maximumWidth() == 350
+    assert tab.password_edit.maximumWidth() == 350
+    assert tab.path_bar.maximumHeight() == 42
+
+    # 倍率変更後に接続状態が変わっても文字サイズは倍率を保つ
+    tab.set_gdrive_connected(False)
+    assert tab.gdrive_status_label.text() == "未接続"
+    assert "font-size: 21px;" in tab.gdrive_status_label.styleSheet()
+
+
+def test_mac_path_bar_set_ui_scale_rebuilds_segments():
+    # パスバーは倍率に合わせて高さ・文字・アイコンを作り直し、パスは保持する
+    QApplication.instance() or QApplication([])
+    bar = MacPathBar("/Users/demo")
+    bar.set_ui_scale(1.75)
+    assert bar.path() == "/Users/demo"
+    assert bar.maximumHeight() == 42
+
+    # イベントループ開始前でも、レイアウトから外した旧部品は描画されないよう非表示になっている
+    old_parts = [w for w in bar._container.findChildren(QLabel) if bar._layout.indexOf(w) == -1]
+    assert old_parts
+    assert all(w.isHidden() for w in old_parts)
+
+    # 作り直しで deleteLater された旧部品を破棄してから検査する
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    labels = bar._container.findChildren(QLabel)
+    texts = [w for w in labels if w.text() == "demo"]
+    arrows = [w for w in labels if w.text() == "▸"]
+    icons = [w for w in labels if not w.pixmap().isNull()]
+    assert texts and "font-size: 23px;" in texts[-1].styleSheet()
+    assert arrows and "font-size: 19px;" in arrows[-1].styleSheet()
+    # QIcon は要求サイズ以下で最も近い既存サイズを返すため範囲で検査する
+    assert icons and 14 < icons[-1].pixmap().width() <= 25
+
+    # 倍率を戻すと新しい部品は基準サイズで作られる
+    bar.set_ui_scale(1.0)
+    assert bar.maximumHeight() == 24
+    bar.set_path("/tmp")
+    assert bar.path() == "/tmp"
 
 

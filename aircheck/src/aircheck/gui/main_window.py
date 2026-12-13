@@ -645,6 +645,7 @@ class MainWindow(QMainWindow):
         if isinstance(app, QApplication):
             apply_app_style(app, scale)
         self.detail_tab.set_ui_scale(scale)
+        self.settings_tab.set_ui_scale(scale)
         if resize_window:
             target_w = int(round(800 * scale))
             target_h = int(round(600 * scale))
