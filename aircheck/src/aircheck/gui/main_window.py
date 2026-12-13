@@ -17,9 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from aircheck import APP_DISPLAY_NAME, __version__
-from aircheck.core.catalog import probe_audio_duration, update_local_catalog
 from aircheck.core.config import AppSettings, ConfigStore
-from aircheck.core.filename import build_recording_path, station_subfolder_rel
+from aircheck.core.filename import build_recording_path
 from aircheck.core.models import (
     AreaInfo,
     OnDemandEpisode,
@@ -44,6 +43,7 @@ from aircheck.media.recorder import RadioRecorder
 from aircheck.services.gdrive import GoogleDriveClient
 from aircheck.services.radiko import RadikoClient
 from aircheck.services.radiru import NHK_BRAND_LOGO, NHK_GOGAKU_LOGO, RadiruClient
+from aircheck.services.recording_output import postprocess_recording
 
 logger = logging.getLogger(__name__)
 
@@ -326,6 +326,10 @@ class MainWindow(QMainWindow):
         self._open_station_detail(_make_ondemand_stations()[0])
 
     def _open_station_detail(self, station: Station) -> None:
+        # 画面種別をまたぐ古い応答もすべて無効化する。
+        self._programs_req_id += 1
+        self._ondemand_series_req_id += 1
+        self._ondemand_ep_req_id += 1
         if station.service in (ServiceType.RADIRU_ONDEMAND, ServiceType.RADIRU_GOGAKU):
             self._load_ondemand_series(
                 station=station,
@@ -521,10 +525,10 @@ class MainWindow(QMainWindow):
 
             post_upload = _do_gdrive_upload
         else:
-            save_root = self.settings.save_path
-
-            def _do_local_catalog(_path: Path) -> None:
-                update_local_catalog(save_root)
+            def _do_local_catalog(path: Path) -> None:
+                postprocess_recording(
+                    path, station_name=station_name, settings=self.settings, store=self.store
+                )
 
             on_recorded = _do_local_catalog
 
@@ -542,6 +546,7 @@ class MainWindow(QMainWindow):
                 on_progress=_forward_progress,
                 post_upload=post_upload,
                 on_recorded=on_recorded,
+                auto_rename=True,
             )
         except Exception as exc:
             logger.exception("録音の開始に失敗しました")
@@ -712,26 +717,13 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "解除エラー", f"Google Drive の接続を解除できませんでした:\n{exc}")
 
     def _upload_recording_to_gdrive(self, file_path: Path, *, station_name: str = "") -> None:
-        subfolder = station_subfolder_rel(station_name) if station_name else ""
-        dur = probe_audio_duration(file_path)
-        client = self._make_gdrive_client()
-        client.upload_file(
+        postprocess_recording(
             file_path,
-            folder_name=self.settings.gdrive_folder_name,
-            subfolder=subfolder,
+            station_name=station_name,
+            settings=self.settings,
+            store=self.store,
+            client=self._make_gdrive_client(),
         )
-        if dur is not None:
-            rel_key = f"{subfolder}/{file_path.name}" if subfolder else file_path.name
-            client.update_catalog(
-                folder_name=self.settings.gdrive_folder_name,
-                known_durations={rel_key: dur},
-            )
-        else:
-            client.update_catalog(folder_name=self.settings.gdrive_folder_name)
-        if not self.settings.gdrive_keep_local:
-            file_path.unlink(missing_ok=True)
-        else:
-            update_local_catalog(self.settings.save_path)
 
     def _show_help(self, title: str, markdown_path: Path) -> None:
         dlg = HelpDialog(title, markdown_path, self)

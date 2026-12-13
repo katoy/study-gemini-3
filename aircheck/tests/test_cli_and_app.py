@@ -145,10 +145,13 @@ def test_cli_all_subcommands(tmp_path: Path, monkeypatch, capsys):
             pass
 
     class FakeRecorder:
+        started: list[dict] = []
+
         def __init__(self, ffmpeg_path="ffmpeg"):
             self._job: RecordingJob | None = None
 
         def start_recording(self, **kwargs):
+            self.started.append(kwargs)
             on_prog = kwargs.get("on_progress")
             self._job = RecordingJob(
                 job_id="j1",
@@ -199,7 +202,10 @@ def test_cli_all_subcommands(tmp_path: Path, monkeypatch, capsys):
     assert cli_mod.main(["programs", "--service", "radiru", "--station", "r1"]) == 0
     assert cli_mod.main(["ondemand", "--gogaku"]) == 0
     assert cli_mod.main(["record", "--service", "radiko", "--station", "TBS", "--output", str(tmp_path / "a.m4a")]) == 0
+    assert FakeRecorder.started[-1]["on_recorded"] is not None
+    assert FakeRecorder.started[-1]["auto_rename"] is False
     assert cli_mod.main(["record", "--service", "radiru", "--station", "r1"]) == 0
+    assert FakeRecorder.started[-1]["auto_rename"] is True
     assert cli_mod.main(["record", "--service", "radiru", "--station", "missing"]) == 1
     assert (
         cli_mod.main(

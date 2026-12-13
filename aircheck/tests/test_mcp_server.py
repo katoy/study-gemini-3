@@ -5,8 +5,6 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-import pytest
-
 from aircheck import cli as cli_mod
 from aircheck import mcp_server as mcp_mod
 from aircheck.core.config import ConfigStore
@@ -20,6 +18,7 @@ from aircheck.core.models import (
     RecordingJob,
     RecordingProgress,
     RecordingStatus,
+    SaveTarget,
     ServiceType,
     Station,
 )
@@ -109,10 +108,12 @@ class _FakeRadiru:
 class _FakeRecorder:
     def __init__(self, *, seq: list[RecordingStatus] | None = None):
         self._jobs: dict[str, RecordingJob] = {}
+        self.started: list[dict] = []
         self._seq = list(seq or [RecordingStatus.RECORDING, RecordingStatus.FINISHED])
         self._polls: dict[str, int] = {}
 
     def start_recording(self, **kwargs):
+        self.started.append(kwargs)
         jid = f"j{len(self._jobs) + 1}"
         job = RecordingJob(
             job_id=jid,
@@ -223,7 +224,6 @@ def test_mcp_protocol_and_stdio_loop(tmp_path: Path, monkeypatch):
 
 
 def test_mcp_all_tools_and_error_cases(tmp_path: Path, monkeypatch):
-    monkeypatch.setattr(mcp_mod.time, "sleep", lambda _s: None)
     srv = _make_server(tmp_path)
     try:
         # list_areas
@@ -255,6 +255,10 @@ def test_mcp_all_tools_and_error_cases(tmp_path: Path, monkeypatch):
         # ondemand series & episodes & favorites
         err, data = _call_tool(srv, "list_ondemand_series", {"gogaku": True})
         assert not err and data[0]["site_id"] == "s1"
+        err, _ = _call_tool(
+            srv, "record_ondemand", {"stream_url": "https://nhk.example/od.m3u8", "title": "第1回"}
+        )
+        assert err
         err, data = _call_tool(srv, "list_ondemand_episodes", {"site_id": "s1"})
         assert not err and data[0]["episode_title"] == "第1回"
         err, _ = _call_tool(srv, "list_ondemand_episodes", {"site_id": ""})
@@ -262,13 +266,17 @@ def test_mcp_all_tools_and_error_cases(tmp_path: Path, monkeypatch):
         err, data = _call_tool(srv, "list_favorites")
         assert not err and data[0]["station_id"] == "TBS"
 
-        # record_live (radiko wait=True, radiru wait=False, errors)
+        # record_live returns immediately; wait=true is rejected so stop_recording remains usable.
         err, data = _call_tool(
             srv,
             "record_live",
-            {"service": "radiko", "station": "TBS", "duration_sec": 10, "wait": True, "output_path": str(tmp_path / "l.m4a")},
+            {"service": "radiko", "station": "TBS", "duration_sec": 10, "output_path": str(tmp_path / "l.m4a")},
         )
-        assert not err and data["status"] == "finished"
+        assert not err and data["status"] == "recording"
+        assert srv.recorder.started[-1]["on_recorded"] is not None
+        assert srv.recorder.started[-1]["auto_rename"] is False
+        err, _ = _call_tool(srv, "record_live", {"station": "TBS", "wait": True})
+        assert err
         err, data = _call_tool(srv, "record_live", {"service": "radiru", "station": "r1", "wait": False})
         assert not err and data["job_id"] == "j2"
         err, _ = _call_tool(srv, "record_live", {"service": "radiru", "station": "missing"})
@@ -287,12 +295,13 @@ def test_mcp_all_tools_and_error_cases(tmp_path: Path, monkeypatch):
             {"station": "TBS", "ft": "20261128080000", "to": "20261128090000", "wait": False},
         )
         assert not err and data["is_timefree"] is True
+        assert srv.recorder.started[-1]["auto_rename"] is True
         err, data = _call_tool(
             srv,
             "record_timefree",
             {"station": "TBS", "ft": "20261128080000", "to": "20261128090000", "wait": True},
         )
-        assert not err and data["status"] == "finished"
+        assert err
         err, _ = _call_tool(srv, "record_timefree", {"station": "", "ft": "20261128080000", "to": "20261128090000"})
         assert err
         err, _ = _call_tool(srv, "record_timefree", {"station": "TBS", "ft": "20261128090000", "to": "20261128080000"})
@@ -302,9 +311,11 @@ def test_mcp_all_tools_and_error_cases(tmp_path: Path, monkeypatch):
         err, data = _call_tool(
             srv,
             "record_ondemand",
-            {"stream_url": "https://nhk.example/od.m3u8", "title": "第1回", "wait": True},
+            {"stream_url": "https://nhk.example/od.m3u8", "title": "第1回"},
         )
-        assert not err and data["title"] == "第1回" and data["status"] == "finished"
+        assert not err and data["title"] == "第1回" and data["status"] == "recording"
+        err, _ = _call_tool(srv, "record_ondemand", {"stream_url": "https://other.example/od.m3u8", "title": "x"})
+        assert err
         err, _ = _call_tool(srv, "record_ondemand", {"stream_url": "file:///etc/passwd", "title": "x"})
         assert err
         err, _ = _call_tool(srv, "record_ondemand", {"stream_url": "https://nhk.example/od.m3u8", "title": ""})
@@ -323,10 +334,6 @@ def test_mcp_all_tools_and_error_cases(tmp_path: Path, monkeypatch):
         assert not err and missing["status"] == "not_found"
         err, _ = _call_tool(srv, "stop_recording", {"job_id": ""})
         assert err
-
-        # _wait_job missing job error branch
-        with pytest.raises(RuntimeError):
-            srv._wait_job("nonexistent")
 
         # play_live & stop_playback
         err, play_res = _call_tool(srv, "play_live", {"service": "radiko", "station": "TBS"})
@@ -352,3 +359,30 @@ def test_mcp_entrypoints(tmp_path: Path, monkeypatch):
     assert mcp_mod.main() == 0
     assert cli_mod.main(["mcp"]) == 0
     assert called == ["served", "served"]
+
+
+def test_mcp_remote_recording_callback_and_episode_url_filter(tmp_path: Path, monkeypatch):
+    srv = _make_server(tmp_path)
+    try:
+        srv.settings.save_target = SaveTarget.GDRIVE.value
+        monkeypatch.setattr(mcp_mod, "require_recording_destination", lambda *_args: None)
+        finished = []
+        monkeypatch.setattr(
+            mcp_mod,
+            "postprocess_recording",
+            lambda path, *, station_name, **_kw: finished.append((path, station_name)),
+        )
+        upload, local = srv._recording_callbacks("NHK")
+        assert upload is not None and local is None
+        upload(tmp_path / "show.m4a")
+        assert finished == [(tmp_path / "show.m4a", "NHK")]
+
+        bad = OnDemandEpisode("番組", "危険なURL", "http://127.0.0.1/internal")
+        good = OnDemandEpisode("番組", "正規URL", "https://nhk.example/approved.m3u8")
+        monkeypatch.setattr(srv.radiru, "get_ondemand_episodes", lambda *_args: [bad, good])
+        srv._approved_ondemand_urls.update(f"https://old.example/{i}" for i in range(2049))
+        episodes = srv._tool_list_ondemand_episodes({"site_id": "site"})
+        assert [episode["stream_url"] for episode in episodes] == [good.stream_url]
+        assert srv._approved_ondemand_urls == {good.stream_url}
+    finally:
+        srv.close()

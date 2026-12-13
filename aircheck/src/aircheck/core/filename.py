@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -61,3 +62,21 @@ def build_recording_path(
         candidate = station_dir / f"{base_name}_{counter}.{clean_ext}"
         counter += 1
     return candidate
+
+
+def reserve_recording_path(path: Path, *, auto_rename: bool = False) -> Path:
+    """Exclusively claim an output name before any asynchronous download begins."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    candidate = path
+    counter = 1
+    while True:
+        try:
+            fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            if not auto_rename:
+                raise
+            candidate = path.with_name(f"{path.stem}_{counter}{path.suffix}")
+            counter += 1
+        else:
+            os.close(fd)
+            return candidate

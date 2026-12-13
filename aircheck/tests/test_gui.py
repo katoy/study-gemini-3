@@ -956,7 +956,8 @@ def test_settings_tab_and_mainwindow_gdrive_oauth_flows(tmp_path: Path, monkeypa
     assert started[0]["post_upload"] is not None
 
     # _upload_recording_to_gdrive: keep_local=False でローカル削除 / True で保持 & 局別サブフォルダ＋Excel一覧更新
-    audio = tmp_path / "rec.m4a"
+    audio = win.settings.save_path / "S" / "rec.m4a"
+    audio.parent.mkdir(parents=True, exist_ok=True)
     audio.write_bytes(b"data")
     win.settings.gdrive_keep_local = False
     started[0]["post_upload"](audio)

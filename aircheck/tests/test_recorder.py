@@ -9,6 +9,7 @@ import pytest
 from aircheck.core.models import (
     OutputFormat,
     PlayerBackend,
+    RecordingJob,
     RecordingProgress,
     RecordingStatus,
     ServiceType,
@@ -404,14 +405,15 @@ def test_recorder_lifecycle_finish_cancel_and_error(tmp_path: Path, monkeypatch)
 
     monkeypatch.setattr(recorder_mod.subprocess, "Popen", lambda *a, **kw: CancelProc())
     rec2 = RadioRecorder()
-    rec2._canceled.add("forced")
-    dummy_job = rec2.start_recording(
+    dummy_job = RecordingJob(
+        job_id="forced",
         title="C",
         station_name="TBS",
         service=ServiceType.RADIKO,
         stream_url="https://example.com/c.m3u8",
         output_path=tmp_path / "c.m4a",
     )
+    rec2._jobs[dummy_job.job_id] = dummy_job
     rec2._canceled.add(dummy_job.job_id)
     rec2._monitor_process(dummy_job, CancelProc(), None)
     assert dummy_job.status == RecordingStatus.CANCELED
@@ -451,7 +453,7 @@ def test_recorder_lifecycle_finish_cancel_and_error(tmp_path: Path, monkeypatch)
     assert job_up_err.status == RecordingStatus.ERROR
     assert job_up_err.progress is not None and "upload boom" in job_up_err.progress.error_message
 
-    # on_recorded hook: success & exception swallowed without failing recording
+    # on_recorded hook: success and a visible postprocessing error
     hook_called: list[Path] = []
     job_hook = rec2.start_recording(
         title="Hook",
@@ -477,22 +479,26 @@ def test_recorder_lifecycle_finish_cancel_and_error(tmp_path: Path, monkeypatch)
         on_recorded=lambda _p: (_ for _ in ()).throw(RuntimeError("xlsx err")),
     )
     for _ in range(50):
-        if job_hook_err.status == RecordingStatus.FINISHED:
+        if job_hook_err.status == RecordingStatus.ERROR:
             break
         time.sleep(0.02)
-    assert job_hook_err.status == RecordingStatus.FINISHED
+    assert job_hook_err.status == RecordingStatus.ERROR
+    assert job_hook_err.progress is not None
+    assert "xlsx err" in job_hook_err.progress.error_message
 
     # 手動「録音終了」で正常終了しファイルが存在する場合は post_upload が実行される
     stopped_file = tmp_path / "manual_stop.m4a"
     stopped_file.write_bytes(b"recorded-audio")
     manual_uploads: list[Path] = []
-    manual_job = rec2.start_recording(
+    manual_job = RecordingJob(
+        job_id="manual-stop",
         title="LiveManual",
         station_name="NHK",
         service=ServiceType.RADIRU,
         stream_url="https://example.com/live.m3u8",
         output_path=stopped_file,
     )
+    rec2._jobs[manual_job.job_id] = manual_job
     rec2._canceled.add(manual_job.job_id)
     rec2._monitor_process(manual_job, CancelProc(), None, post_upload=manual_uploads.append)
     assert manual_job.status == RecordingStatus.CANCELED
