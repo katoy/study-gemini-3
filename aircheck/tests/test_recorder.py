@@ -23,6 +23,7 @@ from aircheck.media.player import (
     resolve_ffplay_path,
     resolve_iina_path,
     resolve_mpv_path,
+    resolve_vlc_path,
 )
 from aircheck.media.recorder import RadioRecorder, build_ffmpeg_command, parse_ffmpeg_progress
 
@@ -81,6 +82,7 @@ def test_parse_ffmpeg_progress():
 
 def test_player_launches_vlc_directly_without_headers(monkeypatch):
     launched_cmds: list[list[str]] = []
+    monkeypatch.setattr(player_mod, "resolve_vlc_path", lambda preferred="": preferred)
 
     class FakeProc:
         stdout = None
@@ -113,6 +115,7 @@ def test_player_launches_vlc_directly_without_headers(monkeypatch):
 
 def test_player_pipes_lossless_stream_to_vlc_with_headers(monkeypatch):
     launched_cmds: list[list[str]] = []
+    monkeypatch.setattr(player_mod, "resolve_vlc_path", lambda preferred="": preferred)
 
     class FakeStdout:
         def close(self):
@@ -213,6 +216,7 @@ def test_player_ffplay_resolvers_and_stop(tmp_path: Path, monkeypatch):
     fbin = tmp_path / "mybin"
     fbin.write_text("", encoding="utf-8")
     assert _find_executable(["", str(fbin)]) == str(fbin)
+    assert resolve_vlc_path(str(fbin)) == str(fbin)
     monkeypatch.setattr(player_mod.shutil, "which", lambda n: f"/usr/bin/{n}" if n == "ok" else None)
     assert _find_executable(["ok"]) == "/usr/bin/ok"
     assert _find_executable(["missing_cmd"]) is None

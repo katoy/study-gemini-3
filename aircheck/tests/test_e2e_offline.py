@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import date, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,6 +26,7 @@ from aircheck.core.models import (
     ServiceType,
     Station,
 )
+from aircheck.core.timeutil import now_jst, today_jst
 from aircheck.gui.main_window import MainWindow
 
 
@@ -94,7 +95,7 @@ def test_e2e_gui_user_journey_and_real_recording(tmp_path: Path, monkeypatch):
     store = ConfigStore(config_dir=cfg_dir)
     store.save_settings(AppSettings(save_dir=str(save_dir)))
 
-    now = datetime.now()
+    now = now_jst()
     tbs = Station("TBS", "TBSラジオ", ServiceType.RADIKO, "JP13", timefree=True)
     nhk_r1 = Station("tokyo_r1", "NHKラジオ第１(東京)", ServiceType.RADIRU, "tokyo", stream_url=str(hls_playlist), channel_key="r1")
     live_prog = Program(
@@ -226,5 +227,5 @@ def test_e2e_local_date_window():
 
     radiko_dates = RadikoClient.available_dates()
     radiru_dates = RadiruClient.available_dates()
-    assert date.today() in radiko_dates
-    assert date.today() in radiru_dates
+    assert today_jst() in radiko_dates
+    assert today_jst() in radiru_dates

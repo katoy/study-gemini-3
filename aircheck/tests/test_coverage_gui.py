@@ -23,6 +23,7 @@ from aircheck.core.models import (
     ServiceType,
     Station,
 )
+from aircheck.core.timeutil import now_jst
 from aircheck.gui.help_dialog import HelpDialog
 from aircheck.gui.main_window import MainWindow
 from aircheck.gui.recording_dialog import RecordingDialog
@@ -150,7 +151,7 @@ def test_settings_tab_detail_tab_grid_and_recording_dialog_edges(tmp_path: Path,
     # StationDetailTab: show_ondemand_error, set_ui_scale (行あり), debounce flush
     detail = StationDetailTab()
     st = Station("TBS", "TBSラジオ", ServiceType.RADIKO, "JP13", logo_url="https://img.example/tbs.png")
-    now = datetime.now()
+    now = now_jst()
     detail.show_station(st, [now.date()], False)
     detail.set_programs(
         [
