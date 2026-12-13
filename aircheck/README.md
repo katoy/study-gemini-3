@@ -91,9 +91,10 @@ GUI・CLI・MCP の録音は設定された保存先に保存され、録音一�
 
 ## ファイル一覧
 
+GitHub Actions の CI 設定はリポジトリ直下の `.github/workflows/aircheck-ci.yml` にあります。
+
 ```text
 .
-├── .github/workflows/ci.yml              # GitHub Actions CI（ruff / mypy / pytest）
 ├── pyproject.toml                        # パッケージ定義・依存関係・pytest/ruff 設定
 ├── uv.lock                               # 依存関係ロックファイル
 ├── run.sh                                # 起動スクリプト（GUI / CLI）

@@ -6,7 +6,7 @@
 
 ### P1: CI の必須カバレッジ条件を満たせない
 
-- 根拠: [CI 設定](../.github/workflows/ci.yml#L28) は `pytest --cov=aircheck --cov-fail-under=100` を必須としている。同じ条件のローカル実行は **101 passed、7 deselected、総カバレッジ 98.94%、終了コード 1**。未実行は 55 行で、`app.py`、`main_window.py`、`image_cache.py` などに分布する。
+- 根拠: [修正前の CI 設定](https://github.com/katoy/study-gemini-3/blob/410b198/aircheck/.github/workflows/ci.yml#L28) は `pytest --cov=aircheck --cov-fail-under=100` を必須としている。同じ条件のローカル実行は **101 passed、7 deselected、総カバレッジ 98.94%、終了コード 1**。未実行は 55 行で、`app.py`、`main_window.py`、`image_cache.py` などに分布する。
 - 影響: 現行コードのままでは push / PR の `check` ジョブが失敗する。
 - 対応: 閾値を維持するなら未到達の分岐に意味のあるテストを追加する。100% を必須にする意図がないなら、現実的な閾値へ CI 設定を変更する。
 
@@ -74,7 +74,7 @@
 
 | 指摘 | 対応 |
 | --- | --- |
-| CI カバレッジ | 未実行行の失敗・競合経路をテストし、到達不能な再試行後の分岐を整理。必須閾値を 100% に復帰。 |
+| CI カバレッジ | 未実行行の失敗・競合経路をテストし、到達不能な再試行後の分岐を整理。必須閾値を 100% に復帰し、ワークフローをリポジトリ直下へ移動。 |
 | 同時録音の上書き | 録音開始時に出力パスを排他的に確保。自動名は連番、明示名は既存時にエラー。 |
 | MCP の停止不能 | 録音開始は常に即時応答し、後続の `list_recordings` / `stop_recording` を処理。 |
 | MCP の任意 URL | 同一セッションで NHK エピソード一覧から取得した HTTPS URL に限定。 |

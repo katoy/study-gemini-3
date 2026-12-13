@@ -1,12 +1,24 @@
-# オフラインで完結するチェック（lint・型・テスト）を push / PR ごとに実行する。
-# 実ネットワークのライブテスト（-m live）は radiko が国内 IP 限定のため、
-# GitHub ホストランナー（海外）では実行できない。国内のマシンで定期実行すること。
-name: CI
+# AirCheck のオフライン lint・型・テストを push / PR ごとに実行する。
+# 実ネットワークの live テストは radiko が国内 IP 限定のため別途国内で実行する。
+name: AirCheck CI
 
 on:
   push:
     branches: [main]
+    paths:
+      - "aircheck/**"
+      - ".github/workflows/aircheck-ci.yml"
   pull_request:
+    paths:
+      - "aircheck/**"
+      - ".github/workflows/aircheck-ci.yml"
+
+defaults:
+  run:
+    working-directory: aircheck
+
+permissions:
+  contents: read
 
 jobs:
   check:
