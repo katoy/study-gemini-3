@@ -57,6 +57,10 @@ class SettingsTab(QWidget):
     ) -> None:
         super().__init__(parent)
         self._settings = settings
+        # 表示倍率に追従させる固定幅ウィジェットと、倍率 100% 時の基準幅（px）
+        self._scaled_widths: list[tuple[QWidget, int]] = []
+        self._ui_scale = 1.0
+        self._gdrive_connected = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 12, 10, 12)
@@ -89,7 +93,7 @@ class SettingsTab(QWidget):
         save_row.setSpacing(10)
 
         self.change_dir_btn = QPushButton("変更")
-        self.change_dir_btn.setFixedWidth(56)
+        self._set_scaled_width(self.change_dir_btn, 56)
         self.change_dir_btn.clicked.connect(self._browse_save_dir)
         save_row.addWidget(self.change_dir_btn)
 
@@ -102,7 +106,7 @@ class SettingsTab(QWidget):
         path_text_row.setSpacing(8)
 
         path_lbl = QLabel("現在のパス")
-        path_lbl.setFixedWidth(96)
+        self._set_scaled_width(path_lbl, 96)
         path_text_row.addWidget(path_lbl)
 
         self.save_path_edit = QLineEdit(settings.save_dir, self)
@@ -111,7 +115,7 @@ class SettingsTab(QWidget):
         path_text_row.addWidget(self.save_path_edit, stretch=1)
 
         self.reset_dir_btn = QPushButton("既定に戻す", self)
-        self.reset_dir_btn.setFixedWidth(84)
+        self._set_scaled_width(self.reset_dir_btn, 84)
         self.reset_dir_btn.clicked.connect(self._reset_default_save_dir)
         path_text_row.addWidget(self.reset_dir_btn)
         layout.addLayout(path_text_row)
@@ -121,7 +125,7 @@ class SettingsTab(QWidget):
         history_row.setSpacing(8)
 
         history_lbl = QLabel("保存先履歴")
-        history_lbl.setFixedWidth(96)
+        self._set_scaled_width(history_lbl, 96)
         history_row.addWidget(history_lbl)
 
         self.save_history_combo = QComboBox(self)
@@ -133,16 +137,16 @@ class SettingsTab(QWidget):
         layout.addLayout(history_row)
 
         # Google Drive 直接アップロード設定（rclone 連携: ボタン 1 回でブラウザログイン）
-        folder_row = QHBoxLayout()
+        self._folder_row = folder_row = QHBoxLayout()
         folder_row.setContentsMargins(16, 2, 0, 0)
         folder_row.setSpacing(8)
 
-        folder_lbl = QLabel("Drive フォルダ")
-        folder_lbl.setFixedWidth(96)
+        self._folder_lbl = folder_lbl = QLabel("Drive フォルダ")
+        self._set_scaled_width(folder_lbl, 96)
         folder_row.addWidget(folder_lbl)
 
         self.gdrive_folder_edit = QLineEdit(settings.gdrive_folder_name, self)
-        self.gdrive_folder_edit.setFixedWidth(180)
+        self._set_scaled_width(self.gdrive_folder_edit, 180)
         self.gdrive_folder_edit.setPlaceholderText("AirCheck")
         self.gdrive_folder_edit.editingFinished.connect(self._on_gdrive_folder_edited)
         folder_row.addWidget(self.gdrive_folder_edit)
@@ -152,7 +156,7 @@ class SettingsTab(QWidget):
         folder_row.addWidget(self.gdrive_auth_btn)
 
         self.gdrive_disconnect_btn = QPushButton("解除", self)
-        self.gdrive_disconnect_btn.setFixedWidth(56)
+        self._set_scaled_width(self.gdrive_disconnect_btn, 56)
         self.gdrive_disconnect_btn.clicked.connect(self._on_gdrive_disconnect_clicked)
         folder_row.addWidget(self.gdrive_disconnect_btn)
 
@@ -161,7 +165,7 @@ class SettingsTab(QWidget):
         folder_row.addStretch()
         layout.addLayout(folder_row)
 
-        keep_row = QHBoxLayout()
+        self._keep_row = keep_row = QHBoxLayout()
         keep_row.setContentsMargins(120, 0, 0, 14)
         self.gdrive_keep_local_cb = QCheckBox("アップロード後にローカルの録音ファイルも残す", self)
         self.gdrive_keep_local_cb.setChecked(settings.gdrive_keep_local)
@@ -180,7 +184,7 @@ class SettingsTab(QWidget):
         scale_row.setSpacing(12)
 
         scale_lbl = QLabel("表示倍率")
-        scale_lbl.setFixedWidth(130)
+        self._set_scaled_width(scale_lbl, 130)
         scale_row.addWidget(scale_lbl)
 
         self.ui_scale_combo = QComboBox(self)
@@ -209,7 +213,7 @@ class SettingsTab(QWidget):
         ver_row.setSpacing(12)
 
         ver_title = QLabel("現在のバージョン")
-        ver_title.setFixedWidth(130)
+        self._set_scaled_width(ver_title, 130)
         ver_row.addWidget(ver_title)
 
         self.version_label = QLabel(__version__)
@@ -230,16 +234,16 @@ class SettingsTab(QWidget):
         email_row.setSpacing(12)
 
         email_lbl = QLabel("登録メールアドレス")
-        email_lbl.setFixedWidth(135)
+        self._set_scaled_width(email_lbl, 135)
         email_row.addWidget(email_lbl)
 
         self.email_edit = QLineEdit(settings.radiko_email)
-        self.email_edit.setFixedWidth(200)
+        self._set_scaled_width(self.email_edit, 200)
         email_row.addWidget(self.email_edit)
         email_row.addStretch()
 
         self.premium_check_btn = QPushButton("設定 ＆ 確認")
-        self.premium_check_btn.setFixedWidth(112)
+        self._set_scaled_width(self.premium_check_btn, 112)
         self.premium_check_btn.clicked.connect(self._on_save_and_test_login)
         email_row.addWidget(self.premium_check_btn)
         layout.addLayout(email_row)
@@ -249,28 +253,58 @@ class SettingsTab(QWidget):
         pwd_row.setSpacing(12)
 
         pwd_lbl = QLabel("パスワード")
-        pwd_lbl.setFixedWidth(135)
+        self._set_scaled_width(pwd_lbl, 135)
         pwd_row.addWidget(pwd_lbl)
 
         self.password_edit = QLineEdit(radiko_password)
         self.password_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.password_edit.setFixedWidth(200)
+        self._set_scaled_width(self.password_edit, 200)
         pwd_row.addWidget(self.password_edit)
         pwd_row.addStretch()
         layout.addLayout(pwd_row)
 
         layout.addStretch()
 
+    def _set_scaled_width(self, widget: QWidget, base: int) -> None:
+        """倍率 100% 時の基準幅で固定幅を設定し、表示倍率変更時の再計算対象に登録する。"""
+        self._scaled_widths.append((widget, base))
+        widget.setFixedWidth(base)
+
+    def set_ui_scale(self, scale: float) -> None:
+        """表示倍率に合わせて固定幅・パスバー・接続状態の文字を更新し、拡大した文字の見切れを防ぐ。
+
+        ボタンの左右余白は倍率によらず一定のため、固定幅は 100% 未満でも基準幅より縮めない。
+
+        Args:
+            scale: 表示倍率（1.0 が 100%）。
+        """
+        self._ui_scale = float(scale)
+        self.path_bar.set_ui_scale(scale)
+        self.set_gdrive_connected(self._gdrive_connected)
+        factor = max(1.0, self._ui_scale)
+        for widget, base in self._scaled_widths:
+            widget.setFixedWidth(int(round(base * factor)))
+        # チェックボックスの字下げを「Drive フォルダ」ラベルの右端（入力欄の左端）に揃える
+        indent = (
+            self._folder_row.contentsMargins().left()
+            + self._folder_lbl.maximumWidth()
+            + self._folder_row.spacing()
+        )
+        margins = self._keep_row.contentsMargins()
+        self._keep_row.setContentsMargins(indent, margins.top(), margins.right(), margins.bottom())
+
     def set_version_message(self, message: str) -> None:
         self.version_status_label.setText(message)
 
     def set_gdrive_connected(self, connected: bool) -> None:
+        self._gdrive_connected = connected
+        font_px = int(round(12 * self._ui_scale))
         if connected:
             self.gdrive_status_label.setText("接続済み")
-            self.gdrive_status_label.setStyleSheet("color: #2e7d32; font-size: 12px;")
+            self.gdrive_status_label.setStyleSheet(f"color: #2e7d32; font-size: {font_px}px;")
         else:
             self.gdrive_status_label.setText("未接続")
-            self.gdrive_status_label.setStyleSheet("color: palette(mid); font-size: 12px;")
+            self.gdrive_status_label.setStyleSheet(f"color: palette(mid); font-size: {font_px}px;")
         self.gdrive_disconnect_btn.setEnabled(connected)
 
     def _on_target_toggled(self, _checked: bool) -> None:
