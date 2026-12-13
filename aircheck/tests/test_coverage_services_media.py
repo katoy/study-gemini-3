@@ -505,12 +505,9 @@ def test_mcp_server_remaining_branches(tmp_path: Path, monkeypatch):
         with pytest.raises(ValueError, match="不正な出力ファイル名"):
             srv._resolve_output_path({"output_path": "-evil.m4a"}, station_name="S", title="T", fmt=OutputFormat.M4A)
 
-        # _wait_job タイムアウト
-        ticks = iter([0.0, 100.0])
-        monkeypatch.setattr("aircheck.mcp_server.time.monotonic", lambda: next(ticks))
-        with pytest.raises(TimeoutError):
-            srv._wait_job("j1", timeout_sec=1.0)
-        assert rec.stopped == ["j1"]
+        # 待機型の MCP 呼び出しは停止ツールを塞ぐため拒否する
+        with pytest.raises(ValueError, match="wait=true"):
+            srv._reject_wait({"wait": True})
 
         # record_timefree: 24時間超拒否 & start_recording 失敗時のクリーンアップ
         with pytest.raises(ValueError, match="24 時間"):

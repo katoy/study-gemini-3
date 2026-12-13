@@ -588,25 +588,21 @@ class RadikoClient:
             seek += timedelta(seconds=TIMEFREE_RECORD_CHUNK_SEC)
 
         def _get_with_retry(req_url: str, *, req_params: dict[str, str] | None = None, req_headers: dict[str, str] | None = None) -> httpx.Response:
-            last_exc: Exception | None = None
-            for attempt in range(TIMEFREE_CHUNK_RETRIES + 1):
+            attempt = 0
+            while True:
                 try:
                     r = self._client.get(req_url, params=req_params, headers=req_headers)
                     r.raise_for_status()
                     return r
                 except httpx.HTTPStatusError as exc:
-                    last_exc = exc
                     if not is_retryable_status(exc.response.status_code) or attempt >= TIMEFREE_CHUNK_RETRIES:
                         raise
                     time.sleep(compute_retry_delay(attempt, exc.response.headers.get("retry-after"), base=0.5, cap=6.0))
-                except httpx.HTTPError as exc:
-                    last_exc = exc
+                except httpx.HTTPError:
                     if attempt >= TIMEFREE_CHUNK_RETRIES:
                         raise
                     time.sleep(compute_retry_delay(attempt, base=0.3, cap=4.0))
-            if last_exc is not None:
-                raise last_exc
-            raise RadikoError(f"タイムフリーチャンクの取得に失敗しました: {req_url}")
+                attempt += 1
 
         def _fetch_chunk(seek_str: str) -> list[tuple[str, str]]:
             params = _timefree_params(

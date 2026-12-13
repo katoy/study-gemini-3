@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import logging
 import sys
-import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -19,13 +18,14 @@ from aircheck import APP_DISPLAY_NAME, __version__
 from aircheck.core.config import ConfigStore
 from aircheck.core.filename import build_recording_path
 from aircheck.core.logging_setup import setup_logging
-from aircheck.core.models import OutputFormat, RecordingJob, RecordingStatus, ServiceType
+from aircheck.core.models import OutputFormat, RecordingJob, SaveTarget, ServiceType
 from aircheck.core.netutil import validate_public_http_url
 from aircheck.core.timeutil import today_jst
 from aircheck.media.player import RadioPlayer
 from aircheck.media.recorder import RadioRecorder, _cleanup_temp_playlist
 from aircheck.services.radiko import MAX_TIMEFREE_DURATION_SEC, RadikoClient
 from aircheck.services.radiru import RadiruClient, parse_ondemand_start_time
+from aircheck.services.recording_output import postprocess_recording, require_recording_destination
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +134,6 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "duration_sec": {"type": "integer", "default": 60, "minimum": 1, "maximum": MAX_DURATION_SEC},
                     "format": {"type": "string", "enum": ["m4a", "mp3"], "default": "m4a"},
                     "output_path": {"type": "string", "default": ""},
-                    "wait": {"type": "boolean", "default": False},
                 },
                 "required": ["station"],
             },
@@ -151,7 +150,6 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "title": {"type": "string", "default": "TimeFree"},
                     "format": {"type": "string", "enum": ["m4a", "mp3"], "default": "m4a"},
                     "output_path": {"type": "string", "default": ""},
-                    "wait": {"type": "boolean", "default": True},
                 },
                 "required": ["station", "ft", "to"],
             },
@@ -162,13 +160,12 @@ def _tool_definitions() -> list[dict[str, Any]]:
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "stream_url": {"type": "string", "description": "エピソードの HLS URL (https://...)"},
+                    "stream_url": {"type": "string", "description": "list_ondemand_episodes で取得したエピソードの HLS URL"},
                     "title": {"type": "string"},
                     "series_title": {"type": "string", "default": "NHK聞き逃し"},
                     "format": {"type": "string", "enum": ["m4a", "mp3"], "default": "m4a"},
                     "output_path": {"type": "string", "default": ""},
                     "duration_sec": {"type": "integer", "default": 0, "minimum": 0, "maximum": MAX_DURATION_SEC},
-                    "wait": {"type": "boolean", "default": True},
                 },
                 "required": ["stream_url", "title"],
             },
@@ -228,6 +225,7 @@ class AirCheckMCPServer:
         self.radiru = radiru or RadiruClient()
         self.recorder = recorder or RadioRecorder(ffmpeg_path=self.settings.ffmpeg_path)
         self.player = player or RadioPlayer.from_settings(self.settings)
+        self._approved_ondemand_urls: set[str] = set()
         self._tools: dict[str, ToolHandler] = {
             "list_areas": self._tool_list_areas,
             "list_stations": self._tool_list_stations,
@@ -366,6 +364,25 @@ class AirCheckMCPServer:
             is_timefree=is_timefree,
         )
 
+    @staticmethod
+    def _reject_wait(args: dict[str, Any]) -> None:
+        if args.get("wait"):
+            raise ValueError("wait=true は使用できません。job_id を受け取り、list_recordings で進捗を確認してください")
+
+    def _recording_callbacks(
+        self, station_name: str
+    ) -> tuple[Callable[[Path], None] | None, Callable[[Path], None] | None]:
+        require_recording_destination(self.settings, self.store)
+
+        def _finish(path: Path) -> None:
+            postprocess_recording(
+                path, station_name=station_name, settings=self.settings, store=self.store
+            )
+
+        if self.settings.save_target_enum == SaveTarget.GDRIVE:
+            return _finish, None
+        return None, _finish
+
     def serve_stdio(self, stdin: TextIO | None = None, stdout: TextIO | None = None) -> None:
         """stdio 上で newline-delimited JSON-RPC 2.0 ループを実行する。"""
         in_stream = stdin or sys.stdin
@@ -400,19 +417,6 @@ class AirCheckMCPServer:
                 raise ValueError(f"放送局が見つかりません: {station}")
             return matched[0].stream_url, {}, ServiceType.RADIRU, matched[0].name
         raise ValueError(f"不正なサービスです: {service}")
-
-    def _wait_job(self, job_id: str, *, timeout_sec: float = 7200.0) -> RecordingJob:
-        deadline = time.monotonic() + max(1.0, timeout_sec)
-        while True:
-            job = self.recorder.get_job(job_id)
-            if job is None:
-                raise RuntimeError(f"録音ジョブが見つかりません: {job_id}")
-            if job.status in (RecordingStatus.FINISHED, RecordingStatus.CANCELED, RecordingStatus.ERROR):
-                return job
-            if time.monotonic() >= deadline:
-                self.recorder.stop_recording(job_id)
-                raise TimeoutError(f"録音ジョブがタイムアウトしました ({timeout_sec:.0f}秒): {job_id}")
-            time.sleep(0.1)
 
     def _tool_list_areas(self, args: dict[str, Any]) -> list[dict[str, str]]:
         service = str(args.get("service", "radiko"))
@@ -498,6 +502,17 @@ class AirCheckMCPServer:
         site_id = self._require_str(args, "site_id")
         corner_id = str(args.get("corner_site_id", ""))
         episodes = self.radiru.get_ondemand_episodes(site_id, corner_id)
+        valid_episodes = []
+        for ep in episodes:
+            try:
+                validate_public_http_url(ep.stream_url, allow_http=False)
+            except ValueError:
+                logger.warning("安全でない聴き逃し URL を一覧から除外しました: %s", ep.stream_url)
+                continue
+            valid_episodes.append(ep)
+            self._approved_ondemand_urls.add(ep.stream_url)
+        if len(self._approved_ondemand_urls) > 2048:
+            self._approved_ondemand_urls = {ep.stream_url for ep in valid_episodes}
         return [
             {
                 "series_title": ep.series_title,
@@ -507,13 +522,14 @@ class AirCheckMCPServer:
                 "closing_date": ep.closing_date,
                 "duration_sec": ep.duration_sec,
             }
-            for ep in episodes
+            for ep in valid_episodes
         ]
 
     def _tool_list_favorites(self, _args: dict[str, Any]) -> list[dict[str, Any]]:
         return [st.to_dict() for st in self.store.load_favorites()]
 
     def _tool_record_live(self, args: dict[str, Any]) -> dict[str, Any]:
+        self._reject_wait(args)
         service = str(args.get("service", "radiko"))
         station = self._require_str(args, "station")
         area = str(args.get("area", "tokyo"))
@@ -525,6 +541,7 @@ class AirCheckMCPServer:
         out_path = self._resolve_output_path(
             args, station_name=station_name, title=f"{station_name}_Live", fmt=fmt
         )
+        post_upload, on_recorded = self._recording_callbacks(station_name)
         job = self.recorder.start_recording(
             title=f"{station_name}_Live",
             station_name=station_name,
@@ -534,12 +551,14 @@ class AirCheckMCPServer:
             output_format=fmt,
             headers=headers,
             duration_sec=duration,
+            post_upload=post_upload,
+            on_recorded=on_recorded,
+            auto_rename=not bool(str(args.get("output_path", "")).strip()),
         )
-        if bool(args.get("wait", False)):
-            job = self._wait_job(job.job_id, timeout_sec=duration + 120.0)
         return _job_to_dict(job)
 
     def _tool_record_timefree(self, args: dict[str, Any]) -> dict[str, Any]:
+        self._reject_wait(args)
         station = self._require_str(args, "station")
         ft = datetime.strptime(str(args.get("ft", "")), "%Y%m%d%H%M%S")
         to = datetime.strptime(str(args.get("to", "")), "%Y%m%d%H%M%S")
@@ -552,6 +571,7 @@ class AirCheckMCPServer:
         out_path = self._resolve_output_path(
             args, station_name=station, title=title, fmt=fmt, timestamp=ft, is_timefree=True
         )
+        post_upload, on_recorded = self._recording_callbacks(station)
         stream_url, headers = self.radiko.get_timefree_record_source(station, ft, to)
         try:
             job = self.recorder.start_recording(
@@ -563,16 +583,22 @@ class AirCheckMCPServer:
                 output_format=fmt,
                 headers=headers,
                 is_timefree=True,
+                post_upload=post_upload,
+                on_recorded=on_recorded,
+                auto_rename=not bool(str(args.get("output_path", "")).strip()),
             )
         except Exception:
             _cleanup_temp_playlist(stream_url)
             raise
-        if bool(args.get("wait", True)):
-            job = self._wait_job(job.job_id)
         return _job_to_dict(job)
 
     def _tool_record_ondemand(self, args: dict[str, Any]) -> dict[str, Any]:
-        stream_url = validate_public_http_url(str(args.get("stream_url", "")).strip())
+        self._reject_wait(args)
+        stream_url = validate_public_http_url(
+            str(args.get("stream_url", "")).strip(), allow_http=False
+        )
+        if stream_url not in self._approved_ondemand_urls:
+            raise ValueError("stream_url は先に list_ondemand_episodes で取得した URL を指定してください")
         title = self._require_str(args, "title")
         series_title = str(args.get("series_title", "")).strip()
         station_name = "らじる★らじる 聴き逃しサービス"
@@ -592,6 +618,7 @@ class AirCheckMCPServer:
         out_path = self._resolve_output_path(
             args, station_name=station_name, title=full_title, fmt=fmt, timestamp=start_dt
         )
+        post_upload, on_recorded = self._recording_callbacks(station_name)
         job = self.recorder.start_recording(
             title=full_title,
             station_name=station_name,
@@ -600,9 +627,10 @@ class AirCheckMCPServer:
             output_path=out_path,
             output_format=fmt,
             duration_sec=duration or None,
+            post_upload=post_upload,
+            on_recorded=on_recorded,
+            auto_rename=not bool(str(args.get("output_path", "")).strip()),
         )
-        if bool(args.get("wait", True)):
-            job = self._wait_job(job.job_id)
         return _job_to_dict(job)
 
     def _tool_list_recordings(self, _args: dict[str, Any]) -> list[dict[str, Any]]:

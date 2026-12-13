@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -23,6 +23,7 @@ from aircheck.core.models import (
     ServiceType,
     Station,
 )
+from aircheck.core.timeutil import now_jst, today_jst
 from aircheck.gui import main_window as mw_mod
 from aircheck.gui.help_dialog import HelpDialog
 from aircheck.gui.main_window import APP_ICON_PATH, HELP_FAQ_PATH, HELP_HOWTO_PATH, MainWindow
@@ -362,7 +363,7 @@ def test_gui_tabs_and_mainwindow_full_flows(tmp_path: Path, monkeypatch):
     win._run_async(lambda: (_ for _ in ()).throw(RuntimeError("no-cb")), lambda _r: None)
 
     # Mock services, player, recorder, and dialogs
-    now = datetime.now()
+    now = now_jst()
     on_air_prog = Program(
         station_id="TBS",
         station_name="TBSラジオ",
@@ -488,7 +489,7 @@ def test_gui_tabs_and_mainwindow_full_flows(tmp_path: Path, monkeypatch):
     win.detail_tab.show_station(nhk_r1, [date(2020, 1, 1)], False)
     assert "01/01" in win.detail_tab.date_combo.itemText(0)
     win.detail_tab.show_station(nhk_r1, [], False)
-    assert win.detail_tab.selected_date() == date.today()
+    assert win.detail_tab.selected_date() == today_jst()
 
     # Open On-Demand station + click series + play & record episode
     win._open_station_detail(od_station)
@@ -782,11 +783,11 @@ def test_station_detail_scrolls_to_on_air_and_shows_radiru_note(tmp_path: Path, 
     try:
         detail = win.detail_tab
         nhk_r1 = Station("tokyo_r1", "NHKラジオ第1 (東京)", ServiceType.RADIRU, "tokyo", channel_key="r1")
-        detail.show_station(nhk_r1, [date.today()], is_favorite=True)
+        detail.show_station(nhk_r1, [today_jst()], is_favorite=True)
         assert "放送中の番組のみ" in detail.schedule_note_label.text()
         assert detail.open_ondemand_btn.isHidden() is False
 
-        now = datetime.now()
+        now = now_jst()
         progs = [
             Program("tokyo_r1", nhk_r1.name, ServiceType.RADIRU, "過去番組", now - timedelta(hours=3), now - timedelta(hours=2)),
             Program("tokyo_r1", nhk_r1.name, ServiceType.RADIRU, "放送中番組", now - timedelta(minutes=10), now + timedelta(minutes=20)),
@@ -805,7 +806,7 @@ def test_station_detail_scrolls_to_on_air_and_shows_radiru_note(tmp_path: Path, 
         assert detail.series_table.rowCount() == 1
 
         tbs = Station("TBS", "TBSラジオ", ServiceType.RADIKO, "JP13", timefree=True)
-        detail.show_station(tbs, [date.today()], is_favorite=False)
+        detail.show_station(tbs, [today_jst()], is_favorite=False)
         assert detail.schedule_note_label.text() == ""
         assert detail.open_ondemand_btn.isHidden() is True
     finally:
@@ -956,7 +957,8 @@ def test_settings_tab_and_mainwindow_gdrive_oauth_flows(tmp_path: Path, monkeypa
     assert started[0]["post_upload"] is not None
 
     # _upload_recording_to_gdrive: keep_local=False でローカル削除 / True で保持 & 局別サブフォルダ＋Excel一覧更新
-    audio = tmp_path / "rec.m4a"
+    audio = win.settings.save_path / "S" / "rec.m4a"
+    audio.parent.mkdir(parents=True, exist_ok=True)
     audio.write_bytes(b"data")
     win.settings.gdrive_keep_local = False
     started[0]["post_upload"](audio)

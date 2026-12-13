@@ -9,6 +9,7 @@ import pytest
 from aircheck.core.models import (
     OutputFormat,
     PlayerBackend,
+    RecordingJob,
     RecordingProgress,
     RecordingStatus,
     ServiceType,
@@ -22,6 +23,7 @@ from aircheck.media.player import (
     resolve_ffplay_path,
     resolve_iina_path,
     resolve_mpv_path,
+    resolve_vlc_path,
 )
 from aircheck.media.recorder import RadioRecorder, build_ffmpeg_command, parse_ffmpeg_progress
 
@@ -80,6 +82,7 @@ def test_parse_ffmpeg_progress():
 
 def test_player_launches_vlc_directly_without_headers(monkeypatch):
     launched_cmds: list[list[str]] = []
+    monkeypatch.setattr(player_mod, "resolve_vlc_path", lambda preferred="": preferred)
 
     class FakeProc:
         stdout = None
@@ -112,6 +115,7 @@ def test_player_launches_vlc_directly_without_headers(monkeypatch):
 
 def test_player_pipes_lossless_stream_to_vlc_with_headers(monkeypatch):
     launched_cmds: list[list[str]] = []
+    monkeypatch.setattr(player_mod, "resolve_vlc_path", lambda preferred="": preferred)
 
     class FakeStdout:
         def close(self):
@@ -212,6 +216,7 @@ def test_player_ffplay_resolvers_and_stop(tmp_path: Path, monkeypatch):
     fbin = tmp_path / "mybin"
     fbin.write_text("", encoding="utf-8")
     assert _find_executable(["", str(fbin)]) == str(fbin)
+    assert resolve_vlc_path(str(fbin)) == str(fbin)
     monkeypatch.setattr(player_mod.shutil, "which", lambda n: f"/usr/bin/{n}" if n == "ok" else None)
     assert _find_executable(["ok"]) == "/usr/bin/ok"
     assert _find_executable(["missing_cmd"]) is None
@@ -404,14 +409,15 @@ def test_recorder_lifecycle_finish_cancel_and_error(tmp_path: Path, monkeypatch)
 
     monkeypatch.setattr(recorder_mod.subprocess, "Popen", lambda *a, **kw: CancelProc())
     rec2 = RadioRecorder()
-    rec2._canceled.add("forced")
-    dummy_job = rec2.start_recording(
+    dummy_job = RecordingJob(
+        job_id="forced",
         title="C",
         station_name="TBS",
         service=ServiceType.RADIKO,
         stream_url="https://example.com/c.m3u8",
         output_path=tmp_path / "c.m4a",
     )
+    rec2._jobs[dummy_job.job_id] = dummy_job
     rec2._canceled.add(dummy_job.job_id)
     rec2._monitor_process(dummy_job, CancelProc(), None)
     assert dummy_job.status == RecordingStatus.CANCELED
@@ -451,7 +457,7 @@ def test_recorder_lifecycle_finish_cancel_and_error(tmp_path: Path, monkeypatch)
     assert job_up_err.status == RecordingStatus.ERROR
     assert job_up_err.progress is not None and "upload boom" in job_up_err.progress.error_message
 
-    # on_recorded hook: success & exception swallowed without failing recording
+    # on_recorded hook: success and a visible postprocessing error
     hook_called: list[Path] = []
     job_hook = rec2.start_recording(
         title="Hook",
@@ -477,22 +483,26 @@ def test_recorder_lifecycle_finish_cancel_and_error(tmp_path: Path, monkeypatch)
         on_recorded=lambda _p: (_ for _ in ()).throw(RuntimeError("xlsx err")),
     )
     for _ in range(50):
-        if job_hook_err.status == RecordingStatus.FINISHED:
+        if job_hook_err.status == RecordingStatus.ERROR:
             break
         time.sleep(0.02)
-    assert job_hook_err.status == RecordingStatus.FINISHED
+    assert job_hook_err.status == RecordingStatus.ERROR
+    assert job_hook_err.progress is not None
+    assert "xlsx err" in job_hook_err.progress.error_message
 
     # 手動「録音終了」で正常終了しファイルが存在する場合は post_upload が実行される
     stopped_file = tmp_path / "manual_stop.m4a"
     stopped_file.write_bytes(b"recorded-audio")
     manual_uploads: list[Path] = []
-    manual_job = rec2.start_recording(
+    manual_job = RecordingJob(
+        job_id="manual-stop",
         title="LiveManual",
         station_name="NHK",
         service=ServiceType.RADIRU,
         stream_url="https://example.com/live.m3u8",
         output_path=stopped_file,
     )
+    rec2._jobs[manual_job.job_id] = manual_job
     rec2._canceled.add(manual_job.job_id)
     rec2._monitor_process(manual_job, CancelProc(), None, post_upload=manual_uploads.append)
     assert manual_job.status == RecordingStatus.CANCELED

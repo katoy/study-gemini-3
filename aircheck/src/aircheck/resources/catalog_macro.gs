@@ -63,7 +63,23 @@ function rebuildCatalog() {
     };
 
     const entries = [];
-    scanFolderRecursive_(rootFolder, '', entries, probeCtx, 0);
+    scanFolderRecursive_(rootFolder, '', entries, 0);
+    const filenameCounts = new Map();
+    for (const entry of entries) {
+      filenameCounts.set(entry.fileName, (filenameCounts.get(entry.fileName) || 0) + 1);
+    }
+    for (const entry of entries) {
+      const lower = entry.fileName.toLowerCase();
+      let durationStr = filenameCounts.get(entry.fileName) === 1
+        ? (probeCtx.durationCache.get(entry.fileName) || '')
+        : '';
+      if (!durationStr && lower.endsWith('.m4a')) {
+        durationStr = formatDurationSec_(
+          readDriveMp4DurationSec_(entry.fileId, entry.sizeBytes, probeCtx)
+        );
+      }
+      entry.duration = durationStr;
+    }
     sortEntriesDesc_(entries);
 
     const usedNames = new Set();
@@ -119,6 +135,7 @@ function rebuildCatalog() {
  */
 function loadExistingDurationCache_(sheet) {
   const cache = new Map();
+  const ambiguous = new Set();
   try {
     const lastRow = sheet.getLastRow();
     const lastCol = sheet.getLastColumn();
@@ -130,7 +147,12 @@ function loadExistingDurationCache_(sheet) {
       const fname = String(row[0] || '').trim();
       const dur = String(row[1] || '').trim();
       if (fname && /^\d{2,}:\d{2}:\d{2}$/.test(dur)) {
-        cache.set(fname, dur);
+        if (cache.has(fname)) {
+          cache.delete(fname);
+          ambiguous.add(fname);
+        } else if (!ambiguous.has(fname)) {
+          cache.set(fname, dur);
+        }
       }
     }
   } catch (err) {
@@ -142,7 +164,7 @@ function loadExistingDurationCache_(sheet) {
 /**
  * Google Drive フォルダを再帰走査して .m4a / .mp3 ファイルを収集する。
  */
-function scanFolderRecursive_(folder, relPrefix, outEntries, probeCtx, depth) {
+function scanFolderRecursive_(folder, relPrefix, outEntries, depth) {
   if (depth > 10) {
     return;
   }
@@ -156,15 +178,10 @@ function scanFolderRecursive_(folder, relPrefix, outEntries, probeCtx, depth) {
     }
     const relPath = relPrefix ? `${relPrefix}/${name}` : name;
     const sizeBytes = file.getSize();
-    const cachedDuration = probeCtx.durationCache.get(name) || '';
-    let durationStr = cachedDuration;
-    if (!durationStr && lower.endsWith('.m4a')) {
-      const durationSec = readDriveMp4DurationSec_(file.getId(), sizeBytes, probeCtx);
-      durationStr = formatDurationSec_(durationSec);
-    }
-    outEntries.push(
-      parseRecordingEntry_(relPath, name, sizeBytes, file.getLastUpdated(), durationStr)
-    );
+    const entry = parseRecordingEntry_(relPath, name, sizeBytes, file.getLastUpdated(), '');
+    entry.fileId = file.getId();
+    entry.sizeBytes = sizeBytes;
+    outEntries.push(entry);
   }
 
   const subFolders = folder.getFolders();
@@ -175,7 +192,7 @@ function scanFolderRecursive_(folder, relPrefix, outEntries, probeCtx, depth) {
       continue;
     }
     const childPrefix = relPrefix ? `${relPrefix}/${subName}` : subName;
-    scanFolderRecursive_(sub, childPrefix, outEntries, probeCtx, depth + 1);
+    scanFolderRecursive_(sub, childPrefix, outEntries, depth + 1);
   }
 }
 

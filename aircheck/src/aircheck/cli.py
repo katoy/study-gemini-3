@@ -6,6 +6,7 @@ import signal
 import sys
 import threading
 import time
+from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -15,12 +16,19 @@ import httpx
 from aircheck.core.config import AppSettings, ConfigStore
 from aircheck.core.filename import build_recording_path
 from aircheck.core.logging_setup import setup_logging
-from aircheck.core.models import OutputFormat, RecordingProgress, RecordingStatus, ServiceType
+from aircheck.core.models import (
+    OutputFormat,
+    RecordingProgress,
+    RecordingStatus,
+    SaveTarget,
+    ServiceType,
+)
 from aircheck.core.timeutil import today_jst
 from aircheck.media.player import RadioPlayer
-from aircheck.media.recorder import RadioRecorder
+from aircheck.media.recorder import RadioRecorder, _cleanup_temp_playlist
 from aircheck.services.radiko import RadikoClient, RadikoError
 from aircheck.services.radiru import RadiruClient, RadiruError
+from aircheck.services.recording_output import postprocess_recording, require_recording_destination
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +136,20 @@ def _resolve_live_stream(
     return matched[0].stream_url, {}, ServiceType.RADIRU, matched[0].name
 
 
+def _recording_callbacks(
+    settings: AppSettings, station_name: str
+) -> tuple[Callable[[Path], None] | None, Callable[[Path], None] | None]:
+    store = ConfigStore()
+    require_recording_destination(settings, store)
+
+    def _finish(path: Path) -> None:
+        postprocess_recording(path, station_name=station_name, settings=settings, store=store)
+
+    if settings.save_target_enum == SaveTarget.GDRIVE:
+        return _finish, None
+    return None, _finish
+
+
 def _cmd_stations(args: argparse.Namespace, _settings: AppSettings) -> int:
     if args.service == "radiko":
         with closing(RadikoClient()) as client:
@@ -186,6 +208,7 @@ def _cmd_record(args: argparse.Namespace, settings: AppSettings) -> int:
         else build_recording_path(settings.save_path, station_name, f"{station_name}_Live", fmt.value)
     )
     recorder = RadioRecorder(ffmpeg_path=settings.ffmpeg_path)
+    post_upload, on_recorded = _recording_callbacks(settings, station_name)
     job = recorder.start_recording(
         title=f"{station_name}_Live",
         station_name=station_name,
@@ -196,6 +219,9 @@ def _cmd_record(args: argparse.Namespace, settings: AppSettings) -> int:
         headers=headers,
         duration_sec=args.duration,
         on_progress=_print_progress,
+        post_upload=post_upload,
+        on_recorded=on_recorded,
+        auto_rename=not bool(args.output),
     )
     return _wait_recording(recorder, job.job_id)
 
@@ -218,17 +244,25 @@ def _cmd_record_timefree(args: argparse.Namespace, settings: AppSettings) -> int
         )
     )
     recorder = RadioRecorder(ffmpeg_path=settings.ffmpeg_path)
-    job = recorder.start_recording(
-        title=args.title,
-        station_name=args.station,
-        service=ServiceType.RADIKO,
-        stream_url=stream_url,
-        output_path=out_path,
-        output_format=fmt,
-        headers=headers,
-        is_timefree=True,
-        on_progress=_print_progress,
-    )
+    try:
+        post_upload, on_recorded = _recording_callbacks(settings, args.station)
+        job = recorder.start_recording(
+            title=args.title,
+            station_name=args.station,
+            service=ServiceType.RADIKO,
+            stream_url=stream_url,
+            output_path=out_path,
+            output_format=fmt,
+            headers=headers,
+            is_timefree=True,
+            on_progress=_print_progress,
+            post_upload=post_upload,
+            on_recorded=on_recorded,
+            auto_rename=not bool(args.output),
+        )
+    except Exception:
+        _cleanup_temp_playlist(stream_url)
+        raise
     return _wait_recording(recorder, job.job_id)
 
 

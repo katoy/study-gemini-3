@@ -32,6 +32,7 @@ radiko と NHK らじる★らじるを聴いたり録音（エアチェック�
 ## 必要環境
 
 - Python 3.12+ / `uv`
+- このリポジトリの `.python-version` は Python 3.15.3 を指定します。`uv sync` は `uv.lock` に記録された検証済みのライブラリを使用します。
 - `ffmpeg` および `ffplay`（`brew install ffmpeg`）
 - （任意）`VLC` / `IINA` / `mpv`（外部プレイヤーを `VLC → IINA → mpv → ffplay` の順で自動検出して再生）
 - （任意）`rclone`（`brew install rclone` — Google Drive 直接アップロード機能を使う場合のみ）
@@ -84,11 +85,16 @@ stdio ベースの MCP サーバーを内蔵しています。AI クライアン
 
 主な公開ツール: `list_areas`, `list_stations`, `get_programs`, `list_ondemand_series`, `list_ondemand_episodes`, `list_favorites`, `record_live`, `record_timefree`, `record_ondemand`, `list_recordings`, `stop_recording`, `play_live`, `stop_playback`
 
+録音ツールは開始するとすぐに `job_id` を返します。完了状況は `list_recordings` で確認し、途中で止める場合は `stop_recording` に `job_id` を渡してください。`record_ondemand` に渡す `stream_url` は、同じ MCP セッションで先に `list_ondemand_episodes` から取得した URL に限ります。`wait=true` は使用できません。
+
+GUI・CLI・MCP の録音は設定された保存先に保存され、録音一覧も更新されます。自動生成した名前が既存ファイルと重なる場合は別名で保存します。CLI の `--output` と MCP の `output_path` で指定したファイルが既にある場合は上書きせずエラーにします。CLI の明示出力先が通常の保存フォルダの外なら、その出力先フォルダにローカル一覧を作成します。Google Drive 保存時は明示出力先もアップロードし、「ローカルに残す」が無効ならアップロード後に削除します。
+
 ## ファイル一覧
+
+GitHub Actions の CI 設定はリポジトリ直下の `.github/workflows/aircheck-ci.yml` にあります。
 
 ```text
 .
-├── .github/workflows/ci.yml              # GitHub Actions CI（ruff / mypy / pytest）
 ├── pyproject.toml                        # パッケージ定義・依存関係・pytest/ruff 設定
 ├── uv.lock                               # 依存関係ロックファイル
 ├── run.sh                                # 起動スクリプト（GUI / CLI）

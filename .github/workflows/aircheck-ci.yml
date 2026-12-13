@@ -1,0 +1,54 @@
+# AirCheck のオフライン lint・型・テストを push / PR ごとに実行する。
+# 実ネットワークの live テストは radiko が国内 IP 限定のため別途国内で実行する。
+name: AirCheck CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "aircheck/**"
+      - ".github/workflows/aircheck-ci.yml"
+  pull_request:
+    paths:
+      - "aircheck/**"
+      - ".github/workflows/aircheck-ci.yml"
+
+defaults:
+  run:
+    working-directory: aircheck
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Ruff Lint
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --extra dev
+      - run: uv run ruff check src tests
+
+  typecheck:
+    name: Mypy Type Check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --extra dev
+      - run: uv run mypy src
+
+  test:
+    name: Tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: ffmpeg をインストール（オフライン E2E テストで使用）
+        run: brew install ffmpeg
+      - run: uv sync --extra dev
+      - name: pytest（カバレッジ 100%）
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run pytest --cov=aircheck --cov-fail-under=100

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import IO
 
 from aircheck import APP_DISPLAY_NAME
+from aircheck.core.filename import reserve_recording_path
 from aircheck.core.models import (
     OutputFormat,
     RecordingJob,
@@ -241,8 +242,9 @@ class RadioRecorder:
         on_progress: ProgressCallback | None = None,
         post_upload: PostUploadCallback | None = None,
         on_recorded: PostUploadCallback | None = None,
+        auto_rename: bool = False,
     ) -> RecordingJob:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path = reserve_recording_path(output_path, auto_rename=auto_rename)
         job_id = uuid.uuid4().hex[:8]
         job = RecordingJob(
             job_id=job_id,
@@ -268,10 +270,21 @@ class RadioRecorder:
                 args=(job, cancel_event, on_progress, post_upload, on_recorded),
                 daemon=True,
             )
-            worker.start()
+            try:
+                worker.start()
+            except Exception:
+                with self._lock:
+                    self._jobs.pop(job_id, None)
+                    self._cancel_events.pop(job_id, None)
+                output_path.unlink(missing_ok=True)
+                raise
             return job
 
-        proc = self._spawn_ffmpeg(job, stream_url, headers)
+        try:
+            proc = self._spawn_ffmpeg(job, stream_url, headers)
+        except Exception:
+            output_path.unlink(missing_ok=True)
+            raise
 
         with self._lock:
             self._jobs[job_id] = job
@@ -282,7 +295,15 @@ class RadioRecorder:
             args=(job, proc, on_progress, post_upload, on_recorded),
             daemon=True,
         )
-        worker.start()
+        try:
+            worker.start()
+        except Exception:
+            self._terminate_process(proc)
+            with self._lock:
+                self._jobs.pop(job_id, None)
+                self._procs.pop(job_id, None)
+            output_path.unlink(missing_ok=True)
+            raise
         return job
 
     def _run_prefetch_and_record(
@@ -399,7 +420,12 @@ class RadioRecorder:
         err_msg: str,
         on_progress: ProgressCallback | None,
     ) -> None:
-        job.status = final_status
+        if final_status in (RecordingStatus.CANCELED, RecordingStatus.ERROR):
+            try:
+                if job.output_path.is_file() and job.output_path.stat().st_size == 0:
+                    job.output_path.unlink()
+            except OSError:
+                logger.warning("空の録音ファイルを削除できませんでした: %s", job.output_path)
         if final_status in (RecordingStatus.FINISHED, RecordingStatus.CANCELED, RecordingStatus.ERROR):
             # 認証トークン等をメモリに長期間残さない
             job.headers.clear()
@@ -415,6 +441,7 @@ class RadioRecorder:
             error_message=err_msg,
         )
         job.progress = final_progress
+        job.status = final_status
         if final_status in (RecordingStatus.FINISHED, RecordingStatus.CANCELED, RecordingStatus.ERROR):
             with self._lock:
                 self._prune_completed_jobs_locked()
@@ -524,15 +551,22 @@ class RadioRecorder:
                     self._finish_job(
                         job,
                         RecordingStatus.ERROR,
-                        f"Google Drive へのアップロードに失敗しました（ローカルに保存済み）: {exc}",
+                        f"録音後処理に失敗しました（ローカルに保存済み）: {exc}",
                         on_progress,
                     )
                     return
             elif on_recorded is not None:
                 try:
                     on_recorded(job.output_path)
-                except Exception:
+                except Exception as exc:
                     logger.exception("録音後処理（一覧更新など）に失敗しました: %s", job.output_path)
+                    self._finish_job(
+                        job,
+                        RecordingStatus.ERROR,
+                        f"録音後処理に失敗しました（ローカルに保存済み）: {exc}",
+                        on_progress,
+                    )
+                    return
             final_status = RecordingStatus.CANCELED if was_canceled else RecordingStatus.FINISHED
             err_msg = ""
         elif was_canceled:

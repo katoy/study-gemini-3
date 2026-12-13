@@ -44,6 +44,13 @@ STREAM_CHUNK_BYTES = 65536
 _EXTINF_DURATION_RE = re.compile(r"#EXTINF:\s*([0-9]+(?:\.[0-9]+)?)")
 _BANDWIDTH_RE = re.compile(r"BANDWIDTH=(\d+)")
 _SAFE_SUFFIX_RE = re.compile(r"\.[a-zA-Z0-9]{1,5}")
+_UNSUPPORTED_MEDIA_TAGS = (
+    "#EXT-X-MAP:",
+    "#EXT-X-BYTERANGE:",
+    "#EXT-X-DISCONTINUITY",
+    "#EXT-X-GAP",
+    "#EXT-X-I-FRAMES-ONLY",
+)
 
 
 @dataclass(slots=True)
@@ -112,6 +119,8 @@ def _parse_vod_segments(
     if "#EXT-X-ENDLIST" not in lines:
         return None
     if any(ln.startswith("#EXT-X-KEY") and "METHOD=NONE" not in ln for ln in lines):
+        return None
+    if any(ln.startswith(_UNSUPPORTED_MEDIA_TAGS) for ln in lines):
         return None
 
     segments: list[tuple[str, str, float]] = []
@@ -211,9 +220,8 @@ def _download_one(
                 delay = compute_retry_delay(attempt, base=0.2, cap=3.0)
                 if cancel_event.wait(timeout=delay):
                     return 0
-    if last_exc is not None:
-        raise last_exc
-    raise RuntimeError(f"セグメントの取得に失敗しました: {url}")
+    assert last_exc is not None, "segment retry loop must attempt at least once"
+    raise last_exc
 
 
 def _load_playlist_text(
