@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from nhk_radio import cli, core, downloads, text
+from nhk_radio.downloads import filesystem
 
 
 class CoverageGapTest(unittest.TestCase):
@@ -56,11 +57,14 @@ class CoverageGapTest(unittest.TestCase):
             core.refresh_episode_list(program)
 
     def test_downloads_episode_output_matches_not_file(self):
-        # downloads.py: 218 (path.is_file() is False)
-        program = {"site_id": "S", "corner_id": "01", "title": "P"}
-        episode = {"title": "E"}
-        with patch("pathlib.Path.is_file", return_value=False):
-            self.assertFalse(downloads._episode_output_matches(Path("any"), program, episode))
+        # 名前が合っても、ファイルでなければ保存済みとみなさない (path.is_file() が False)
+        from nhk_radio.types import Episode, Program
+        program = Program(title="P", display_title="P", display_date="", site_id="S", corner_id="01", url="")
+        episode = Episode(id="1", title="E", display_title="E", date="20240401", display_date="", broadcast_time="", duration_str="", url="")
+        identity = filesystem._episode_output_identity(program, episode)
+        with patch("pathlib.Path.is_file", return_value=False) as is_file_mock:
+            self.assertFalse(filesystem._episode_output_matches(Path("20240401_P_E.mp3"), identity))
+        is_file_mock.assert_called_once()
 
 
 class CoverageGapExtraTest(unittest.TestCase):
@@ -198,10 +202,10 @@ class CoverageGapExtraTest(unittest.TestCase):
 
     def test_clear_file_scan_cache_without_directory_clears_all(self):
         # downloads.py: 206 (_FILE_SCAN_CACHE.clear() branch)
-        downloads._FILE_SCAN_CACHE[Path("/tmp/a")] = (0.0, [])
-        downloads._FILE_SCAN_CACHE[Path("/tmp/b")] = (0.0, [])
-        downloads._clear_file_scan_cache()
-        self.assertEqual(downloads._FILE_SCAN_CACHE, {})
+        filesystem._FILE_SCAN_CACHE[Path("/tmp/a")] = (0.0, [])
+        filesystem._FILE_SCAN_CACHE[Path("/tmp/b")] = (0.0, [])
+        filesystem._clear_file_scan_cache()
+        self.assertEqual(filesystem._FILE_SCAN_CACHE, {})
 
     def test_episode_output_candidates_filters_and_sorts_by_suffix(self):
         # downloads/filesystem.py: 一致しないファイルを除き、拡張子の優先度 (.mp3 > .m4a) で並べる
@@ -224,9 +228,9 @@ class CoverageGapExtraTest(unittest.TestCase):
                 path.write_text("x", encoding="utf-8")
             # 走査結果の順序を固定するため、filesystem モジュール内で参照される名前を差し替える
             with patch(
-                "nhk_radio.downloads.filesystem._get_cached_glob_files", return_value=[other, m4a, mp3]
+                "nhk_radio.downloads.filesystem._list_cached_files", return_value=[other, m4a, mp3]
             ) as glob_mock:
-                candidates = downloads._episode_output_candidates(d, program, episode)
+                candidates = filesystem._episode_output_candidates(d, program, episode)
             glob_mock.assert_called_once_with(d)
             self.assertEqual(candidates, [mp3, m4a])
 
@@ -248,12 +252,12 @@ class CoverageGapExtraTest(unittest.TestCase):
             vanished_mp3 = d / "20240415_番組A_第1回.mp3"
             with (
                 patch(
-                    "nhk_radio.downloads.filesystem._get_cached_glob_files",
+                    "nhk_radio.downloads.filesystem._list_cached_files",
                     return_value=[vanished_m4a, vanished_mp3],
                 ),
                 patch("nhk_radio.downloads.filesystem._episode_output_matches", return_value=True),
             ):
-                candidates = downloads._episode_output_candidates(d, program, episode)
+                candidates = filesystem._episode_output_candidates(d, program, episode)
             self.assertEqual(candidates, [vanished_mp3, vanished_m4a])
 
     def test_cleanup_partial_episode_files_oserror_logged(self):
@@ -273,7 +277,7 @@ class CoverageGapExtraTest(unittest.TestCase):
             part = d / "20240415_番組A_第1回.mp3.part"
             part.write_text("x", encoding="utf-8")
             with (
-                patch("nhk_radio.downloads.filesystem._program_search_dirs", return_value=[d]),
+                patch("nhk_radio.downloads.filesystem.program_search_dirs", return_value=[d]),
                 patch.object(Path, "unlink", side_effect=OSError("denied")),
                 patch("nhk_radio.downloads.cleanup.logger") as log_mock,
             ):

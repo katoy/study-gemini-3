@@ -35,7 +35,7 @@ def _setup_symlinked_dir(tmp_path: Path) -> tuple[Path, Path]:
     program_dir.mkdir(parents=True)
     os.symlink(outside, program_dir / "sub")
     (program_dir / ".downloaded.json").write_text(
-        json.dumps({"paths": {downloads._episode_key(EPISODE): "sub/victim.mp3"}}), encoding="utf-8"
+        json.dumps({"paths": {downloads.episode_key(EPISODE): "sub/victim.mp3"}}), encoding="utf-8"
     )
     return output_dir, victim
 

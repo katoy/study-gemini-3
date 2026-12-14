@@ -6,6 +6,8 @@ from collections.abc import Iterator
 
 import pytest
 
+from nhk_radio.downloads import filesystem
+
 # init プロセス (pid 1) のプロセスグループ ID 以下は送信対象にしない
 _MIN_SAFE_PGID = 1
 
@@ -43,3 +45,12 @@ def _isolate_user_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest
     user_dirs = tmp_path_factory.mktemp("user_dirs")
     monkeypatch.setenv("NHK_RADIO_CACHE_DIR", str(user_dirs / "cache"))
     monkeypatch.setenv("NHK_RADIO_CONFIG_DIR", str(user_dirs / "config"))
+
+
+@pytest.fixture(autouse=True)
+def _clear_sanitized_title_cache() -> None:
+    """yt-dlp で無害化したタイトルのキャッシュを、テストごとに空にする。
+
+    sanitize_filename を差し替えたテストの結果が、ほかのテストへ持ち越されないようにする。
+    """
+    filesystem._yt_dlp_sanitized_title.cache_clear()

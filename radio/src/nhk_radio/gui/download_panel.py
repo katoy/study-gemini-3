@@ -10,7 +10,8 @@ if TYPE_CHECKING:
 
 from ..cache import clear_all_cache
 from ..constants import NHK_ONDEMAND_URL
-from ..downloads import _episode_key, program_output_dir
+from ..downloads import episode_key as _episode_key
+from ..downloads import program_output_dir
 from ..types import Episode, Program
 
 

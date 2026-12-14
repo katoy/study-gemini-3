@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from nhk_radio.downloads import _format_download_eta
+from nhk_radio.downloads import format_download_eta
 from nhk_radio.gui.activity_view import ActivityView
 from nhk_radio.gui.build import AppShell
 from nhk_radio.gui.episode_view import EpisodeDetailView
@@ -98,7 +98,7 @@ def test_update_progress_with_eta_only_keeps_percent() -> None:
 
     view.update_progress("ep", eta="00:30")
 
-    row["progress_meta_var"].set.assert_called_once_with(f"42% / {_format_download_eta('00:30')}")
+    row["progress_meta_var"].set.assert_called_once_with(f"42% / {format_download_eta('00:30')}")
     row["progress"].configure.assert_not_called()
     row["percent_var"].set.assert_not_called()
     row["status_var"].set.assert_not_called()

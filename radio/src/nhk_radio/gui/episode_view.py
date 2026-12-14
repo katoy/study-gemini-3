@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from ..downloads import _episode_key
+from ..downloads import episode_key as _episode_key
 from ..types import Episode
 from .accessibility import column_width_scale, set_accessible_description, set_accessible_name
 from .toolkit import tk, ttk

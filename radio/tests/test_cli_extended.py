@@ -184,7 +184,7 @@ class CliExtendedTest(unittest.TestCase):
             patch.object(cli, "resolve_program_from_url", return_value=program),
             patch.object(cli, "program_output_dir", return_value=Path(tmp) / "out"),
             patch.object(cli, "program_filename_template", return_value="t"),
-            patch.object(cli, "_yt_dlp_command", return_value=["ls"]),
+            patch.object(cli, "program_download_command", return_value=["ls"]),
             patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=1)),
             patch("nhk_radio.cli.logger") as logger_mock,
         ):

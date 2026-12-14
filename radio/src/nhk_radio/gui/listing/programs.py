@@ -237,7 +237,7 @@ class GuiProgramsMixin:
         if episodes is None:
             self.selected_program_stats_var.set(message)
             return
-        from ...downloads import _episode_key
+        from ...downloads import episode_key as _episode_key
 
         if self.saved_keys_program_key == self._program_key(program):
             saved = str(sum(_episode_key(e) in self.displayed_saved_keys for e in episodes))

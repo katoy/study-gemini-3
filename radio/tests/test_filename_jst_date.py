@@ -58,7 +58,7 @@ def test_early_episode_matches_both_utc_and_jst_named_files(tmp_path: Path, name
     path = tmp_path / name
     path.write_text("x", encoding="utf-8")
 
-    assert filesystem._episode_output_matches(path, PROGRAM, EARLY)
+    assert filesystem._episode_output_matches(path, filesystem._episode_output_identity(PROGRAM, EARLY))
 
 
 @pytest.mark.parametrize("name", ["20250705_番組A_t.mp3", "20250708_番組A_t.mp3"])
@@ -67,7 +67,7 @@ def test_early_episode_does_not_match_adjacent_days(tmp_path: Path, name: str) -
     path = tmp_path / name
     path.write_text("x", encoding="utf-8")
 
-    assert not filesystem._episode_output_matches(path, PROGRAM, EARLY)
+    assert not filesystem._episode_output_matches(path, filesystem._episode_output_identity(PROGRAM, EARLY))
 
 
 def test_evening_episode_does_not_match_previous_day(tmp_path: Path) -> None:
@@ -75,7 +75,7 @@ def test_evening_episode_does_not_match_previous_day(tmp_path: Path) -> None:
     path = tmp_path / "20250706_番組A_t.mp3"
     path.write_text("x", encoding="utf-8")
 
-    assert not filesystem._episode_output_matches(path, PROGRAM, EVENING)
+    assert not filesystem._episode_output_matches(path, filesystem._episode_output_identity(PROGRAM, EVENING))
 
 
 def test_output_patterns_cover_both_dates() -> None:

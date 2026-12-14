@@ -9,7 +9,8 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from ...constants import CACHE_TTL_INFINITE
-from ...downloads import _episode_key, get_downloaded_episode_keys
+from ...downloads import episode_key as _episode_key
+from ...downloads import get_downloaded_episode_keys
 from ...text import _sortable_day_value, _sortable_duration_value, _sortable_timestamp_value
 from ...types import Episode, Program
 from ..accessibility import set_accessible_description

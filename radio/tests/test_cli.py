@@ -124,7 +124,7 @@ class CliHelpersTest(unittest.TestCase):
             patch.object(cli, "resolve_program_from_url", return_value=program),
             patch.object(cli, "program_output_dir", return_value=Path(tmp) / "out"),
             patch.object(cli, "program_filename_template", return_value="t"),
-            patch.object(cli, "_yt_dlp_command", return_value=["ls"]),
+            patch.object(cli, "program_download_command", return_value=["ls"]),
             patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0)) as run_mock,
         ):
             self.assertEqual(cli.download_url_direct("http://url", Path("/tmp"), None, True), 0)
@@ -133,6 +133,36 @@ class CliHelpersTest(unittest.TestCase):
             cmd_args = run_mock.call_args[0][0]
             self.assertIn("ls", cmd_args)
             self.assertIsInstance(cmd_args, list)
+
+    def test_download_url_direct_yt_dlp_argv(self):
+        """番組の一括保存で yt-dlp に渡すコマンドが、件数の有無ごとに従来と同じであること。"""
+        from nhk_radio.constants import YTDLP_CONCURRENT_FRAGMENTS, YTDLP_SOCKET_TIMEOUT
+
+        program = Program(site_id="S", corner_id="01", title="P", display_title="D", display_date="----", url="U")
+        common = [
+            "yt-dlp", "--hls-use-mpegts",
+            "--concurrent-fragments", str(YTDLP_CONCURRENT_FRAGMENTS),
+            "--socket-timeout", str(YTDLP_SOCKET_TIMEOUT),
+        ]
+        audio = ["-x", "--audio-format", "mp3", "--audio-quality", "0"]
+        cases = [
+            (None, True, [*common, *audio, "-o", "OUT/t", "--no-playlist", "--", "U"]),
+            (0, False, [*common, "-o", "OUT/t", "--no-playlist", "--", "U"]),
+            (3, True, [*common, *audio, "-o", "OUT/t", "--playlist-end", "3", "--", "U"]),
+        ]
+        for max_items, audio_only, expected in cases:
+            with (
+                self.subTest(max_items=max_items, audio_only=audio_only),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(cli, "resolve_program_from_url", return_value=program),
+                patch.object(cli, "program_output_dir", return_value=Path(tmp) / "out"),
+                patch.object(cli, "program_filename_template", return_value="t"),
+                patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0)) as run_mock,
+            ):
+                self.assertEqual(cli.download_url_direct("http://url", Path(tmp), max_items, audio_only), 0)
+                out = str(Path(tmp) / "out")
+                cmd = [arg.replace(out, "OUT") for arg in run_mock.call_args.args[0]]
+                self.assertEqual(cmd, expected)
 
     def test_download_url_direct_invalid_url(self):
         with patch.object(cli, "resolve_program_from_url", return_value=None):
