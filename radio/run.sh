@@ -29,7 +29,9 @@ if [ $# -eq 0 ]; then
     echo "GUI モードで起動..."
     # バックグラウンドで実行してログを端末に出す
     # PYTHONUNBUFFERED=1 でログバッファリングを無効化
+    # disown でプロセスをシェルジョブから切り離すが、端末への接続は保持
     PYTHONUNBUFFERED=1 nhk-radio &
+    disown
     
     sleep 0.5
     exit 0
