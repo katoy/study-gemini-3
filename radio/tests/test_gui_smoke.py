@@ -118,7 +118,7 @@ class GuiSmokeTest(unittest.TestCase):
             browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         # 初期状態の確認 (すべて, 音楽, 語学 が含まれているはず)
-        values = browser.program_genre_filter_combo.cget("values")
+        values = browser.program_view.genre_combo.cget("values")
         self.assertIn("音楽", values)
         self.assertEqual(values[-1], "未分類")
 
@@ -127,7 +127,7 @@ class GuiSmokeTest(unittest.TestCase):
         browser._populate_programs()
 
         # コンボボックスの値が更新されているか
-        new_values = browser.program_genre_filter_combo.cget("values")
+        new_values = browser.program_view.genre_combo.cget("values")
         self.assertIn("音楽", new_values)
         self.assertNotIn("語学", new_values)
         self.assertIn("すべて", new_values)
@@ -138,7 +138,7 @@ class GuiSmokeTest(unittest.TestCase):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
             browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
-        with patch.object(browser.program_genre_filter_combo, "configure") as mock_configure:
+        with patch.object(browser.program_view.genre_combo, "configure") as mock_configure:
             browser._update_program_genre_filter_values()
         mock_configure.assert_not_called()
 
@@ -246,19 +246,19 @@ class GuiSmokeTest(unittest.TestCase):
 
                     # 1. 初期化 (デフォルト)
                     browser1 = EpisodeGuiBrowser(self.programs, self.output_dir)
-                    self.assertEqual(browser1.current_theme, "light")
+                    self.assertEqual(browser1.ui_settings.theme, "light")
 
                     # 2. 設定変更と保存
-                    browser1.current_theme = "dark"
-                    browser1.current_font_size = 14
+                    browser1.ui_settings.set_theme("dark")
+                    browser1.ui_settings.set_font_size(14)
                     browser1._save_ui_settings_from_screen()
 
                     # 3. 再起動 (再初期化)
                     browser2 = EpisodeGuiBrowser(self.programs, self.output_dir)
 
                     # 設定が引き継がれているか
-                    self.assertEqual(browser2.current_theme, "dark")
-                    self.assertEqual(int(browser2.current_font_size), 14)
+                    self.assertEqual(browser2.ui_settings.theme, "dark")
+                    self.assertEqual(browser2.ui_settings.font_size, 14)
         finally:
             # テスト終了後にパッチを再開（tearDown で正しく stop されるように）
             for patcher in self.patchers:
@@ -347,7 +347,7 @@ class GuiSmokeTest(unittest.TestCase):
                 # 初回起動: help dialog が schedule される
                 try:
                     _browser1 = EpisodeGuiBrowser(self.programs, self.output_dir)
-                    # after(600, _show_help_dialog) が呼ばれたことを確認
+                    # after(600, help_dialog.show) が呼ばれたことを確認
                     self.assertTrue(self.root.after.called)
                 finally:
                     pass
@@ -360,9 +360,7 @@ class GuiSmokeTest(unittest.TestCase):
                     _browser2 = EpisodeGuiBrowser(self.programs, self.output_dir)
                     # help dialog schedule に関連する after 呼び出しを検索
                     help_scheduled = any(
-                        call[0][1].__name__ == "_show_help_dialog" if callable(call[0][1])
-                        else False
-                        for call in self.root.after.call_args_list
+                        call[0][1] == _browser2.help_dialog.show for call in self.root.after.call_args_list
                     )
                     self.assertFalse(help_scheduled, "help_seen_version が設定済みなら help dialog は schedule されない")
                 finally:
@@ -478,7 +476,7 @@ class GuiSmokeTest(unittest.TestCase):
         """現在のテーマが初期化される。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
             browser = EpisodeGuiBrowser(self.programs, self.output_dir)
-        self.assertIsNotNone(browser.current_theme)
+        self.assertIsNotNone(browser.ui_settings.theme)
 
     def test_displayed_program_initialized(self):
         """表示中プログラムが初期化される。"""
@@ -830,7 +828,7 @@ class GuiFinalTest(unittest.TestCase):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
             b = EpisodeGuiBrowser(self.programs, self.output_dir)
         # active_download_rows 属性が dict であることを確認
-        self.assertIsInstance(b.active_download_rows, dict)
+        self.assertIsInstance(b.activity_view.rows, dict)
 
     def test_program_fetch_queue_not_none(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
@@ -845,7 +843,7 @@ class GuiFinalTest(unittest.TestCase):
     def test_current_theme_not_none(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
             b = EpisodeGuiBrowser(self.programs, self.output_dir)
-        self.assertIsNotNone(b.current_theme)
+        self.assertIsNotNone(b.ui_settings.theme)
 
     def test_displayed_program_none_initially(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
@@ -979,20 +977,20 @@ class GuiFinalTest(unittest.TestCase):
 
         # 1) 修飾キー (Ctrl=0x4) ありの "d" は無視される
         event_ctrl = MagicMock(keysym="d", state=0x4, widget=self.root)
-        self.assertIsNone(b._handle_browser_shortcut(event_ctrl))
+        self.assertIsNone(b.key_router.handle_shortcut(event_ctrl))
         b._start_download_selected.assert_not_called()
 
-        # 2) help_popup 表示中は "d" が無視される
-        b.help_popup = MagicMock()
-        b.help_popup.winfo_exists.return_value = True
+        # 2) ヘルプ表示中は "d" が無視される
+        b.help_dialog.popup = MagicMock()
+        b.help_dialog.popup.winfo_exists.return_value = True
         # D はエピソード一覧にフォーカスがあるときだけ効く (アクセシビリティレビュー B1)
         event_plain = MagicMock(keysym="d", state=0, widget=b.episode_tree)
-        self.assertIsNone(b._handle_browser_shortcut(event_plain))
+        self.assertIsNone(b.key_router.handle_shortcut(event_plain))
         b._start_download_selected.assert_not_called()
 
         # 3) ポップアップが閉じていれば発火する
-        b.help_popup.winfo_exists.return_value = False
-        b._handle_browser_shortcut(event_plain)
+        b.help_dialog.popup.winfo_exists.return_value = False
+        b.key_router.handle_shortcut(event_plain)
         b._start_download_selected.assert_called_once()
 
 

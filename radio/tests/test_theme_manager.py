@@ -40,12 +40,14 @@ class ThemeManagerTest(unittest.TestCase):
         """apply_theme が例外なく実行され、基本属性が設定されることを検証する。"""
         # 実際に適用を試みる (style.theme_use 等の副作用を確認)
         try:
-            self.tm.apply_theme("dark", 12)
+            self.tm.ui_settings.set_theme("dark")
+            self.tm.ui_settings.set_font_size(12)
+            self.tm.apply_theme()
         except Exception as e:
             self.fail(f"apply_theme raised {type(e).__name__} unexpectedly: {e}")
 
-        self.assertEqual(self.tm.current_theme, "dark")
-        self.assertEqual(self.tm.current_font_size, 12)
+        self.assertEqual(self.tm.palette, self.tm._get_palette("dark"))
+        self.assertEqual(self.tm.font_profile, self.tm._get_font_profile(12))
 
     def test_wcag_accent_button_contrast(self):
         """アクセントボタンの on_accent / accent 組み合わせが WCAG AA (4.5:1) を満たす。"""

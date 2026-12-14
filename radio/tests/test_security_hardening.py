@@ -200,7 +200,7 @@ def test_play_episode_file_rejects_non_media_extension(tmp_path: Path) -> None:
 
     status = MagicMock()
     fake_self = _operations_host(
-        displayed_episode_map={"item": EPISODE},
+        episode_view=SimpleNamespace(episodes_by_item={"item": EPISODE}),
         displayed_program=PROGRAM,
         output_dir=output_dir,
         audio_only=False,
@@ -231,7 +231,7 @@ def test_play_episode_file_rejects_outside_symlink_parent(tmp_path: Path) -> Non
 
     status = MagicMock()
     fake_self = _operations_host(
-        displayed_episode_map={"item": EPISODE},
+        episode_view=SimpleNamespace(episodes_by_item={"item": EPISODE}),
         displayed_program=PROGRAM,
         output_dir=output_dir,
         audio_only=True,
@@ -262,7 +262,7 @@ def test_play_episode_file_rejects_file_symlink_pointing_outside(tmp_path: Path)
 
     status = MagicMock()
     fake_self = _operations_host(
-        displayed_episode_map={"item": EPISODE},
+        episode_view=SimpleNamespace(episodes_by_item={"item": EPISODE}),
         displayed_program=PROGRAM,
         output_dir=output_dir,
         audio_only=True,
@@ -288,7 +288,7 @@ def test_play_episode_file_allows_valid_media_inside_output_dir(tmp_path: Path) 
 
     status = MagicMock()
     fake_self = _operations_host(
-        displayed_episode_map={"item": EPISODE},
+        episode_view=SimpleNamespace(episodes_by_item={"item": EPISODE}),
         displayed_program=PROGRAM,
         output_dir=output_dir,
         audio_only=False,

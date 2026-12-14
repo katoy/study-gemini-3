@@ -22,12 +22,18 @@ if TYPE_CHECKING:
 
     from ..types import Episode, Program
     from .activity_view import ActivityView
+    from .cell_selection import CellSelection
     from .data_manager import DataManager
     from .download_manager import DownloadManager
     from .episode_view import EpisodeDetailView
+    from .help_dialog import HelpDialog
     from .list_queries import SortState
     from .program_view import ProgramListView
+    from .saved_keys import SavedKeysTracker
     from .settings_view import SettingsView
+    from .theme_manager import ThemeManager
+    from .tooltip import Tooltip
+    from .ui_settings import UiSettingsModel
 
 
 class GuiBrowserContract:
@@ -43,20 +49,25 @@ class GuiBrowserContract:
     settings_view: SettingsView
     data_manager: DataManager
     download_manager: DownloadManager
+    theme_manager: ThemeManager
+    # テーマと文字サイズの状態 (表示中・保存済み・未保存の変更の有無)
+    ui_settings: UiSettingsModel
+    help_dialog: HelpDialog
+    tooltip: Tooltip
+    cell_selection: CellSelection
+    # 表示中の番組の保存状態。判定はバックグラウンドで行う (G13)
+    saved_episodes: SavedKeysTracker
 
     # ========================
-    # ウィジェット (ビューが持つものの別名)
+    # 一覧の Treeview (ビューが持つものを読み取り専用で返す)
     # ========================
-    program_tree: ttk.Treeview
-    program_search_entry: ttk.Combobox
-    episode_tree: ttk.Treeview
-    episode_search_entry: ttk.Entry
-    episode_saved_only_check: ttk.Checkbutton
-    favorite_button: ttk.Button
-    fetch_button: ttk.Button
-    copy_cell_button: ttk.Button
-    selected_cell_area: ttk.Frame
-    selected_cell_entry: ttk.Entry
+    @property
+    @abstractmethod
+    def program_tree(self) -> ttk.Treeview: ...
+
+    @property
+    @abstractmethod
+    def episode_tree(self) -> ttk.Treeview: ...
 
     # ========================
     # 画面の変数 (StringVar / BooleanVar)
@@ -69,12 +80,9 @@ class GuiBrowserContract:
     selected_program_stats_var: tk.StringVar
     favorite_button_var: tk.StringVar
     fetch_button_var: tk.StringVar
-    episode_title_var: tk.StringVar
     episode_message_var: tk.StringVar
     episode_search_var: tk.StringVar
     episode_saved_only_var: tk.BooleanVar
-    selected_cell_meta_var: tk.StringVar
-    selected_cell_value_var: tk.StringVar
     settings_button_var: tk.StringVar
 
     # ========================
@@ -85,7 +93,6 @@ class GuiBrowserContract:
     favorite_programs: list[str]
     program_search_history: list[str]
     program_order_map: dict[str | None, int]
-    program_tree_programs: dict[str, Program]
     selected_program_key: str | None
     program_sort_state: SortState
     program_overview_state: tuple[Program, list[Episode] | None, str] | None
@@ -96,20 +103,9 @@ class GuiBrowserContract:
     # ========================
     displayed_program: Program | None
     displayed_episodes: list[Episode]
-    displayed_episode_map: dict[str, Episode]
     selected_episode_keys: tuple[str, ...]
     episode_sort_state: SortState
-    # 表示中の番組の保存状態のキャッシュと、その非同期判定の状態 (G13)
-    displayed_saved_keys: set[str]
-    saved_keys_program_key: str | None
-    saved_keys_generation: int
-    saved_keys_queue: queue.Queue[tuple[Program, int, set[str] | None]]
-    saved_keys_poll_id: str | None
     saved_button_refresh_pending: bool
-    # 選択セル欄に出している一覧と列 (一覧のパス名, 列番号)
-    selected_tree_cell: tuple[str, int] | None
-    tooltip_window: tk.Toplevel | None
-    tooltip_label: tk.Label | None
     episode_context_menu: tk.Menu | None
 
     # ========================
@@ -117,10 +113,12 @@ class GuiBrowserContract:
     # ========================
     output_dir: Path
     audio_only: bool
+    genre: str | None
     loading: bool
     download_polling: bool
     download_result_queue: queue.Queue[tuple[str, str, Program, Episode, Any]]
     fetch_result_queue: queue.Queue[tuple[Program, list[Episode], str, str | None]] | None
+    program_fetch_queue: queue.Queue[tuple[list[Program], str | None]]
     _search_timer: str | None
     _episode_search_timer: str | None
 
@@ -142,6 +140,9 @@ class GuiBrowserContract:
 
     @abstractmethod
     def _toggle_program_sort(self, col: str) -> None: ...
+
+    @abstractmethod
+    def _apply_program_filters(self) -> None: ...
 
     @abstractmethod
     def _update_program_overview(
@@ -181,9 +182,6 @@ class GuiBrowserContract:
     @abstractmethod
     def _is_saved_item(self, item_id: str) -> bool: ...
 
-    @abstractmethod
-    def _set_selected_tree_cell(self, tree: ttk.Treeview, column_id: str, value: str) -> None: ...
-
     # ========================
     # GuiOperationsMixin が実装する
     # ========================
@@ -194,13 +192,10 @@ class GuiBrowserContract:
     def _tree_cell_from_event(self, tree: ttk.Treeview, event: Any) -> tuple[str, str, str] | None: ...
 
     @abstractmethod
-    def _sync_selected_tree_cell(self, tree: ttk.Treeview) -> None: ...
-
-    @abstractmethod
     def _play_episode_file(self, item_id: str) -> None: ...
 
     # ========================
-    # GuiDownloadsMixin が実装する
+    # GuiFetchMixin が実装する
     # ========================
     @abstractmethod
     def _start_fetch_selected(self, _event: Any = None, silent: bool = False) -> str: ...
@@ -209,13 +204,17 @@ class GuiBrowserContract:
     def _refresh_fetch_button_label(self) -> None: ...
 
     @abstractmethod
+    def _start_fetch_programs(self, genre: str | None = None) -> None: ...
+
+    # ========================
+    # GuiDownloadsMixin が実装する
+    # ========================
+    @abstractmethod
     def _enqueue_download(self, program: Program, episode: Episode) -> bool: ...
 
     # ========================
     # EpisodeGuiBrowser が実装する
     # ========================
-    @abstractmethod
-    def _start_fetch_programs(self, genre: str | None = None) -> None: ...
 
     @abstractmethod
     def _persist_search_history(self) -> None: ...

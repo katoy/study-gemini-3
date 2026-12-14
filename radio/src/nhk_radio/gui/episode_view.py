@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 from ..downloads import episode_key as _episode_key
 from ..types import Episode
@@ -53,31 +55,33 @@ def keyboard_menu_sequences(windowing_system: str) -> tuple[str, ...]:
     return ("<Shift-F10>",)
 
 
-class EpisodeActions(Protocol):
-    def _start_fetch_selected(self, event=None): ...
-    def _start_download_selected(self, event=None): ...
-    def _toggle_favorite_selected(self, event=None): ...
-    def _open_selected_program_folder(self, event=None): ...
-    def _select_unsaved_episodes(self, event=None): ...
-    def _clear_episode_search(self, event=None): ...
-    def _hide_error_banner(self): ...
-    def _toggle_episode_sort(self, column: str): ...
-    def _update_episode_tree_headings(self): ...
-    def _on_episode_tree_click(self, event): ...
-    def _on_episode_tree_motion(self, event): ...
-    def _on_episode_tree_leave(self, event): ...
-    def _on_episode_selection_change(self, event=None): ...
-    def _copy_selected_cell_to_clipboard(self, event=None): ...
-    def _on_episode_tree_right_click(self, event): ...
-    def _on_episode_tree_menu_key(self, event=None): ...
-    def _move_selected_tree_cell(self, tree: ttk.Treeview, step: int): ...
+@dataclass(frozen=True)
+class EpisodeCallbacks:
+    """エピソード一覧のビューから呼ぶ処理。ボタンからは引数なし、キーやマウスからはイベントを渡して呼ぶ。"""
+
+    start_fetch: Callable[..., Any]
+    start_download: Callable[..., Any]
+    toggle_favorite: Callable[..., Any]
+    open_program_folder: Callable[..., Any]
+    select_unsaved: Callable[..., Any]
+    clear_search: Callable[..., Any]
+    hide_error_banner: Callable[[], Any]
+    toggle_sort: Callable[[str], Any]
+    on_tree_click: Callable[[Any], Any]
+    on_tree_motion: Callable[[Any], Any]
+    on_tree_leave: Callable[[Any], Any]
+    on_selection_change: Callable[..., Any]
+    copy_selected_cell: Callable[..., Any]
+    on_right_click: Callable[[Any], Any]
+    on_menu_key: Callable[..., Any]
+    move_selected_cell: Callable[[Any, int], Any]
 
 
 class EpisodeDetailView:
     def __init__(
         self,
         parent: ttk.Panedwindow,
-        actions: EpisodeActions,
+        callbacks: EpisodeCallbacks,
         *,
         title_var: tk.StringVar,
         meta_var: tk.StringVar,
@@ -113,25 +117,25 @@ class EpisodeDetailView:
         self.favorite_button = ttk.Button(
             hero_actions,
             textvariable=resolved_favorite_var,
-            command=actions._toggle_favorite_selected,
+            command=callbacks.toggle_favorite,
             style="Quiet.TButton",
         )
         self.favorite_button.grid(row=0, column=0, sticky="e", padx=(0, 6))
         self.open_folder_button = ttk.Button(
             hero_actions,
             text="保存先を開く",
-            command=actions._open_selected_program_folder,
+            command=callbacks.open_program_folder,
             style="Quiet.TButton",
         )
         self.open_folder_button.grid(row=0, column=1, sticky="e", padx=(0, 6))
         self.fetch_button = ttk.Button(
-            hero_actions, textvariable=fetch_var, command=actions._start_fetch_selected, style="Quiet.TButton"
+            hero_actions, textvariable=fetch_var, command=callbacks.start_fetch, style="Quiet.TButton"
         )
         self.fetch_button.grid(row=0, column=2, sticky="e")
         self.download_button = ttk.Button(
             hero_actions,
             text="選択エピソードをダウンロード",
-            command=actions._start_download_selected,
+            command=callbacks.start_download,
             style="Accent.TButton",
         )
         self.download_button.grid(row=1, column=0, columnspan=3, sticky="e", pady=(8, 0))
@@ -151,8 +155,8 @@ class EpisodeDetailView:
         self.search_entry = ttk.Entry(tools, textvariable=search_var)
         self.search_entry.grid(row=0, column=1, sticky="ew")
         set_accessible_name(self.search_entry, "エピソードを絞り込み")
-        self.search_entry.bind("<Escape>", actions._clear_episode_search)
-        ttk.Button(tools, text="クリア", command=actions._clear_episode_search, style="Quiet.TButton").grid(
+        self.search_entry.bind("<Escape>", callbacks.clear_search)
+        ttk.Button(tools, text="クリア", command=callbacks.clear_search, style="Quiet.TButton").grid(
             row=0, column=2, padx=(8, 0)
         )
         self.saved_only_check = ttk.Checkbutton(
@@ -160,7 +164,7 @@ class EpisodeDetailView:
         )
         self.saved_only_check.grid(row=0, column=3, padx=(12, 0))
         self.select_unsaved_button = ttk.Button(
-            tools, text="未保存を選択", command=actions._select_unsaved_episodes, style="Quiet.TButton"
+            tools, text="未保存を選択", command=callbacks.select_unsaved, style="Quiet.TButton"
         )
         self.select_unsaved_button.grid(row=0, column=4, padx=(8, 0))
         filter_summary = ttk.Frame(section, style="CardInner.TFrame")
@@ -179,12 +183,12 @@ class EpisodeDetailView:
         self.error_banner_label = ttk.Label(self.error_banner_frame, text="", style="ErrorBanner.TLabel")
         self.error_banner_label.grid(row=0, column=0, sticky="w", padx=(10, 8), pady=6)
         self.error_retry_button = ttk.Button(
-            self.error_banner_frame, text="↺ 再試行", style="Quiet.TButton", command=actions._start_fetch_selected
+            self.error_banner_frame, text="↺ 再試行", style="Quiet.TButton", command=callbacks.start_fetch
         )
         self.error_retry_button.grid(row=0, column=1, padx=(0, 4), pady=4)
         set_accessible_name(self.error_retry_button, "一覧の取得を再試行")
         close_error_button = ttk.Button(
-            self.error_banner_frame, text="✕", style="Quiet.TButton", command=actions._hide_error_banner
+            self.error_banner_frame, text="✕", style="Quiet.TButton", command=callbacks.hide_error_banner
         )
         close_error_button.grid(row=0, column=2, padx=(0, 8), pady=4)
         set_accessible_name(close_error_button, "エラー表示を閉じる")
@@ -199,7 +203,7 @@ class EpisodeDetailView:
             ("duration", "長さ", "e"),
             ("title", "タイトル", "w"),
         ):
-            self.tree.heading(column, text=text, anchor=anchor, command=lambda col=column: actions._toggle_episode_sort(col))
+            self.tree.heading(column, text=text, anchor=anchor, command=lambda col=column: callbacks.toggle_sort(col))
         self.tree.column("saved", width=EPISODE_FIXED_COLUMN_WIDTHS["saved"], anchor="center", stretch=False)
         self.tree.column("date", width=EPISODE_FIXED_COLUMN_WIDTHS["date"], anchor="w", stretch=False)
         self.tree.column("duration", width=EPISODE_FIXED_COLUMN_WIDTHS["duration"], anchor="e", stretch=False)
@@ -215,24 +219,24 @@ class EpisodeDetailView:
         self.episodes_by_item: dict[str, Episode] = {}
 
         for sequence, callback in (
-            ("<ButtonRelease-1>", actions._on_episode_tree_click),
-            ("<Motion>", actions._on_episode_tree_motion),
-            ("<Leave>", actions._on_episode_tree_leave),
-            ("<Double-1>", actions._start_download_selected),
-            ("<Return>", actions._start_download_selected),
-            ("<<TreeviewSelect>>", actions._on_episode_selection_change),
-            ("<Control-c>", actions._copy_selected_cell_to_clipboard),
-            ("<Command-c>", actions._copy_selected_cell_to_clipboard),
+            ("<ButtonRelease-1>", callbacks.on_tree_click),
+            ("<Motion>", callbacks.on_tree_motion),
+            ("<Leave>", callbacks.on_tree_leave),
+            ("<Double-1>", callbacks.start_download),
+            ("<Return>", callbacks.start_download),
+            ("<<TreeviewSelect>>", callbacks.on_selection_change),
+            ("<Control-c>", callbacks.copy_selected_cell),
+            ("<Command-c>", callbacks.copy_selected_cell),
         ):
             self.tree.bind(sequence, callback)
         windowing_system = str(self.tree.tk.call("tk", "windowingsystem"))
         for sequence in context_menu_buttons(windowing_system):
-            self.tree.bind(sequence, actions._on_episode_tree_right_click)
+            self.tree.bind(sequence, callbacks.on_right_click)
         for sequence in keyboard_menu_sequences(windowing_system):
-            self.tree.bind(sequence, actions._on_episode_tree_menu_key)
+            self.tree.bind(sequence, callbacks.on_menu_key)
         # ←→ で選択セルの列を動かす。セル単位のコピーをキーボードでもできるようにする (アクセシビリティレビュー C1)
-        self.tree.bind("<Left>", lambda _event: actions._move_selected_tree_cell(self.tree, -1))
-        self.tree.bind("<Right>", lambda _event: actions._move_selected_tree_cell(self.tree, 1))
+        self.tree.bind("<Left>", lambda _event: callbacks.move_selected_cell(self.tree, -1))
+        self.tree.bind("<Right>", lambda _event: callbacks.move_selected_cell(self.tree, 1))
 
     def clear(self) -> None:
         """一覧を空にして、番組未表示の状態に戻す。"""

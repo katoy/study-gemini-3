@@ -5,14 +5,15 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any
 
 from .accessibility import set_accessible_name, set_accessible_value
 from .activity_view import ActivityView
-from .episode_view import EpisodeActions, EpisodeDetailView
+from .cell_selection import CellSelection
+from .episode_view import EpisodeCallbacks, EpisodeDetailView
 from .logo import create_brand_logo
-from .program_view import ProgramListActions, ProgramListView
-from .settings_view import SettingsActions, SettingsView
+from .program_view import ProgramListCallbacks, ProgramListView
+from .settings_view import SettingsCallbacks, SettingsView
 from .shortcuts import render_status_hint
 from .toolkit import tk, ttk
 
@@ -26,8 +27,6 @@ SETTINGS_DIALOG_MIN_SIZE = (720, 480)
 @dataclass(frozen=True)
 class UiVars:
     status: tk.StringVar
-    selected_cell_meta: tk.StringVar
-    selected_cell_value: tk.StringVar
     settings_button: tk.StringVar
     program_search: tk.StringVar
     program_genre: tk.StringVar
@@ -50,18 +49,17 @@ class UiVars:
     favorite_button: tk.StringVar | None = None
 
 
-class ShellActions(ProgramListActions, EpisodeActions, SettingsActions, Protocol):
-    def _show_help_dialog(self, event=None): ...
-    def _clear_cache(self): ...
-    def _toggle_settings_screen(self): ...
-    def _copy_selected_cell_to_clipboard(self, event=None): ...
-    def _hide_selected_cell_area(self): ...
-    def _focus_program_search(self, event=None): ...
-    def _focus_episode_search(self, event=None): ...
-    def _handle_escape(self, event=None): ...
-    def _handle_browser_shortcut(self, event): ...
-    def _on_cancel_one(self, episode_key: str): ...
-    def _on_cancel_all(self): ...
+@dataclass(frozen=True)
+class ShellCallbacks:
+    """画面全体から呼ぶ処理。番組一覧・エピソード一覧・表示設定の各ビューに渡す分も持つ。"""
+
+    program: ProgramListCallbacks
+    episode: EpisodeCallbacks
+    settings: SettingsCallbacks
+    show_help: Callable[[], Any]
+    toggle_settings: Callable[[], Any]
+    cancel_download: Callable[[str], Any]
+    cancel_all_downloads: Callable[[], Any]
 
 
 class AppShell:
@@ -70,14 +68,16 @@ class AppShell:
     def __init__(
         self,
         root: tk.Tk,
-        actions: ShellActions,
+        callbacks: ShellCallbacks,
         palette: dict[str, str],
         variables: UiVars,
         search_history: list[str],
         genre_values: Callable[[], list[str]],
+        cell_selection: CellSelection,
     ) -> None:
         self.root = root
-        self.actions = actions
+        self.cell_selection = cell_selection
+        self.callbacks = callbacks
         self.palette = palette
         self.variables = variables
         main = ttk.Frame(root, padding=16)
@@ -102,7 +102,7 @@ class AppShell:
         self.program_view = ProgramListView(
             root,
             self.browser_panes,
-            actions,
+            callbacks.program,
             variables.program_search,
             variables.program_genre,
             variables.program_summary,
@@ -113,7 +113,7 @@ class AppShell:
         self.browser_panes.add(right_panes, weight=23)
         self.episode_view = EpisodeDetailView(
             right_panes,
-            actions,
+            callbacks.episode,
             title_var=variables.program_title,
             meta_var=variables.program_meta,
             stats_var=variables.program_stats,
@@ -130,14 +130,14 @@ class AppShell:
             right_panes,
             variables.progress,
             self._build_scrollable_frame,
-            actions._on_cancel_one,
-            actions._on_cancel_all,
+            callbacks.cancel_download,
+            callbacks.cancel_all_downloads,
         )
         # 表示設定はメイン画面を切り替えず、モーダルダイアログで開く (L3)
         self.settings_dialog = self._build_settings_dialog()
         self.settings_view = SettingsView(
             self.settings_dialog,
-            actions,
+            callbacks.settings,
             self._build_scrollable_frame,
             theme_var=variables.theme,
             font_size_var=variables.font_size,
@@ -146,7 +146,6 @@ class AppShell:
             settings_summary_var=variables.settings_summary,
         )
         self._build_status_bar()
-        self._bind_root_events()
 
     def _build_settings_dialog(self) -> tk.Toplevel:
         """表示設定ダイアログを非表示の状態で作る。"""
@@ -159,7 +158,7 @@ class AppShell:
         dialog.columnconfigure(0, weight=1)
         dialog.rowconfigure(0, weight=1)
         # 閉じるボタンも「番組一覧に戻る」と同じ扱いにし、未保存の確認を通す
-        dialog.protocol("WM_DELETE_WINDOW", self.actions._toggle_settings_screen)
+        dialog.protocol("WM_DELETE_WINDOW", self.callbacks.toggle_settings)
         return dialog
 
     def _center_settings_dialog(self) -> None:
@@ -227,12 +226,12 @@ class AppShell:
         header_actions = ttk.Frame(header_right, style="CardInner.TFrame")
         header_actions.grid(row=0, column=0, sticky="e")
         ttk.Button(
-            header_actions, text="ヘルプ", command=self.actions._show_help_dialog, style="Quiet.TButton"
+            header_actions, text="ヘルプ", command=self.callbacks.show_help, style="Quiet.TButton"
         ).grid(row=0, column=0, padx=(0, 8))
         self.settings_button = ttk.Button(
             header_actions,
             textvariable=self.variables.settings_button,
-            command=self.actions._toggle_settings_screen,
+            command=self.callbacks.toggle_settings,
             style="Toggle.TButton",
         )
         self.settings_button.grid(row=0, column=1)
@@ -256,46 +255,5 @@ class AppShell:
             style="StatusHint.TLabel",
             anchor="e",
         ).grid(row=0, column=2, sticky="e", padx=(12, 0))
-        self.selected_cell_area = ttk.Frame(status_area)
-        self.selected_cell_area.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(8, 0))
-        self.selected_cell_area.columnconfigure(1, weight=1)
-        ttk.Label(
-            self.selected_cell_area, textvariable=self.variables.selected_cell_meta, style="Status.TLabel"
-        ).grid(row=0, column=0, sticky="w", padx=(0, 12))
-        self.selected_cell_entry = ttk.Entry(
-            self.selected_cell_area, textvariable=self.variables.selected_cell_value
-        )
-        self.selected_cell_entry.grid(row=0, column=1, sticky="ew")
-        self.selected_cell_entry.state(["readonly"])
-        set_accessible_name(self.selected_cell_entry, "選択セルの値")
-        self.copy_cell_button = ttk.Button(
-            self.selected_cell_area,
-            text="セル値をコピー",
-            command=self.actions._copy_selected_cell_to_clipboard,
-            style="Quiet.TButton",
-        )
-        self.copy_cell_button.grid(row=0, column=2, sticky="e", padx=(8, 0))
-        self.copy_cell_button.state(["disabled"])
-        close_cell_button = ttk.Button(
-            self.selected_cell_area,
-            text="✕",
-            command=self.actions._hide_selected_cell_area,
-            style="Quiet.TButton",
-            width=3,
-        )
-        close_cell_button.grid(row=0, column=3, sticky="e", padx=(8, 0))
-        set_accessible_name(close_cell_button, "選択セル欄を閉じる")
-        # 普段は一覧の高さを優先して隠し、セルをクリックしたときだけ表示する (L2)
-        self.selected_cell_area.grid_remove()
-
-    def _bind_root_events(self) -> None:
-        for sequence, callback in (
-            ("<Control-f>", self.actions._focus_program_search),
-            ("<Command-f>", self.actions._focus_program_search),
-            ("<Control-l>", self.actions._focus_episode_search),
-            ("<Command-l>", self.actions._focus_episode_search),
-            ("<F1>", self.actions._show_help_dialog),
-            ("<Escape>", self.actions._handle_escape),
-            ("<KeyPress>", self.actions._handle_browser_shortcut),
-        ):
-            self.root.bind_all(sequence, callback, add="+")
+        # セルをクリックしたときだけ出す選択セル欄 (L2)
+        self.cell_selection.build(status_area)

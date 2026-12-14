@@ -37,20 +37,17 @@ def run_auto_commands(browser: "EpisodeGuiBrowser"):
             browser._select_program_item(children[0])
             browser._on_program_select()
             time.sleep(2)
-            if hasattr(browser, "fetch_button"):
-                browser.fetch_button.invoke()
+            browser.episode_view.fetch_button.invoke()
         time.sleep(8)
         ep_children = browser.episode_tree.get_children()
         if ep_children:
             browser.episode_tree.selection_set(ep_children[0])
             browser.episode_tree.focus(ep_children[0])
             time.sleep(2)
-            if hasattr(browser, "download_button"):
-                browser.download_button.invoke()
+            browser.episode_view.download_button.invoke()
             start_wait = time.time()
             while time.time() - start_wait < 30:
-                has_active = any(row["state"] == "running" for row in browser.active_download_rows.values())
-                if not has_active and browser.active_download_rows:
+                if not browser.activity_view.has_running() and browser.activity_view.rows:
                     break
                 time.sleep(1)
         time.sleep(3)

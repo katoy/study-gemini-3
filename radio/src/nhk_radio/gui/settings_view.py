@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Protocol
+from dataclasses import dataclass
+from typing import Any
 
 from ..config import UI_FONT_SIZE_MAX_PT, UI_FONT_SIZE_MIN_PT, UI_THEMES
 from .toolkit import tk, ttk
@@ -12,27 +13,30 @@ from .toolkit import tk, ttk
 THEME_LABELS = {"light": "ライト", "dark": "ダーク", "high_contrast": "ハイコントラスト"}
 
 
-class SettingsActions(Protocol):
-    def _toggle_settings_screen(self): ...
-    def _clear_cache(self): ...
-    def _reset_ui_settings(self): ...
-    def _save_ui_settings_from_screen(self): ...
-    def _apply_theme(self, theme_name: str): ...
-    def _decrease_font_size(self): ...
-    def _increase_font_size(self): ...
-    def _apply_font_size_preset(self, size_pt: int): ...
-    def _on_font_size_scale(self, value): ...
-    def _on_font_size_scale_left(self, event): ...
-    def _on_font_size_scale_right(self, event): ...
-    def _on_font_size_scale_home(self, event): ...
-    def _on_font_size_scale_end(self, event): ...
+@dataclass(frozen=True)
+class SettingsCallbacks:
+    """表示設定のビューから呼ぶ処理。"""
+
+    close: Callable[[], Any]
+    clear_cache: Callable[[], Any]
+    reset: Callable[[], Any]
+    save: Callable[[], Any]
+    apply_theme: Callable[[str], Any]
+    decrease_font_size: Callable[[], Any]
+    increase_font_size: Callable[[], Any]
+    apply_font_size_preset: Callable[[int], Any]
+    on_scale: Callable[[str], Any]
+    on_scale_left: Callable[[Any], Any]
+    on_scale_right: Callable[[Any], Any]
+    on_scale_home: Callable[[Any], Any]
+    on_scale_end: Callable[[Any], Any]
 
 
 class SettingsView:
     def __init__(
         self,
         screen_container: tk.Misc,
-        actions: SettingsActions,
+        callbacks: SettingsCallbacks,
         create_scrollable_frame: Callable[..., tuple[Any, Any, Any, Any]],
         *,
         theme_var: tk.StringVar,
@@ -42,7 +46,7 @@ class SettingsView:
         settings_summary_var: tk.StringVar,
     ) -> None:
         self.screen_container = screen_container
-        self.actions = actions
+        self.callbacks = callbacks
         self._build_scrollable_frame = create_scrollable_frame
         self.theme_var = theme_var
         self.font_size_var = font_size_var
@@ -88,21 +92,21 @@ class SettingsView:
         settings_actions = ttk.Frame(settings_header, style="CardInner.TFrame")
         settings_actions.grid(row=0, column=1, sticky="e")
         self.clear_cache_button = ttk.Button(
-            settings_actions, text="キャッシュを全削除", command=self.actions._clear_cache, style="Quiet.TButton"
+            settings_actions, text="キャッシュを全削除", command=self.callbacks.clear_cache, style="Quiet.TButton"
         )
         self.clear_cache_button.grid(row=0, column=0, padx=(0, 8))
         ttk.Button(
-            settings_actions, text="規定値にリセット", command=self.actions._reset_ui_settings, style="Quiet.TButton"
+            settings_actions, text="規定値にリセット", command=self.callbacks.reset, style="Quiet.TButton"
         ).grid(row=0, column=1, padx=(0, 8))
         self.settings_save_button = ttk.Button(
             settings_actions,
             textvariable=self.settings_save_button_var,
-            command=self.actions._save_ui_settings_from_screen,
+            command=self.callbacks.save,
             style="Accent.TButton",
         )
         self.settings_save_button.grid(row=0, column=2)
         ttk.Button(
-            settings_actions, text="閉じる", command=self.actions._toggle_settings_screen, style="Quiet.TButton"
+            settings_actions, text="閉じる", command=self.callbacks.close, style="Quiet.TButton"
         ).grid(row=0, column=3, padx=(8, 0))
         ttk.Label(
             self.settings_inner,
@@ -125,7 +129,7 @@ class SettingsView:
                 text=THEME_LABELS[theme],
                 value=theme,
                 variable=self.theme_var,
-                command=lambda: self.actions._apply_theme(self.theme_var.get()),
+                command=lambda: self.callbacks.apply_theme(self.theme_var.get()),
                 style="Settings.TRadiobutton",
             ).grid(row=row, column=0, sticky="w", pady=(0, 8))
 
@@ -152,13 +156,13 @@ class SettingsView:
         font_quick_actions = ttk.Frame(font_group, style="CardInner.TFrame")
         font_quick_actions.grid(row=1, column=0, sticky="ew")
         font_quick_actions.columnconfigure(1, weight=1)
-        ttk.Button(font_quick_actions, text="小さく", command=self.actions._decrease_font_size, style="FontStep.TButton").grid(
+        ttk.Button(font_quick_actions, text="小さく", command=self.callbacks.decrease_font_size, style="FontStep.TButton").grid(
             row=0, column=0, sticky="w"
         )
         ttk.Label(font_quick_actions, textvariable=self.font_size_display_var, style="SettingsValue.TLabel").grid(
             row=0, column=1
         )
-        ttk.Button(font_quick_actions, text="大きく", command=self.actions._increase_font_size, style="FontStep.TButton").grid(
+        ttk.Button(font_quick_actions, text="大きく", command=self.callbacks.increase_font_size, style="FontStep.TButton").grid(
             row=0, column=2, sticky="e"
         )
 
@@ -172,7 +176,7 @@ class SettingsView:
             ttk.Button(
                 preset_row,
                 text=f"{preset} pt",
-                command=lambda value=preset: self.actions._apply_font_size_preset(value),
+                command=lambda value=preset: self.callbacks.apply_font_size_preset(value),
                 style=f"FontPreset{preset}.TButton",
                 width=5,
             ).grid(row=0, column=index, padx=(0, 8))
@@ -187,15 +191,15 @@ class SettingsView:
             from_=UI_FONT_SIZE_MIN_PT,
             to=UI_FONT_SIZE_MAX_PT,
             variable=self.font_size_var,
-            command=self.actions._on_font_size_scale,
+            command=self.callbacks.on_scale,
             style="Settings.Horizontal.TScale",
             takefocus=True,
         )
         self.font_size_scale.grid(row=0, column=1, sticky="ew")
-        self.font_size_scale.bind("<Left>", self.actions._on_font_size_scale_left)
-        self.font_size_scale.bind("<Right>", self.actions._on_font_size_scale_right)
-        self.font_size_scale.bind("<Home>", self.actions._on_font_size_scale_home)
-        self.font_size_scale.bind("<End>", self.actions._on_font_size_scale_end)
+        self.font_size_scale.bind("<Left>", self.callbacks.on_scale_left)
+        self.font_size_scale.bind("<Right>", self.callbacks.on_scale_right)
+        self.font_size_scale.bind("<Home>", self.callbacks.on_scale_home)
+        self.font_size_scale.bind("<End>", self.callbacks.on_scale_end)
         ttk.Label(font_control, text="大", style="CardMeta.TLabel").grid(row=0, column=2, sticky="e", padx=(12, 0))
 
     def _build_settings_preview_section(self) -> None:

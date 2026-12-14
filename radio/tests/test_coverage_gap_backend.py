@@ -457,9 +457,9 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         from nhk_radio.gui.theme_manager import ThemeManager
         with patch("nhk_radio.gui.theme_manager.config.load_ui_settings", return_value={"theme": "dark", "font_size_pt": 12, "program_search_history": []}):
             tm = ThemeManager(MagicMock())
-            # プレビュー適用で current_theme が変わる
-            tm.current_theme = "light"
-            tm.current_font_size = 14
+            # プレビュー適用で表示中のテーマと文字サイズが変わる
+            tm.ui_settings.set_theme("light")
+            tm.ui_settings.set_font_size(14)
             with patch("nhk_radio.gui.theme_manager.config.save_ui_settings") as save_mock:
                 tm.save_search_history(["検索語"])
                 # 保存されるのはプレビュー中の light/14 ではなく、元の dark/12 であること (G8)
@@ -1086,7 +1086,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         mock_mixin.displayed_episodes = []
         mock_mixin._episode_search_timer = 999
         mock_mixin.episode_search_var = MagicMock()
-        mock_mixin.episode_search_entry = MagicMock()
+        mock_mixin.episode_view = MagicMock()
 
         # _on_episode_filter_change: 前のタイマーがキャンセルされ新しいタイマーがセットされる
         GuiEpisodeMixin._on_episode_filter_change(mock_mixin)
@@ -1104,7 +1104,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         self.assertEqual(res, "break")
         mock_mixin.root.after_cancel.assert_called_once_with(123)
         mock_mixin.episode_search_var.set.assert_called_once_with("")
-        mock_mixin.episode_search_entry.focus_set.assert_called_once()
+        mock_mixin.episode_view.search_entry.focus_set.assert_called_once()
 
     def test_download_worker_backup_mtime_is_refreshed(self):
         import os

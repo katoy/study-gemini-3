@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -108,7 +109,7 @@ def test_delete_episode_file_refuses_file_outside_output_dir(tmp_path: Path) -> 
     output_dir, victim = _setup_symlinked_dir(tmp_path)
     status = MagicMock()
     fake_self = _operations_host(
-        displayed_episode_map={"item": EPISODE},
+        episode_view=SimpleNamespace(episodes_by_item={"item": EPISODE}),
         displayed_program=PROGRAM,
         output_dir=output_dir,
         audio_only=True,
