@@ -11,7 +11,6 @@ from . import _io
 from .config import (
     _episode_cache_dir,
     _program_cache_dir,
-    _ui_settings_path,
 )
 from .constants import CACHE_TTL_SECONDS
 from .text import _format_episode_date, _format_onair_date, _safe_name
@@ -68,7 +67,32 @@ def _load_json_ttl_cache(cache_path: Path, data_key: str, ttl_seconds: int) -> l
     return [item for item in items if isinstance(item, dict)]
 
 
-def _save_json_cache(cache_path: Path, payload: dict):
+def _load_dataclass_list[T](
+    cache_path: Path, data_key: str, cls: type[T], ttl_seconds: int, label: str
+) -> list[T] | None:
+    """JSON キャッシュを読み込み、各要素を dataclass に戻す。
+
+    Args:
+        cache_path: キャッシュファイルのパス。
+        data_key: 要素の一覧を入れたキー。
+        cls: 要素を戻す先の dataclass。
+        ttl_seconds: キャッシュの有効秒数。
+        label: 復元に失敗したときのログに使う、キャッシュの名前。
+
+    Returns:
+        復元した一覧。キャッシュが無い、古い、壊れている、または要素を復元できないときは None。
+    """
+    items = _load_json_ttl_cache(cache_path, data_key, ttl_seconds)
+    if items is None:
+        return None
+    try:
+        return [cls(**_filter_dataclass_kwargs(cls, item)) for item in items]
+    except (TypeError, ValueError) as e:
+        logger.debug(f"{label}の復元に失敗: {e}")
+        return None
+
+
+def _save_json_cache(cache_path: Path, payload: dict) -> None:
     """スキーマバージョンを付与してアトミックにキャッシュを書き込む。
 
     一時ファイルへ書き込んだ後に rename するため、書き込み中プロセスが終了しても
@@ -79,21 +103,10 @@ def _save_json_cache(cache_path: Path, payload: dict):
 
 
 def load_program_cache(genre: str | None, ttl_seconds: int = CACHE_TTL_SECONDS) -> list[Program] | None:
-    items = _load_json_ttl_cache(_program_cache_path(genre), "programs", ttl_seconds)
-    if items is None:
-        return None
-    try:
-        return [
-            Program(**_filter_dataclass_kwargs(Program, item))
-            for item in items
-            if isinstance(item, dict)
-        ]
-    except (TypeError, ValueError) as e:
-        logger.debug(f"番組キャッシュの復元に失敗: {e}")
-        return None
+    return _load_dataclass_list(_program_cache_path(genre), "programs", Program, ttl_seconds, "番組キャッシュ")
 
 
-def save_program_cache(genre: str | None, programs: list[Program]):
+def save_program_cache(genre: str | None, programs: list[Program]) -> None:
     program_dicts = []
     for p in programs:
         d = asdict(p)
@@ -111,7 +124,7 @@ def _clear_cache_dir(cache_dir: Path) -> int:
     removed = 0
     for pattern in ("*.json", "*.tmp"):
         for path in cache_dir.glob(pattern):
-            if not path.is_file():  # pragma: no cover - defensive: glob yields dirs rarely
+            if not path.is_file():
                 continue
             try:
                 path.unlink()
@@ -131,21 +144,10 @@ def _episode_cache_path(program: Program) -> Path:
 
 
 def load_episode_cache(program: Program, ttl_seconds: int = CACHE_TTL_SECONDS) -> list[Episode] | None:
-    items = _load_json_ttl_cache(_episode_cache_path(program), "episodes", ttl_seconds)
-    if items is None:
-        return None
-    try:
-        return [
-            Episode(**_filter_dataclass_kwargs(Episode, item))
-            for item in items
-            if isinstance(item, dict)
-        ]
-    except (TypeError, ValueError) as e:
-        logger.debug(f"エピソードキャッシュの復元に失敗: {e}")
-        return None
+    return _load_dataclass_list(_episode_cache_path(program), "episodes", Episode, ttl_seconds, "エピソードキャッシュ")
 
 
-def save_episode_cache(program: Program, episodes: list[Episode]):
+def save_episode_cache(program: Program, episodes: list[Episode]) -> None:
     episode_dicts = []
     for e in episodes:
         d = asdict(e)
@@ -160,18 +162,6 @@ def save_episode_cache(program: Program, episodes: list[Episode]):
 
 def clear_episode_cache() -> int:
     return _clear_cache_dir(_episode_cache_dir())
-
-
-def clear_ui_settings() -> int:
-    path = _ui_settings_path()
-    if not path.exists():
-        return 0
-    try:
-        path.unlink(missing_ok=True)
-    except OSError as e:
-        logger.warning(f"UI 設定の削除に失敗: {path} ({e})")
-        return 0
-    return 1
 
 
 def clear_all_cache() -> int:

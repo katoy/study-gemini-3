@@ -5,7 +5,9 @@ import logging
 import os
 import sys
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypedDict
 
 from . import _io
 from .text import _normalize_text
@@ -44,24 +46,32 @@ def _find_project_root() -> Path | None:
     return None
 
 
-def _resolve_cache_root_dir() -> Path:
-    configured = os.environ.get("NHK_RADIO_CACHE_DIR")
+def _resolve_root_dir(env_var: str, project_subdir: str, default_root: Callable[[], Path]) -> Path:
+    """保存先のルートを、環境変数、プロジェクト直下、OS の既定の場所の順に決める。
+
+    Args:
+        env_var: 保存先を指定する環境変数の名前。
+        project_subdir: プロジェクトの中で動くときに使う、プロジェクト直下のフォルダ名。
+        default_root: プロジェクトの外で動くときの、OS ごとの既定の場所を返す関数。
+
+    Returns:
+        保存先のルートフォルダ。
+    """
+    configured = os.environ.get(env_var)
     if configured:
         return Path(configured).expanduser()
     project_root = _find_project_root()
     if project_root is not None:
-        return project_root / ".cache"
-    return _default_user_cache_root()
+        return project_root / project_subdir
+    return default_root()
+
+
+def _resolve_cache_root_dir() -> Path:
+    return _resolve_root_dir("NHK_RADIO_CACHE_DIR", ".cache", _default_user_cache_root)
 
 
 def _resolve_config_root_dir() -> Path:
-    configured = os.environ.get("NHK_RADIO_CONFIG_DIR")
-    if configured:
-        return Path(configured).expanduser()
-    project_root = _find_project_root()
-    if project_root is not None:
-        return project_root / ".config"
-    return _default_user_config_root()
+    return _resolve_root_dir("NHK_RADIO_CONFIG_DIR", ".config", _default_user_config_root)
 
 
 def _program_cache_dir() -> Path:
@@ -99,12 +109,22 @@ def _migrate_legacy_ui_settings():
 DEFAULT_UI_THEME = "light"
 # 選べるテーマ。high_contrast は黒地に白文字のハイコントラスト表示 (アクセシビリティレビュー C6)
 UI_THEMES = ("light", "dark", "high_contrast")
-DEFAULT_UI_FONT_SIZE_PT = "11"
+DEFAULT_UI_FONT_SIZE_PT = 11
 # 文字サイズの範囲 (pt)。上限は既定の 11pt の 2 倍まで拡大できる値にする (アクセシビリティレビュー B4)
 UI_FONT_SIZE_MIN_PT = 9
 UI_FONT_SIZE_MAX_PT = 22
 SEARCH_HISTORY_LIMIT = 30
 HELP_CONTENT_VERSION = 1
+
+
+class UiSettings(TypedDict, total=False):
+    """ui_settings.json から読み込んだ UI 設定。値は検証済みで、無効な値のキーは含めない。"""
+
+    theme: str
+    font_size_pt: int
+    program_search_history: list[str]
+    help_seen_version: int
+    favorite_programs: list[str]
 
 
 def _normalize_search_history(items: list) -> list[str]:
@@ -127,7 +147,12 @@ def _normalize_search_history(items: list) -> list[str]:
     return result
 
 
-def _load_ui_settings() -> dict[str, str | list[str] | int]:
+def load_ui_settings() -> UiSettings:
+    """UI 設定を読み込む。
+
+    Returns:
+        検証済みの UI 設定。ファイルが無いか壊れていれば空の設定。
+    """
     _migrate_legacy_ui_settings()
     path = _ui_settings_path()
     if not path.exists():
@@ -139,7 +164,7 @@ def _load_ui_settings() -> dict[str, str | list[str] | int]:
     if not isinstance(payload, dict):
         return {}
 
-    settings: dict[str, str | list[str] | int] = {}
+    settings: UiSettings = {}
 
     theme = payload.get("theme")
     if theme in UI_THEMES:
@@ -181,36 +206,66 @@ def _read_existing_ui_settings(path: Path) -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
-def _save_ui_settings(theme: str, font_size: int, program_search_history: list[str] | None = None):
+def _update_ui_settings(updates: dict[str, object]) -> None:
+    """設定ファイルの指定したキーだけを書き換える。
+
+    既存の内容 (ほかの設定や、新しい版が書いた未知のキー) は残す (L8)。
+
+    Args:
+        updates: 書き換えるキーと値。
+    """
     _migrate_legacy_ui_settings()
     path = _ui_settings_path()
-    existing = _read_existing_ui_settings(path)
-
-    # 既存の内容 (help_seen_version や、新しい版が書いた未知のキー) を残し、既知のキーだけを上書きする (L8)
-    payload = {
-        **existing,
-        "theme": theme,
-        "font_size_pt": font_size,
-        "program_search_history": program_search_history or [],
-    }
-
-    _io.atomic_write_json(path, payload)
+    _io.atomic_write_json(path, {**_read_existing_ui_settings(path), **updates})
 
 
-def _update_ui_settings_field(key: str, value: object) -> None:
-    """設定ファイルの指定キーを更新する（既存キーを保持）。"""
-    _migrate_legacy_ui_settings()
+def save_ui_settings(theme: str, font_size: int, program_search_history: list[str] | None = None) -> None:
+    """テーマ、文字サイズ、番組の検索履歴を保存する。
+
+    Args:
+        theme: テーマ名。
+        font_size: 文字サイズ (pt)。
+        program_search_history: 番組の検索履歴。None なら空の履歴を保存する。
+    """
+    _update_ui_settings(
+        {
+            "theme": theme,
+            "font_size_pt": font_size,
+            "program_search_history": program_search_history or [],
+        }
+    )
+
+
+def save_help_seen_version(version: int) -> None:
+    """表示済みのヘルプの版を保存する。
+
+    Args:
+        version: 表示済みのヘルプの版。
+    """
+    _update_ui_settings({"help_seen_version": version})
+
+
+def save_favorite_programs(favorites: list[str]) -> None:
+    """お気に入り番組のキーの一覧を保存する。
+
+    Args:
+        favorites: お気に入り番組のキーの一覧。
+    """
+    _update_ui_settings({"favorite_programs": list(favorites)})
+
+
+def clear_ui_settings() -> int:
+    """UI 設定のファイルを削除する。
+
+    Returns:
+        削除したファイルの数 (0 か 1)。削除に失敗したときは警告を記録して 0 を返す。
+    """
     path = _ui_settings_path()
-    payload = _read_existing_ui_settings(path)
-    payload[key] = value
-    _io.atomic_write_json(path, payload)
-
-
-def _save_help_seen_version(version: int) -> None:
-    """ヘルプ表示済みバージョンを設定ファイルに保存（既存キーを保持）。"""
-    _update_ui_settings_field("help_seen_version", version)
-
-
-def _save_favorite_programs(favorites: list[str]) -> None:
-    """お気に入り番組キー一覧を設定ファイルに保存（既存キーを保持）。"""
-    _update_ui_settings_field("favorite_programs", list(favorites))
+    if not path.exists():
+        return 0
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        logger.warning(f"UI 設定の削除に失敗: {path} ({e})")
+        return 0
+    return 1

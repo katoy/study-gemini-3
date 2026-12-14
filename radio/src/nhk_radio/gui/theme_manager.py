@@ -17,7 +17,7 @@ class ThemeManager:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.style = ttk.Style(root)
-        self.settings = config._load_ui_settings()
+        self.settings = config.load_ui_settings()
         self.current_theme = str(self.settings.get("theme", config.DEFAULT_UI_THEME))
         self.current_font_size = self._coerce_font_size(
             self.settings.get("font_size_pt", config.DEFAULT_UI_FONT_SIZE_PT)
@@ -34,7 +34,7 @@ class ThemeManager:
         self.current_font_size = font_size
         self.palette = self._get_palette(theme)
 
-        config._save_ui_settings(theme, font_size, search_history)
+        config.save_ui_settings(theme, font_size, search_history)
         self.settings = {
             **self.settings,
             "theme": theme,
@@ -47,12 +47,12 @@ class ThemeManager:
         theme = str(self.settings.get("theme", self.current_theme))
         raw_font_size = self.settings.get("font_size_pt", self.current_font_size)
         font_size = int(raw_font_size) if isinstance(raw_font_size, (int, str)) else self.current_font_size
-        config._save_ui_settings(theme, font_size, search_history)
+        config.save_ui_settings(theme, font_size, search_history)
         self.settings["program_search_history"] = list(search_history)
 
     def save_favorite_programs(self, favorites: list[str]) -> None:
         """お気に入り番組キー一覧を永続化する。"""
-        config._save_favorite_programs(favorites)
+        config.save_favorite_programs(favorites)
         self.settings["favorite_programs"] = list(favorites)
 
     def apply_theme(self, theme_name: str | None = None, font_size: int | None = None):
@@ -87,7 +87,7 @@ class ThemeManager:
             value = int(value)
         if isinstance(value, int | str):
             return int(value)
-        return int(config.DEFAULT_UI_FONT_SIZE_PT)
+        return config.DEFAULT_UI_FONT_SIZE_PT
 
     def _get_palette(self, theme_name: str) -> dict[str, str]:
         # 選択行は行の背景と 3:1 以上の差を付け、矢印キーで動いた位置が見えるようにする (アクセシビリティレビュー A2)

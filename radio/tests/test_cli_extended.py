@@ -88,8 +88,13 @@ class CliExtendedTest(unittest.TestCase):
     def test_select_episodes_invalid_then_retry(self):
         episodes = [Episode(id="ep1", title="E1", display_title="E1", date="20240415", display_date="20240415", broadcast_time="", duration_str="", url="")]
         # 数字以外、範囲外、最後に正しい番号
-        with patch("builtins.input", side_effect=["xyz", "5", "1"]):
+        with (
+            patch("builtins.input", side_effect=["xyz", "5", "1"]),
+            patch("builtins.print") as print_mock,
+        ):
             self.assertEqual(cli.select_episodes(episodes), [episodes[0]])
+        print_mock.assert_any_call("  数字を入力してください。")
+        print_mock.assert_any_call("  5 は範囲外です (1〜1)。")
 
     def test_download_selected_episodes_failure(self):
         program = Program(site_id="S", corner_id="01", title="P", display_title="P", display_date="----", url="U")
@@ -114,10 +119,8 @@ class CliExtendedTest(unittest.TestCase):
             patch.object(cli, "select_program", return_value=program),
             patch.object(cli, "get_episode_list", side_effect=RuntimeError("error")),
             patch("nhk_radio.cli.logger") as logger_mock,
-            self.assertRaises(SystemExit) as ctx
         ):
-            cli._interactive_cli_fallback([program], Path("/tmp"), audio_only=True)
-        self.assertEqual(ctx.exception.code, 1)
+            self.assertEqual(cli._interactive_cli_fallback([program], Path("/tmp"), audio_only=True), 1)
         logger_mock.error.assert_any_call("エピソード一覧を取得できませんでした: error")
 
     def test_interactive_cli_fallback_no_selection(self):
@@ -170,10 +173,8 @@ class CliExtendedTest(unittest.TestCase):
             patch.object(cli, "browse_programs", side_effect=RuntimeError("GUI Fail")),
             patch.object(cli, "fetch_program_list", return_value=[]),
             patch("nhk_radio.cli.logger") as logger_mock,
-            self.assertRaises(SystemExit) as ctx
         ):
-            cli.interactive_mode(Path("/tmp"))
-        self.assertEqual(ctx.exception.code, 1)
+            self.assertEqual(cli.interactive_mode(Path("/tmp")), 1)
         logger_mock.error.assert_called_with("番組が見つかりませんでした。")
 
     def test_download_url_direct_failure(self):
@@ -186,10 +187,8 @@ class CliExtendedTest(unittest.TestCase):
             patch.object(cli, "_yt_dlp_command", return_value=["ls"]),
             patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=1)),
             patch("nhk_radio.cli.logger") as logger_mock,
-            self.assertRaises(SystemExit) as ctx
         ):
-            cli.download_url_direct("http://url", Path("/tmp"), None, True)
-        self.assertEqual(ctx.exception.code, 1)
+            self.assertEqual(cli.download_url_direct("http://url", Path("/tmp"), None, True), 1)
         logger_mock.error.assert_any_call("エラー (終了コード: 1)")
 
     def test_run_cli_verbose(self):

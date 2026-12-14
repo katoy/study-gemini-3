@@ -1,5 +1,4 @@
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,7 +100,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             patch("os.unlink") as unlink_mock,
         ):
             with self.assertRaises(RuntimeError):
-                config._save_ui_settings("dark", "12")
+                config.save_ui_settings("dark", "12")
             unlink_mock.assert_called_with("/tmp/tmp123")
 
     # --- cache.py ---
@@ -137,16 +136,14 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             self.assertFalse(res)
 
     def test_download_url_direct_failure(self):
-        # cli.py: 212 (sys.exit on failure)
+        # yt-dlp の終了コードをそのまま返す
         program = Program(title="P", display_title="P", display_date="D", site_id="S", corner_id="C", url="U")
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.object(cli, "resolve_program_from_url", return_value=program),
-            patch("subprocess.run", return_value=MagicMock(returncode=1)),
-            patch.object(sys, "exit") as exit_mock
+            patch("subprocess.run", return_value=MagicMock(returncode=2)),
         ):
-            cli.download_url_direct("url", Path(tmp), None, True)
-            exit_mock.assert_called_once_with(1)
+            self.assertEqual(cli.download_url_direct("url", Path(tmp), None, True), 2)
 
     # --- core.py ---
     def test_http_get_json_async_errors(self):
@@ -266,7 +263,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             patch.object(Path, "exists", return_value=True),
             patch.object(Path, "read_text", return_value='{"program_search_history": [""]}'),  # 空文字列のみ
         ):
-            settings = config._load_ui_settings()
+            settings = config.load_ui_settings()
             # 正規化後が空なので program_search_history は settings に含まれない
             self.assertNotIn("program_search_history", settings)
 
@@ -347,11 +344,10 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.object(cli, "resolve_program_from_url", return_value=program),
-            patch("subprocess.run", side_effect=subprocess.TimeoutExpired("cmd", 3600)),
-            patch.object(sys, "exit") as exit_mock,
+            patch("subprocess.run", side_effect=subprocess.TimeoutExpired("cmd", 3600)) as run_mock,
         ):
-            cli.download_url_direct("url", Path(tmp), None, True)
-            exit_mock.assert_called_once_with(1)
+            self.assertEqual(cli.download_url_direct("url", Path(tmp), 2, True), 1)
+            self.assertEqual(run_mock.call_args.kwargs["timeout"], 2 * cli.DOWNLOAD_TIMEOUT_PER_ITEM_SECONDS)
 
     def test_download_url_direct_file_not_found(self):
         program = Program(title="P", display_title="P", display_date="D", site_id="S", corner_id="C", url="U")
@@ -359,10 +355,8 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             patch.object(cli, "resolve_program_from_url", return_value=program),
             patch("subprocess.run", side_effect=FileNotFoundError),
-            patch.object(sys, "exit") as exit_mock,
         ):
-            cli.download_url_direct("url", Path(tmp), None, True)
-            exit_mock.assert_called_once_with(1)
+            self.assertEqual(cli.download_url_direct("url", Path(tmp), None, True), 1)
 
     # --- core.py: M1, M8, M9 ---
     def test_http_get_json_async_retry_after_http_date(self):
@@ -461,12 +455,12 @@ class BackendCoverageCompletionTest(unittest.TestCase):
 
     def test_save_search_history_preserves_persisted_theme(self):
         from nhk_radio.gui.theme_manager import ThemeManager
-        with patch("nhk_radio.gui.theme_manager.config._load_ui_settings", return_value={"theme": "dark", "font_size_pt": 12, "program_search_history": []}):
+        with patch("nhk_radio.gui.theme_manager.config.load_ui_settings", return_value={"theme": "dark", "font_size_pt": 12, "program_search_history": []}):
             tm = ThemeManager(MagicMock())
             # プレビュー適用で current_theme が変わる
             tm.current_theme = "light"
             tm.current_font_size = 14
-            with patch("nhk_radio.gui.theme_manager.config._save_ui_settings") as save_mock:
+            with patch("nhk_radio.gui.theme_manager.config.save_ui_settings") as save_mock:
                 tm.save_search_history(["検索語"])
                 # 保存されるのはプレビュー中の light/14 ではなく、元の dark/12 であること (G8)
                 save_mock.assert_called_once_with("dark", 12, ["検索語"])

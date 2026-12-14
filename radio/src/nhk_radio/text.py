@@ -1,7 +1,6 @@
 """Text and display formatting helpers."""
 
 import re
-import unicodedata
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 
@@ -238,13 +237,3 @@ def _program_genre_labels(program: Program) -> tuple[str, ...]:
 
 def _program_genre_text(program: Program) -> str:
     return " / ".join(_program_genre_labels(program))
-
-
-def _char_width(ch: str) -> int:
-    if unicodedata.east_asian_width(ch) in "WF":
-        return 2
-    return 1
-
-
-def _display_width(text: str) -> int:
-    return sum(_char_width(ch) for ch in text)

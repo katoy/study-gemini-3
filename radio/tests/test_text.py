@@ -115,10 +115,6 @@ class TextHelpersTest(unittest.TestCase):
         )
         self.assertEqual(text._program_genre_labels(program), ("新番組", "趣味/教養"))
         self.assertEqual(text._program_genre_text(program), "新番組 / 趣味/教養")
-        self.assertEqual(text._char_width("あ"), 2)
-        self.assertEqual(text._char_width("a"), 1)
-        self.assertEqual(text._display_width("abあ"), 4)
-        self.assertEqual(text._display_width(""), 0)
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ class TestGuiComprehensive(unittest.TestCase):
              patch("nhk_radio.gui.browser.tk.BooleanVar", return_value=MagicMock()), \
              patch("nhk_radio.gui.browser.tk.IntVar", return_value=MagicMock()), \
              patch("nhk_radio.gui.browser.ttk.Style"), \
-             patch("nhk_radio.gui.browser._load_ui_settings", return_value={}), \
+             patch("nhk_radio.gui.theme_manager.config.load_ui_settings", return_value={}), \
              patch("nhk_radio.gui.browser.EpisodeGuiBrowser._apply_current_theme"), \
              patch("nhk_radio.gui.browser.EpisodeGuiBrowser._build_widgets"), \
              patch("nhk_radio.gui.browser.EpisodeGuiBrowser._populate_programs"), \
@@ -113,7 +113,7 @@ class TestGuiComprehensive(unittest.TestCase):
             patch("nhk_radio.gui.build.tk.Toplevel"),
             patch("nhk_radio.gui.build.tk.Text"),
             patch("nhk_radio.gui.build.create_brand_logo"),
-            patch("nhk_radio.gui.browser._load_ui_settings", return_value={}),
+            patch("nhk_radio.gui.theme_manager.config.load_ui_settings", return_value={}),
             patch("nhk_radio.gui.browser.EpisodeGuiBrowser._apply_current_theme"),
             patch("nhk_radio.gui.browser.EpisodeGuiBrowser._refresh_treeview_theme"),
             patch("nhk_radio.gui.browser.EpisodeGuiBrowser._populate_programs"),

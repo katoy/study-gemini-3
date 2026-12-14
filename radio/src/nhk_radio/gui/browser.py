@@ -10,12 +10,11 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..config import (  # noqa: F401
+from ..config import (
     DEFAULT_UI_FONT_SIZE_PT,
     DEFAULT_UI_THEME,
     HELP_CONTENT_VERSION,
-    _load_ui_settings,
-    _save_help_seen_version,
+    save_help_seen_version,
 )
 from ..types import Episode, Program
 from .accessibility import set_accessible_name
@@ -71,7 +70,7 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
 
         seen_ver = int(self.theme_manager.settings.get("help_seen_version", 0))
         if seen_ver < HELP_CONTENT_VERSION:
-            _save_help_seen_version(HELP_CONTENT_VERSION)
+            save_help_seen_version(HELP_CONTENT_VERSION)
             self.root.after(600, self._show_help_dialog)
 
         if programs is None:
@@ -150,7 +149,7 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
 
         # UI 状態 (ThemeManager 初期化前にプレースホルダを設定)
         self.current_theme = DEFAULT_UI_THEME
-        self.current_font_size = int(DEFAULT_UI_FONT_SIZE_PT)
+        self.current_font_size = DEFAULT_UI_FONT_SIZE_PT
         self.current_screen = "browser"
         self.settings_dirty = False
         self.program_search_history: list[str] = []
@@ -271,7 +270,7 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         if messagebox.askyesno("設定リセット", "表示設定を初期値に戻しますか？", parent=self._settings_dialog_parent()):
             from ..config import DEFAULT_UI_FONT_SIZE_PT, DEFAULT_UI_THEME
             self._apply_theme(DEFAULT_UI_THEME)
-            self._apply_font_size_preset(int(DEFAULT_UI_FONT_SIZE_PT))
+            self._apply_font_size_preset(DEFAULT_UI_FONT_SIZE_PT)
             self.status_var.set("設定をリセットしました")
 
     def _discard_unsaved_settings(self):

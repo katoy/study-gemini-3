@@ -41,8 +41,8 @@ class CoverageGapTest(unittest.TestCase):
             patch("nhk_radio.core.logger") as mock_logger
         ):
             import asyncio
-            res = asyncio.run(core._fetch_by_genre_async("unknown_genre"))
-            self.assertEqual(res, [])
+            res = asyncio.run(core._fetch_by_genre_with_status_async("unknown_genre"))
+            self.assertEqual(res, ([], True))
             mock_logger.error.assert_called()
 
     def test_core_refresh_episode_list_exhausted(self):
@@ -61,11 +61,6 @@ class CoverageGapTest(unittest.TestCase):
         episode = {"title": "E"}
         with patch("pathlib.Path.is_file", return_value=False):
             self.assertFalse(downloads._episode_output_matches(Path("any"), program, episode))
-
-    def test_text_char_width_narrow(self):
-        # text.py: 159 (return 1)
-        self.assertEqual(text._char_width("a"), 1)
-        self.assertEqual(text._char_width("1"), 1)
 
 
 class CoverageGapExtraTest(unittest.TestCase):
@@ -155,7 +150,7 @@ class CoverageGapExtraTest(unittest.TestCase):
         self.assertEqual(result, {"k": "v"})
         mock_resp.raise_for_status.assert_called_once()
 
-    def test_fetch_all_async_merges_genre_over_new_corners(self):
+    def test_fetch_all_with_status_async_merges_genre_over_new_corners(self):
         # core.py: 206-207 (genre補完パス: corner が new_arrivals と重複した時 genre を上書き)
         import asyncio
         from unittest.mock import AsyncMock
@@ -177,19 +172,18 @@ class CoverageGapExtraTest(unittest.TestCase):
             return {"series": []}
 
         with patch.object(core, "http_get_json_async", new=AsyncMock(side_effect=fake_http)):
-            programs = asyncio.run(core._fetch_all_async())
+            programs, _had_failure = asyncio.run(core._fetch_all_with_status_async())
             self.assertTrue(any(p.site_id == "A" and p.genre == "language" for p in programs))
 
-    def test_fetch_by_genre_async_non_dict_returns_empty(self):
+    def test_fetch_by_genre_with_status_async_non_dict_returns_empty(self):
         # core.py: 228 (data is not dict path)
         import asyncio
         from unittest.mock import AsyncMock
         with patch.object(core, "http_get_json_async", new=AsyncMock(return_value=[])):
-            res = asyncio.run(core._fetch_by_genre_async("music"))
-            self.assertEqual(res, [])
+            res = asyncio.run(core._fetch_by_genre_with_status_async("music"))
+            self.assertEqual(res, ([], True))
 
-    def test_fetch_episodes_verbose_logs(self):
-        # core.py: 304, 323 (verbose=True logging paths)
+    def test_fetch_episodes_returns_entries(self):
         from nhk_radio.types import Program
         program = Program(
             title="P", display_title="P", display_date="----",
@@ -199,7 +193,7 @@ class CoverageGapExtraTest(unittest.TestCase):
         with patch("yt_dlp.YoutubeDL") as ydl_mock:
             instance = ydl_mock.return_value.__enter__.return_value
             instance.extract_info.return_value = mock_info
-            episodes = core.fetch_episodes(program, verbose=True)
+            episodes = core.fetch_episodes(program)
             self.assertEqual(len(episodes), 1)
 
     def test_clear_file_scan_cache_without_directory_clears_all(self):

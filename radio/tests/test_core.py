@@ -1,4 +1,5 @@
 import asyncio
+import email.utils
 import unittest
 from unittest.mock import AsyncMock, call, patch
 
@@ -150,8 +151,9 @@ class CoreHelpersTest(unittest.TestCase):
             patch.object(core, "http_get_json_async", side_effect=httpx.RequestError("API Error")),
             patch("nhk_radio.core.logger") as logger_mock
         ):
-            result = asyncio.run(core._fetch_by_genre_async("music"))
+            result, had_failure = asyncio.run(core._fetch_by_genre_with_status_async("music"))
             self.assertEqual(result, [])
+            self.assertTrue(had_failure)
             logger_mock.error.assert_called()
 
     def test_fetch_episodes_error_cases(self):
@@ -161,7 +163,7 @@ class CoreHelpersTest(unittest.TestCase):
             instance = ydl_mock.return_value.__enter__.return_value
             instance.extract_info.return_value = None
             with self.assertRaisesRegex(RuntimeError, "番組情報の取得に失敗しました"):
-                core.fetch_episodes(program, verbose=False)
+                core.fetch_episodes(program)
 
     def test_refresh_episode_list_stale_cache(self):
         program = Program(site_id="SITE", corner_id="01", title="P", url="U", display_title="P", display_date="----")
@@ -256,8 +258,9 @@ class CoreHelpersTest(unittest.TestCase):
             ),
             patch("nhk_radio.core.logger"),
         ):
-            programs = asyncio.run(core._fetch_all_async())
+            programs, had_failure = asyncio.run(core._fetch_all_with_status_async())
         self.assertEqual([(p.site_id, p.corner_id) for p in programs], [("SITE", "01")])
+        self.assertFalse(had_failure)
 
     def test_make_entry_with_corner_name_and_genre(self):
         entry = core._make_entry(
@@ -276,7 +279,7 @@ class CoreHelpersTest(unittest.TestCase):
         self.assertEqual(entry.genre_labels, ("語学講座",))
 
     def test_fetch_all_concurrency_limited(self):
-        """_fetch_all_async() が MAX_CONCURRENT_API_REQUESTS を超える同時リクエストを送らないことを確認"""
+        """_fetch_all_with_status_async() が MAX_CONCURRENT_API_REQUESTS を超える同時リクエストを送らないことを確認"""
         from nhk_radio.constants import MAX_CONCURRENT_API_REQUESTS
 
         concurrent_count = 0
@@ -300,7 +303,7 @@ class CoreHelpersTest(unittest.TestCase):
             patch.object(core, "http_get_json_async", new_callable=AsyncMock, side_effect=mock_http_get_json_async),
             patch("nhk_radio.core.logger"),
         ):
-            asyncio.run(core._fetch_all_async())
+            asyncio.run(core._fetch_all_with_status_async())
         self.assertLessEqual(max_concurrent, MAX_CONCURRENT_API_REQUESTS)
 
     def test_fetch_all_merges_genres_and_falls_back(self):
@@ -336,7 +339,8 @@ class CoreHelpersTest(unittest.TestCase):
                 ],
             ),
         ):
-            programs = asyncio.run(core._fetch_all_async())
+            programs, had_failure = asyncio.run(core._fetch_all_with_status_async())
+        self.assertFalse(had_failure)
         self.assertEqual(len(programs), 2)
         self.assertEqual(programs[0].genre, "hobby")
         self.assertEqual(programs[0].genre_labels, ("新番組", "趣味/教養"))
@@ -346,8 +350,9 @@ class CoreHelpersTest(unittest.TestCase):
             patch.object(core, "NHK_GENRES", ["language"]),
             patch.object(core, "http_get_json_async", new_callable=AsyncMock, side_effect=httpx.RequestError("x")),
         ):
-            res = asyncio.run(core._fetch_all_async())
+            res, had_failure = asyncio.run(core._fetch_all_with_status_async())
             self.assertEqual(res, [])
+            self.assertTrue(had_failure)
 
     def test_fetch_by_genre_success_and_failure_paths(self):
         with patch.object(
@@ -356,12 +361,13 @@ class CoreHelpersTest(unittest.TestCase):
             new_callable=AsyncMock,
             return_value={"series": [{"site_id": "SITE", "title": "番組A"}]},
         ):
-            programs = asyncio.run(core._fetch_by_genre_async("music"))
+            programs, had_failure = asyncio.run(core._fetch_by_genre_with_status_async("music"))
         self.assertEqual(len(programs), 1)
+        self.assertFalse(had_failure)
 
         with patch.object(core, "http_get_json_async", new_callable=AsyncMock, side_effect=httpx.HTTPError("bad")):
-            self.assertEqual(asyncio.run(core._fetch_by_genre_async("language")), [])
-            self.assertEqual(asyncio.run(core._fetch_by_genre_async("news")), [])
+            self.assertEqual(asyncio.run(core._fetch_by_genre_with_status_async("language")), ([], True))
+            self.assertEqual(asyncio.run(core._fetch_by_genre_with_status_async("news")), ([], True))
 
     def test_parse_episode_info_and_report_fetch_result(self):
         parsed = core._parse_episode_info(
@@ -386,7 +392,7 @@ class CoreHelpersTest(unittest.TestCase):
             instance = ydl_mock.return_value.__enter__.return_value
             instance.extract_info.return_value = mock_info
 
-            episodes = core.fetch_episodes(program, verbose=False)
+            episodes = core.fetch_episodes(program)
             self.assertEqual(len(episodes), 1)
             self.assertEqual(episodes[0].id, "ep-1")
 
@@ -395,14 +401,14 @@ class CoreHelpersTest(unittest.TestCase):
             instance.extract_info.side_effect = Exception("failed to fetch")
 
             with self.assertRaisesRegex(RuntimeError, "failed to fetch"):
-                core.fetch_episodes(program, verbose=False)
+                core.fetch_episodes(program)
 
         with patch("yt_dlp.YoutubeDL") as ydl_mock:
             instance = ydl_mock.return_value.__enter__.return_value
             instance.extract_info.side_effect = yt_dlp.utils.DownloadError("playlist parse error")
 
             with self.assertRaisesRegex(RuntimeError, "番組情報の解析に失敗しました: playlist parse error"):
-                core.fetch_episodes(program, verbose=False)
+                core.fetch_episodes(program)
 
     def test_get_episode_list_and_refresh_episode_list_paths(self):
         program = Program(site_id="SITE", corner_id="01", title="番組A", url="https://example.com/program", display_title="番組A", display_date="----")
@@ -427,7 +433,7 @@ class CoreHelpersTest(unittest.TestCase):
         ):
             episodes, source = core.refresh_episode_list(program)
         self.assertEqual((episodes, source), ([], "network"))
-        fetch_mock.assert_called_once_with(program, verbose=False)
+        fetch_mock.assert_called_once_with(program)
         save_cache_mock.assert_called_once_with(program, [])
 
         expected = [Episode(id="ep-1", title="第1回", display_title="第1回", date="2024-04-15", display_date="2024-04-15", broadcast_time="", duration_str="", url="https://example.com/ep1")]
@@ -549,6 +555,83 @@ class EpisodeUrlRegressionTest(unittest.TestCase):
         from nhk_radio.types import _normalize_string_tuple
         result = _normalize_string_tuple("test")
         self.assertEqual(result, ("test",))
+
+
+class RetryHelpersTest(unittest.TestCase):
+    """再試行の待ち時間を決める補助関数のテスト。"""
+
+    def test_backoff_delay(self):
+        self.assertEqual(core._backoff_delay(0), core.HTTP_RETRY_BASE_DELAY)
+        self.assertEqual(core._backoff_delay(1), core.HTTP_RETRY_BASE_DELAY * 2)
+        self.assertEqual(core._backoff_delay(2, 1.0), 4.0)
+        # 上限を超えない
+        self.assertEqual(core._backoff_delay(20), core.HTTP_RETRY_MAX_DELAY)
+
+    def test_parse_retry_after(self):
+        now = 1_000_000.0
+        self.assertIsNone(core._parse_retry_after(None, now))
+        self.assertIsNone(core._parse_retry_after("", now))
+        self.assertEqual(core._parse_retry_after("3", now), 3.0)
+        self.assertEqual(core._parse_retry_after("1.5", now), 1.5)
+        # HTTP 日付は now からの残り秒数、過去の日付は 0 にする
+        self.assertEqual(core._parse_retry_after(email.utils.formatdate(now + 7, usegmt=True), now), 7.0)
+        self.assertEqual(core._parse_retry_after(email.utils.formatdate(now - 60, usegmt=True), now), 0.0)
+        self.assertIsNone(core._parse_retry_after("invalid-date", now))
+
+    def test_describe_ytdlp_error(self):
+        self.assertIn("ffmpeg が見つからない", core._describe_ytdlp_error("ERROR: FFmpeg not found"))
+        self.assertIn("ネットワーク接続", core._describe_ytdlp_error("Connection refused"))
+        self.assertIn("ネットワーク接続", core._describe_ytdlp_error("Read TIMEOUT"))
+        self.assertEqual(core._describe_ytdlp_error("bad data"), "番組情報の解析に失敗しました: bad data")
+
+
+class CollectProgramsTest(unittest.TestCase):
+    """API の応答から番組一覧を作る _collect_programs のテスト。"""
+
+    A = {"series_site_id": "A", "corner_site_id": "01", "title": "番組A"}
+    B = {"series_site_id": "B", "corner_site_id": "01", "title": "番組B"}
+    C = {"series_site_id": "C", "corner_site_id": "01", "title": "番組C"}
+
+    def test_program_key(self):
+        self.assertEqual(core._program_key({"series_site_id": "S", "corner_site_id": "01"}), ("S", "01"))
+        self.assertEqual(core._program_key({}), ("", ""))
+
+    def test_duplicates_across_genres_are_merged_in_first_position(self):
+        """複数のジャンルに出る番組は 1 件にまとめ、最初に現れた位置のままジャンルを足す。"""
+        programs, had_failure = core._collect_programs(
+            {"corners": [self.A, dict(self.A)]},
+            [
+                ("music", {"series": [self.B, self.A]}),
+                ("hobby", {"series": [dict(self.B, genre_label="趣味"), self.C, self.A]}),
+            ],
+        )
+        self.assertFalse(had_failure)
+        self.assertEqual([p.site_id for p in programs], ["A", "B", "C"])
+        program_a, program_b, program_c = programs
+        # 最新追加の番組には、後から現れたジャンルが順に足される
+        self.assertEqual(program_a.genre, "music")
+        self.assertEqual(program_a.genres, ("music", "hobby"))
+        self.assertEqual(program_a.genre_labels, ("音楽", "教養・趣味"))
+        # ジャンル別で初めて現れた番組には、2 つ目のジャンルと API のジャンル名が足される
+        self.assertEqual(program_b.genre, "music")
+        self.assertEqual(program_b.genres, ("music", "hobby"))
+        self.assertEqual(program_b.genre_labels, ("音楽", "趣味"))
+        self.assertEqual(program_c.genres, ("hobby",))
+
+    def test_non_dict_responses_mark_failure(self):
+        """dict でない応答 (取得失敗の None を含む) は失敗として数え、ほかの応答の番組は残す。"""
+        programs, had_failure = core._collect_programs(None, [("music", None), ("hobby", {"series": [self.A]})])
+        self.assertTrue(had_failure)
+        self.assertEqual([(p.site_id, p.genre) for p in programs], [("A", "hobby")])
+
+        self.assertEqual(core._collect_programs({"corners": []}, [("music", [])]), ([], True))
+        self.assertEqual(core._collect_programs([], []), ([], True))
+
+    def test_all_dict_responses_have_no_failure(self):
+        programs, had_failure = core._collect_programs({"corners": [self.A]}, [("music", {"series": []})])
+        self.assertFalse(had_failure)
+        self.assertEqual([p.site_id for p in programs], ["A"])
+        self.assertIsNone(programs[0].genre)
 
 if __name__ == "__main__":
     unittest.main()
