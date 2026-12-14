@@ -352,22 +352,28 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         import sys
         import platform
         
+        # ウィンドウを描画
+        self.root.update()
+        
         if platform.system() == "Windows":
             # Windows: ウィンドウタイトルからハンドルを取得して前面に表示
             try:
                 import ctypes
                 from ctypes import wintypes
                 
-                # ウィンドウを描画してから検索
-                self.root.update()
                 window_title = self.root.title()
                 
-                # ウィンドウタイトルからハンドルを検索
-                hwnd = ctypes.windll.user32.FindWindowW(None, window_title)
-                if hwnd:
-                    # ウィンドウを前面に表示
-                    ctypes.windll.user32.SetForegroundWindow(hwnd)
-                    ctypes.windll.user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                # ウィンドウタイトルからハンドルを検索（複数回試行）
+                for _ in range(5):
+                    hwnd = ctypes.windll.user32.FindWindowW(None, window_title)
+                    if hwnd:
+                        # ウィンドウを前面に表示
+                        ctypes.windll.user32.SetForegroundWindow(hwnd)
+                        ctypes.windll.user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                        break
+                    self.root.update()
+                    import time
+                    time.sleep(0.1)
             except Exception:
                 pass  # pragma: no cover
         
