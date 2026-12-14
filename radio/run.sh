@@ -33,10 +33,19 @@ if [ $# -eq 0 ]; then
     
     # バックグラウンドで実行してログをファイルに出力
     PYTHONUNBUFFERED=1 nhk-radio >> "$LOG_FILE" 2>&1 &
-    disown
+    APP_PID=$!
     
+    # ログファイルをリアルタイム監視
     sleep 0.5
-    exit 0
+    tail -f "$LOG_FILE" &
+    TAIL_PID=$!
+    
+    # Ctrl+C でアプリとtailを終了
+    trap "kill $APP_PID $TAIL_PID 2>/dev/null; exit 0" INT TERM
+    
+    # アプリが終了するまで待機
+    wait $APP_PID 2>/dev/null
+    kill $TAIL_PID 2>/dev/null
 else
     nhk-radio "$@"
 fi
