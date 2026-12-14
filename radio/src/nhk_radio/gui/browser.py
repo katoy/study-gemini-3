@@ -273,11 +273,6 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         self.root.minsize(*_ROOT_WINDOW_MIN_SIZE)
         self.root.protocol("WM_DELETE_WINDOW", self._cancel)
 
-        # 起動時にウィンドウを前面に表示する
-        self.root.lift()
-        self.root.attributes('-topmost', True)
-        self.root.after_idle(lambda: self.root.attributes('-topmost', False))
-
     def _initialize_ui_state(self, programs: list[Program]) -> None:
         # ThemeManager が読み込んだ実際の値と同期 (StylingMixin で既に行われているが念のため一貫性を維持)
         tm = self.theme_manager
@@ -353,6 +348,26 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         threading.Thread(target=_worker, daemon=True, name="ResidualBackupCleanup").start()
 
     def run(self) -> tuple[Program, list[Episode]] | tuple[None, None]:
+        # ウィンドウを前面に表示する (Windows/Linux対応)
+        import sys
+        import platform
+        
+        if platform.system() == "Windows":
+            # Windows: ウィンドウハンドルを取得して前面に表示
+            try:
+                import ctypes
+                self.root.update()
+                hwnd = ctypes.windll.kernel32.GetForegroundWindow()
+                ctypes.windll.user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass  # pragma: no cover
+        
+        # クロスプラットフォーム: Tkinterの標準メソッド
+        self.root.lift()
+        self.root.focus_set()
+        self.root.attributes('-topmost', True)
+        self.root.after(500, lambda: self.root.attributes('-topmost', False))
+        
         self.root.mainloop()
         return self.result
 
