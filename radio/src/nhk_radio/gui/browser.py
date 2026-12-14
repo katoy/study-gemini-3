@@ -348,14 +348,28 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         threading.Thread(target=_worker, daemon=True, name="ResidualBackupCleanup").start()
 
     def run(self) -> tuple[Program, list[Episode]] | tuple[None, None]:
-        # ウィンドウを前面に表示する (Windows/Linux対応)
+        # ウィンドウを前面に表示する (Windows/macOS対応)
         import sys
         import platform
+        import os
         
         # ウィンドウを描画
         self.root.update()
         
-        if platform.system() == "Windows":
+        if platform.system() == "Darwin":
+            # macOS: Pythonプロセス自体をフォアグラウンドに持ってくる
+            try:
+                import subprocess
+                pid = os.getpid()
+                script = f"""
+tell application "System Events"
+    set frontmost of (every process whose unix id is {pid}) to true
+end tell
+"""
+                subprocess.run(['osascript', '-e', script], check=False)
+            except Exception:
+                pass  # pragma: no cover
+        elif platform.system() == "Windows":
             # Windows: ウィンドウタイトルからハンドルを取得して前面に表示
             try:
                 import ctypes
