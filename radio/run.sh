@@ -27,8 +27,8 @@ source .venv/bin/activate
 # URL を指定した場合はダウンロードモード、省略時は GUI
 if [ $# -eq 0 ]; then
     echo "GUI モードで起動..."
-    # バックグラウンドで実行
-    nhk-radio > /dev/null 2>&1 &
+    # バックグラウンドで実行してログを端末に出す
+    nhk-radio &
     
     # ターミナルウィンドウを背後に移動（macOS）
     if [ "$(uname)" = "Darwin" ]; then
