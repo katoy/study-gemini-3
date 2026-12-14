@@ -21,7 +21,7 @@ from .toolkit import tk
 logger = logging.getLogger(__name__)
 
 # 一覧の固定幅の列は、この文字サイズ (pt) に合わせた幅で作っている
-BASE_FONT_SIZE_PT = int(DEFAULT_UI_FONT_SIZE_PT)
+BASE_FONT_SIZE_PT = DEFAULT_UI_FONT_SIZE_PT
 
 # ウィジェットごとに、付け直す `tk accessible` のサブコマンドと値を覚えておく
 _PROPERTIES: weakref.WeakKeyDictionary[Any, dict[str, str]] = weakref.WeakKeyDictionary()

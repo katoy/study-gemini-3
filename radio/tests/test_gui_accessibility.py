@@ -83,7 +83,7 @@ class ThemeStyleTest(unittest.TestCase):
             self.root.withdraw()
         except tk.TclError:
             self.skipTest("Tk を初期化できない環境")
-        with patch("nhk_radio.gui.theme_manager.config._load_ui_settings", return_value={}):
+        with patch("nhk_radio.gui.theme_manager.config.load_ui_settings", return_value={}):
             self.tm = ThemeManager(self.root)
 
     def tearDown(self) -> None:

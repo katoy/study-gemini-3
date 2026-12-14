@@ -38,18 +38,59 @@ from .types import Episode, Program
 
 logger = logging.getLogger(__name__)
 
+# 一覧の区切り線の幅 (文字数)
+LIST_RULE_WIDTH = 70
+# URL 指定のダウンロードで、1 件あたりに許す時間 (秒)
+DOWNLOAD_TIMEOUT_PER_ITEM_SECONDS = 3600
+
+
+def _format_summary(completed: int, failed: int) -> str:
+    """ダウンロードの集計の文言を作る。
+
+    Args:
+        completed: 完了した件数。
+        failed: 失敗した件数。
+
+    Returns:
+        「完了: N 件」。失敗があれば「 / 失敗: M 件」を続ける。
+    """
+    return f"完了: {completed} 件" + (f" / 失敗: {failed} 件" if failed else "")
+
+
+def _parse_episode_selection(raw: str, count: int) -> list[int]:
+    """カンマ区切りの番号の入力を、0 始まりの位置の一覧に変える。
+
+    Args:
+        raw: 入力された文字列 (例: "1,3,5")。
+        count: 選べるエピソードの数。
+
+    Returns:
+        入力の順に並べた、0 始まりの位置の一覧。
+
+    Raises:
+        ValueError: 数字でない部分があるとき。
+        IndexError: 1〜count の範囲外の番号があるとき。メッセージは利用者に見せる文言。
+    """
+    indices: list[int] = []
+    for part in raw.split(","):
+        number = int(part.strip())
+        if not 1 <= number <= count:
+            raise IndexError(f"{number} は範囲外です (1〜{count})。")
+        indices.append(number - 1)
+    return indices
+
 
 def select_program(programs: list[Program]) -> Program | None:
     """番組一覧を表示してユーザーに選択させる"""
     print()
-    print("=" * 70)
+    print("=" * LIST_RULE_WIDTH)
     print(f"  NHK ラジオ 聞き逃し番組一覧  ({len(programs)} 番組)")
-    print("=" * 70)
+    print("=" * LIST_RULE_WIDTH)
     for i, p in enumerate(programs, 1):
         date = p.display_date or "----"
         title = p.display_title or p.title
         print(f"  {i:3}. [{date}] {title}")
-    print("=" * 70)
+    print("=" * LIST_RULE_WIDTH)
     print("  0. キャンセル / URL を直接入力: u")
     print()
 
@@ -82,7 +123,7 @@ def select_episodes(episodes: list[Episode]) -> list[Episode] | None:
         return None
 
     print()
-    print("-" * 70)
+    print("-" * LIST_RULE_WIDTH)
     for i, ep in enumerate(episodes, 1):
         date_text = ep.display_date or (ep.date[:10] if ep.date else "----")
         btime = ep.broadcast_time or ""
@@ -93,7 +134,7 @@ def select_episodes(episodes: list[Episode]) -> list[Episode] | None:
         if dur:
             meta = f"{meta} [{dur}]"
         print(f"  {i:3}. [{meta}] {ep.title}")
-    print("-" * 70)
+    print("-" * LIST_RULE_WIDTH)
     print(f"  a. 全件 ({len(episodes)} 件)")
     print("  0. 戻る")
     print()
@@ -105,20 +146,11 @@ def select_episodes(episodes: list[Episode]) -> list[Episode] | None:
                 return None
             if raw.lower() == "a":
                 return episodes
-            selected = []
-            valid = True
-            for part in raw.split(","):
-                n = int(part.strip())
-                if 1 <= n <= len(episodes):
-                    selected.append(episodes[n - 1])
-                else:
-                    print(f"  {n} は範囲外です (1〜{len(episodes)})。")
-                    valid = False
-                    break
-            if valid and selected:
-                return selected
+            return [episodes[i] for i in _parse_episode_selection(raw, len(episodes))]
         except EOFError:
             return None
+        except IndexError as e:
+            print(f"  {e}")
         except ValueError:
             print("  数字を入力してください。")
 
@@ -166,12 +198,16 @@ def download_url_direct(
     max_items: int | None,
     audio_only: bool,
     genre: str | None = None,
-):
-    """URL を直接指定してダウンロードする (非対話モード)"""
+) -> int:
+    """URL を直接指定してダウンロードする (非対話モード)。
+
+    Returns:
+        終了コード。成功なら 0、yt-dlp が失敗したらその終了コード、それ以外の失敗は 1。
+    """
     program = resolve_program_from_url(url, genre=genre)
     if program is None:
         logger.error(f"URL の形式が正しくありません: {url}")
-        sys.exit(1)
+        return 1
 
     target_dir = program_output_dir(output_dir, program)
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -188,20 +224,20 @@ def download_url_direct(
 
     logger.info(f"番組: {program.display_title}")
     logger.info(f"保存先: {target_dir}")
-    timeout = 3600 if not max_items else max_items * 3600
+    timeout = DOWNLOAD_TIMEOUT_PER_ITEM_SECONDS if not max_items else max_items * DOWNLOAD_TIMEOUT_PER_ITEM_SECONDS
     try:
         result = subprocess.run(cmd, timeout=timeout)
-        if result.returncode == 0:
-            logger.info("ダウンロード完了!")
-        else:
-            logger.error(f"エラー (終了コード: {result.returncode})")
-            sys.exit(result.returncode)
     except subprocess.TimeoutExpired:
         logger.error(f"ダウンロードがタイムアウトしました ({timeout}秒)。")
-        sys.exit(1)
+        return 1
     except FileNotFoundError:
         logger.error("yt-dlp コマンドが見つかりません。yt-dlp がインストールされているか確認してください。")
-        sys.exit(1)
+        return 1
+    if result.returncode != 0:
+        logger.error(f"エラー (終了コード: {result.returncode})")
+        return result.returncode
+    logger.info("ダウンロード完了!")
+    return 0
 
 
 def _download_selected_episodes(
@@ -263,7 +299,7 @@ def _interactive_cli_fallback(programs: list[Program], output_dir: Path, *, audi
         episodes, _source = get_episode_list(program)
     except Exception as e:
         logger.error(f"エピソード一覧を取得できませんでした: {e}")
-        sys.exit(1)
+        return 1
 
     selected = select_episodes(episodes)
     if not selected:
@@ -271,7 +307,7 @@ def _interactive_cli_fallback(programs: list[Program], output_dir: Path, *, audi
         return 0
 
     completed, failed = _download_selected_episodes(program, selected, output_dir, audio_only=audio_only)
-    print(f"完了: {completed} 件" + (f" / 失敗: {failed} 件" if failed else ""))
+    print(_format_summary(completed, failed))
     # 失敗があれば終了コードで呼び出し元に知らせる (L6)
     return 1 if failed else 0
 
@@ -293,19 +329,20 @@ def interactive_mode(output_dir: Path, genre: str | None = None, *, audio_only: 
         programs = fetch_program_list(genre)
         if not programs:
             logger.error("番組が見つかりませんでした。")
-            sys.exit(1)
+            return 1
         return _interactive_cli_fallback(programs, output_dir, audio_only=audio_only)
 
     failed = 0
     if program and episodes:
         completed, failed = _download_selected_episodes(program, episodes, output_dir, audio_only=audio_only)
-        logger.info(f"完了: {completed} 件" + (f" / 失敗: {failed} 件" if failed else ""))
+        logger.info(_format_summary(completed, failed))
     logger.info("終了します。")
     # 失敗があれば終了コードで呼び出し元に知らせる (L6)
     return 1 if failed else 0
 
 
-def run_cli(args):
+def run_cli(args: argparse.Namespace) -> int:
+    """コマンドライン引数に従って動き、終了コードを返す。"""
     # ロギングの設定 (複数回呼ばれても反映されるよう force=True を指定)
     log_level = logging.DEBUG if args.verbose else logging.INFO
     logging.basicConfig(
@@ -323,8 +360,9 @@ def run_cli(args):
         return 0
 
     if args.url:
-        download_url_direct(args.url, output_dir, args.max_items, audio_only=not args.keep_video, genre=args.genre)
-        return 0
+        return download_url_direct(
+            args.url, output_dir, args.max_items, audio_only=not args.keep_video, genre=args.genre
+        )
     return interactive_mode(output_dir, genre=args.genre, audio_only=not args.keep_video)
 
 
@@ -395,7 +433,7 @@ def create_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main():
+def main() -> None:
     parser = create_parser()
     args = parser.parse_args()
     sys.exit(run_cli(args))

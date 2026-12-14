@@ -43,7 +43,7 @@ def test_save_ui_settings_keeps_unknown_keys(dirs: tuple[Path, Path]) -> None:
     path = config_dir / "ui_settings.json"
     path.write_text(json.dumps({"theme": "dark", "future_option": {"a": 1}, "help_seen_version": 3}), encoding="utf-8")
 
-    config._save_ui_settings("light", 12, ["検索"])
+    config.save_ui_settings("light", 12, ["検索"])
 
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert saved["future_option"] == {"a": 1}
@@ -57,7 +57,7 @@ def test_save_ui_settings_without_existing_file(dirs: tuple[Path, Path]) -> None
     """設定ファイルが無ければ、既知のキーだけで作る。"""
     _cache_dir, config_dir = dirs
 
-    config._save_ui_settings("dark", 10)
+    config.save_ui_settings("dark", 10)
 
     saved = json.loads((config_dir / "ui_settings.json").read_text(encoding="utf-8"))
     assert saved == {"theme": "dark", "font_size_pt": 10, "program_search_history": []}
@@ -66,10 +66,10 @@ def test_save_ui_settings_without_existing_file(dirs: tuple[Path, Path]) -> None
 def test_save_and_load_favorite_programs_preserves_other_settings(dirs: tuple[Path, Path]) -> None:
     """お気に入り番組一覧の保存・読み込みが他の設定キーを保持し、不正な要素を除外する。"""
     _cache_dir, config_dir = dirs
-    config._save_ui_settings("dark", 13, ["英語"])
-    config._save_favorite_programs(["S1_01", "S2_02"])
+    config.save_ui_settings("dark", 13, ["英語"])
+    config.save_favorite_programs(["S1_01", "S2_02"])
 
-    loaded = config._load_ui_settings()
+    loaded = config.load_ui_settings()
     assert loaded["theme"] == "dark"
     assert loaded["font_size_pt"] == 13
     assert loaded["program_search_history"] == ["英語"]
@@ -77,7 +77,7 @@ def test_save_and_load_favorite_programs_preserves_other_settings(dirs: tuple[Pa
 
     path = config_dir / "ui_settings.json"
     path.write_text(json.dumps({"favorite_programs": [" S1_01 ", "", "   ", 123]}), encoding="utf-8")
-    assert config._load_ui_settings()["favorite_programs"] == ["S1_01"]
+    assert config.load_ui_settings()["favorite_programs"] == ["S1_01"]
 
     path.write_text(json.dumps({"favorite_programs": "not-a-list"}), encoding="utf-8")
-    assert "favorite_programs" not in config._load_ui_settings()
+    assert "favorite_programs" not in config.load_ui_settings()

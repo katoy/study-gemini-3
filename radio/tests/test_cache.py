@@ -151,27 +151,22 @@ class CacheHelpersTest(unittest.TestCase):
             with (
                 patch("nhk_radio.cache._program_cache_dir", return_value=prog_dir),
                 patch("nhk_radio.cache._episode_cache_dir", return_value=ep_dir),
-                patch("nhk_radio.cache._ui_settings_path", return_value=ui_settings),
+                patch("nhk_radio.config._ui_settings_path", return_value=ui_settings),
             ):
                 removed = cache.clear_all_cache()
             self.assertEqual(removed, 1)
             self.assertTrue(ui_settings.exists())
 
-    def test_clear_ui_settings_removes_file(self):
+    def test_clear_cache_dir_skips_directory_matching_pattern(self):
+        """*.json に一致する名前のフォルダは消さずに飛ばし、数にも入れない。"""
         with tempfile.TemporaryDirectory() as tmp:
-            ui_settings = Path(tmp) / "ui_settings.json"
-            ui_settings.write_text("{}", encoding="utf-8")
-            with patch("nhk_radio.cache._ui_settings_path", return_value=ui_settings):
-                removed = cache.clear_ui_settings()
-                self.assertEqual(removed, 1)
-                self.assertFalse(ui_settings.exists())
-
-    def test_clear_ui_settings_no_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            ui_settings = Path(tmp) / "nonexistent.json"
-            with patch("nhk_radio.cache._ui_settings_path", return_value=ui_settings):
-                removed = cache.clear_ui_settings()
-            self.assertEqual(removed, 0)
+            cache_dir = Path(tmp)
+            (cache_dir / "folder.json").mkdir()
+            (cache_dir / "a.json").write_text("{}", encoding="utf-8")
+            removed = cache._clear_cache_dir(cache_dir)
+            self.assertEqual(removed, 1)
+            self.assertTrue((cache_dir / "folder.json").is_dir())
+            self.assertFalse((cache_dir / "a.json").exists())
 
     def test_load_program_cache_filters_unknown_legacy_fields(self):
         """旧バージョンで書かれた余剰フィールド (extra_data など) があっても読み込めること。"""
@@ -231,19 +226,6 @@ class CacheHelpersTest(unittest.TestCase):
                 loaded = cache.load_episode_cache(program)
         self.assertEqual(len(loaded), 1)
         self.assertEqual(loaded[0].id, "ep1")
-
-    def test_clear_ui_settings_logs_warning_on_unlink_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            ui_settings = Path(tmp) / "ui_settings.json"
-            ui_settings.write_text("{}", encoding="utf-8")
-            with (
-                patch("nhk_radio.cache._ui_settings_path", return_value=ui_settings),
-                patch.object(Path, "unlink", side_effect=OSError("read-only")),
-                self.assertLogs("nhk_radio.cache", level="WARNING") as logs,
-            ):
-                removed = cache.clear_ui_settings()
-            self.assertEqual(removed, 0)
-            self.assertTrue(any("UI 設定の削除に失敗" in m for m in logs.output))
 
     def test_clear_program_and_episode_cache_wrappers(self):
         with tempfile.TemporaryDirectory() as tmp:

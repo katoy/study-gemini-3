@@ -160,15 +160,15 @@ class ConfigHelpersTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             settings_path = Path(tmp) / "ui.json"
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                self.assertEqual(config._load_ui_settings(), {})
+                self.assertEqual(config.load_ui_settings(), {})
 
             settings_path.write_text("{bad json", encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                self.assertEqual(config._load_ui_settings(), {})
+                self.assertEqual(config.load_ui_settings(), {})
 
             settings_path.write_text("[]", encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                self.assertEqual(config._load_ui_settings(), {})
+                self.assertEqual(config.load_ui_settings(), {})
 
             settings_path.write_text(
                 json.dumps(
@@ -183,32 +183,32 @@ class ConfigHelpersTest(unittest.TestCase):
             )
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
                 self.assertEqual(
-                    config._load_ui_settings(),
+                    config.load_ui_settings(),
                     {"theme": "dark", "font_size_pt": 22, "program_search_history": ["a"]},
                 )
 
             settings_path.write_text(json.dumps({"font_size_pt": "bad"}), encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                self.assertEqual(config._load_ui_settings(), {})
+                self.assertEqual(config.load_ui_settings(), {})
 
             settings_path.write_text(json.dumps({"font_size_pt": True}), encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                self.assertEqual(config._load_ui_settings(), {"font_size_pt": 9})
+                self.assertEqual(config.load_ui_settings(), {"font_size_pt": 9})
 
             settings_path.write_text(json.dumps({"theme": "blue", "program_search_history": "bad"}), encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                self.assertEqual(config._load_ui_settings(), {})
+                self.assertEqual(config.load_ui_settings(), {})
 
             # ハイコントラストテーマも保存値として読み込める (アクセシビリティレビュー C6)
             settings_path.write_text(json.dumps({"theme": "high_contrast"}), encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                self.assertEqual(config._load_ui_settings(), {"theme": "high_contrast"})
+                self.assertEqual(config.load_ui_settings(), {"theme": "high_contrast"})
 
     def test_save_ui_settings_writes_normalized_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
             settings_path = Path(tmp) / "nested" / "ui.json"
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                config._save_ui_settings("light", 11, ["a"])
+                config.save_ui_settings("light", 11, ["a"])
 
             payload = json.loads(settings_path.read_text(encoding="utf-8"))
             self.assertEqual(payload, {"theme": "light", "font_size_pt": 11, "program_search_history": ["a"]})
@@ -224,13 +224,13 @@ class ConfigHelpersTest(unittest.TestCase):
             patch.object(Path, "replace", side_effect=RuntimeError("boom")),
             patch("os.unlink", side_effect=OSError("deny")),
         ):
-            self.assertRaises(RuntimeError, config._save_ui_settings, "dark", 12, [])
+            self.assertRaises(RuntimeError, config.save_ui_settings, "dark", 12, [])
 
     def test_save_help_seen_version_creates_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             settings_path = Path(tmp) / "nested" / "ui.json"
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                config._save_help_seen_version(1)
+                config.save_help_seen_version(1)
 
             self.assertTrue(settings_path.exists())
             payload = json.loads(settings_path.read_text(encoding="utf-8"))
@@ -241,9 +241,9 @@ class ConfigHelpersTest(unittest.TestCase):
             settings_path = Path(tmp) / "ui.json"
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
                 # 既存設定を保存
-                config._save_ui_settings("light", 11, ["search1", "search2"])
+                config.save_ui_settings("light", 11, ["search1", "search2"])
                 # help_seen_version を追加
-                config._save_help_seen_version(1)
+                config.save_help_seen_version(1)
 
             payload = json.loads(settings_path.read_text(encoding="utf-8"))
             self.assertEqual(payload["help_seen_version"], 1)
@@ -256,7 +256,7 @@ class ConfigHelpersTest(unittest.TestCase):
             settings_path = Path(tmp) / "ui.json"
             settings_path.write_text(json.dumps({"help_seen_version": 1}), encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                settings = config._load_ui_settings()
+                settings = config.load_ui_settings()
 
             self.assertEqual(settings.get("help_seen_version"), 1)
 
@@ -265,7 +265,7 @@ class ConfigHelpersTest(unittest.TestCase):
             settings_path = Path(tmp) / "ui.json"
             settings_path.write_text(json.dumps({"help_seen_version": "invalid"}), encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                settings = config._load_ui_settings()
+                settings = config.load_ui_settings()
 
             self.assertNotIn("help_seen_version", settings)
 
@@ -275,7 +275,7 @@ class ConfigHelpersTest(unittest.TestCase):
             settings_path = Path(tmp) / "ui.json"
             settings_path.write_text("{bad json", encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                config._save_ui_settings("dark", 12, ["search"])
+                config.save_ui_settings("dark", 12, ["search"])
             loaded = json.loads(settings_path.read_text(encoding="utf-8"))
             self.assertEqual(loaded["theme"], "dark")
             self.assertEqual(loaded["font_size_pt"], 12)
@@ -286,7 +286,7 @@ class ConfigHelpersTest(unittest.TestCase):
             settings_path = Path(tmp) / "ui.json"
             settings_path.write_text("[]", encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                config._save_ui_settings("light", 11, [])
+                config.save_ui_settings("light", 11, [])
             loaded = json.loads(settings_path.read_text(encoding="utf-8"))
             self.assertEqual(loaded["theme"], "light")
 
@@ -296,7 +296,7 @@ class ConfigHelpersTest(unittest.TestCase):
             settings_path = Path(tmp) / "ui.json"
             settings_path.write_text("{invalid", encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                config._save_help_seen_version(1)
+                config.save_help_seen_version(1)
             loaded = json.loads(settings_path.read_text(encoding="utf-8"))
             self.assertEqual(loaded["help_seen_version"], 1)
 
@@ -306,7 +306,7 @@ class ConfigHelpersTest(unittest.TestCase):
             settings_path = Path(tmp) / "ui.json"
             settings_path.write_text('{"existing": "value"}', encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                config._save_help_seen_version(5)
+                config.save_help_seen_version(5)
             loaded = json.loads(settings_path.read_text(encoding="utf-8"))
             self.assertEqual(loaded["help_seen_version"], 5)
             self.assertEqual(loaded["existing"], "value")
@@ -320,7 +320,7 @@ class ConfigHelpersTest(unittest.TestCase):
                 encoding="utf-8"
             )
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                config._save_ui_settings("dark", 12, [])
+                config.save_ui_settings("dark", 12, [])
             loaded = json.loads(settings_path.read_text(encoding="utf-8"))
             self.assertEqual(loaded["help_seen_version"], 3)
             self.assertEqual(loaded["theme"], "dark")
@@ -337,7 +337,7 @@ class ConfigHelpersTest(unittest.TestCase):
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path), \
                  patch("nhk_radio.config.os.fdopen", side_effect=OSError("write failed")), \
                  suppress(OSError):
-                config._save_ui_settings("dark", 12, [])
+                config.save_ui_settings("dark", 12, [])
             # 既存ファイルが破損していないことを確認
             self.assertEqual(settings_path.read_text(encoding="utf-8"), '{"existing": "value"}')
 
@@ -347,7 +347,7 @@ class ConfigHelpersTest(unittest.TestCase):
             settings_path = Path(tmp) / "ui.json"
             settings_path.write_text("[]", encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
-                config._save_help_seen_version(3)
+                config.save_help_seen_version(3)
             loaded = json.loads(settings_path.read_text(encoding="utf-8"))
             self.assertEqual(loaded["help_seen_version"], 3)
             self.assertIsInstance(loaded, dict)
@@ -359,7 +359,36 @@ class ConfigHelpersTest(unittest.TestCase):
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path), \
                  patch.object(Path, "replace", side_effect=OSError("replace failed")), \
                  self.assertRaises(OSError):
-                config._save_help_seen_version(1)
+                config.save_help_seen_version(1)
+
+    def test_clear_ui_settings_removes_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ui_settings = Path(tmp) / "ui_settings.json"
+            ui_settings.write_text("{}", encoding="utf-8")
+            with patch("nhk_radio.config._ui_settings_path", return_value=ui_settings):
+                removed = config.clear_ui_settings()
+                self.assertEqual(removed, 1)
+                self.assertFalse(ui_settings.exists())
+
+    def test_clear_ui_settings_no_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ui_settings = Path(tmp) / "nonexistent.json"
+            with patch("nhk_radio.config._ui_settings_path", return_value=ui_settings):
+                removed = config.clear_ui_settings()
+            self.assertEqual(removed, 0)
+
+    def test_clear_ui_settings_logs_warning_on_unlink_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ui_settings = Path(tmp) / "ui_settings.json"
+            ui_settings.write_text("{}", encoding="utf-8")
+            with (
+                patch("nhk_radio.config._ui_settings_path", return_value=ui_settings),
+                patch.object(Path, "unlink", side_effect=OSError("read-only")),
+                self.assertLogs("nhk_radio.config", level="WARNING") as logs,
+            ):
+                removed = config.clear_ui_settings()
+            self.assertEqual(removed, 0)
+            self.assertTrue(any("UI 設定の削除に失敗" in m for m in logs.output))
 
 
 class ConfigRootDirTest(unittest.TestCase):

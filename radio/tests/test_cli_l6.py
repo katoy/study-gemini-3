@@ -135,3 +135,99 @@ def test_run_cli_returns_interactive_exit_code(tmp_path: Path) -> None:
     args = cli.create_parser().parse_args(["-o", str(tmp_path)])
     with patch.object(cli, "interactive_mode", return_value=1):
         assert cli.run_cli(args) == 1
+
+
+# ── main を通した終了コード ─────────────────────────
+
+VALID_URL = "https://www.nhk.or.jp/radio/ondemand/detail.html?p=S_01"
+
+
+@pytest.mark.parametrize(("returncode", "expected_code"), [(0, 0), (3, 3)])
+def test_main_exits_with_yt_dlp_code_in_url_mode(tmp_path: Path, returncode: int, expected_code: int) -> None:
+    """URL モードでは、yt-dlp の終了コードがそのままプロセスの終了コードになる。"""
+    completed: subprocess.CompletedProcess[bytes] = subprocess.CompletedProcess(args=[], returncode=returncode)
+    with (
+        patch.object(sys, "argv", ["nhk_radio_dl.py", VALID_URL, "-o", str(tmp_path)]),
+        patch.object(cli, "resolve_program_from_url", return_value=PROGRAM),
+        patch.object(cli.subprocess, "run", return_value=completed),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        cli.main()
+    assert exc_info.value.code == expected_code
+
+
+@pytest.mark.parametrize("error", [subprocess.TimeoutExpired("yt-dlp", 1), FileNotFoundError("yt-dlp")])
+def test_main_exits_with_1_when_yt_dlp_cannot_finish(tmp_path: Path, error: Exception) -> None:
+    """yt-dlp がタイムアウトしたり見つからなかったりしたら、終了コード 1 で終わる。"""
+    with (
+        patch.object(sys, "argv", ["nhk_radio_dl.py", VALID_URL, "-o", str(tmp_path)]),
+        patch.object(cli, "resolve_program_from_url", return_value=PROGRAM),
+        patch.object(cli.subprocess, "run", side_effect=error),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        cli.main()
+    assert exc_info.value.code == 1
+
+
+def test_main_exits_with_1_for_invalid_url(tmp_path: Path) -> None:
+    """NHK のものでない URL を渡すと、終了コード 1 で終わる。"""
+    with (
+        patch.object(sys, "argv", ["nhk_radio_dl.py", "https://example.com/?p=S_01", "-o", str(tmp_path)]),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        cli.main()
+    assert exc_info.value.code == 1
+
+
+@pytest.mark.parametrize(
+    ("programs", "episode_error"),
+    [([], None), ([PROGRAM], RuntimeError("network"))],
+    ids=["no_programs", "episode_error"],
+)
+def test_main_exits_with_1_when_cli_fallback_cannot_fetch(
+    tmp_path: Path, programs: list[Program], episode_error: Exception | None
+) -> None:
+    """GUI を起動できず、番組一覧やエピソード一覧を取れなければ、終了コード 1 で終わる。"""
+    with (
+        patch.object(sys, "argv", ["nhk_radio_dl.py", "-o", str(tmp_path)]),
+        patch.object(cli, "browse_programs", side_effect=RuntimeError("GUI なし")),
+        patch.object(cli, "fetch_program_list", return_value=programs),
+        patch.object(cli, "select_program", return_value=PROGRAM),
+        patch.object(cli, "get_episode_list", side_effect=episode_error),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        cli.main()
+    assert exc_info.value.code == 1
+
+
+# ── 番号入力の解析と集計の文言 ───────────────────────
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("1", [0]), ("3,1", [2, 0]), (" 2 , 3 ", [1, 2]), ("2,2", [1, 1])])
+def test_parse_episode_selection(raw: str, expected: list[int]) -> None:
+    """カンマ区切りの番号を、入力の順に 0 始まりの位置へ変える。"""
+    assert cli._parse_episode_selection(raw, 3) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [("4", "4 は範囲外です (1〜3)。"), ("1,0", "0 は範囲外です (1〜3)。"), ("4,x", "4 は範囲外です (1〜3)。")],
+)
+def test_parse_episode_selection_rejects_out_of_range(raw: str, message: str) -> None:
+    """範囲外の番号があれば、最初の 1 つを示す IndexError にする。"""
+    with pytest.raises(IndexError) as exc_info:
+        cli._parse_episode_selection(raw, 3)
+    assert str(exc_info.value) == message
+
+
+@pytest.mark.parametrize("raw", ["", "x", "1,x", "1,,2"])
+def test_parse_episode_selection_rejects_non_numbers(raw: str) -> None:
+    """数字でない部分があれば ValueError にする。"""
+    with pytest.raises(ValueError):
+        cli._parse_episode_selection(raw, 3)
+
+
+def test_format_summary() -> None:
+    """失敗があるときだけ失敗の件数を続ける。"""
+    assert cli._format_summary(2, 0) == "完了: 2 件"
+    assert cli._format_summary(1, 3) == "完了: 1 件 / 失敗: 3 件"

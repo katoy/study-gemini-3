@@ -20,7 +20,7 @@ def test_fetch_episodes_no_info_raises_once_without_rewrap() -> None:
     with patch("yt_dlp.YoutubeDL") as ydl_mock, patch.object(core, "logger") as logger_mock:
         ydl_mock.return_value.__enter__.return_value.extract_info.return_value = None
         with pytest.raises(RuntimeError) as exc_info:
-            core.fetch_episodes(PROGRAM, verbose=False)
+            core.fetch_episodes(PROGRAM)
 
     assert str(exc_info.value) == NO_INFO_MESSAGE
     assert exc_info.value.__cause__ is None
@@ -32,7 +32,7 @@ def test_fetch_episodes_unexpected_error_is_wrapped_once() -> None:
     with patch("yt_dlp.YoutubeDL") as ydl_mock, patch.object(core, "logger") as logger_mock:
         ydl_mock.return_value.__enter__.return_value.extract_info.side_effect = ValueError("boom")
         with pytest.raises(RuntimeError, match=r"^エピソード取得失敗: boom$"):
-            core.fetch_episodes(PROGRAM, verbose=False)
+            core.fetch_episodes(PROGRAM)
 
     logger_mock.error.assert_called_once()
 
@@ -41,7 +41,7 @@ def test_fetch_episodes_does_not_pass_ineffective_retries_option() -> None:
     """一覧取得では効かない yt-dlp の retries オプションを渡さない。"""
     with patch("yt_dlp.YoutubeDL") as ydl_mock:
         ydl_mock.return_value.__enter__.return_value.extract_info.return_value = {"entries": []}
-        core.fetch_episodes(PROGRAM, verbose=False)
+        core.fetch_episodes(PROGRAM)
 
     ydl_opts = ydl_mock.call_args.args[0]
     assert "retries" not in ydl_opts

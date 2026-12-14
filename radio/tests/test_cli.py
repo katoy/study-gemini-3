@@ -127,7 +127,7 @@ class CliHelpersTest(unittest.TestCase):
             patch.object(cli, "_yt_dlp_command", return_value=["ls"]),
             patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0)) as run_mock,
         ):
-            cli.download_url_direct("http://url", Path("/tmp"), None, True)
+            self.assertEqual(cli.download_url_direct("http://url", Path("/tmp"), None, True), 0)
             # subprocess.run が呼ばれることと、正しいコマンドで呼ばれたことを確認
             run_mock.assert_called_once()
             cmd_args = run_mock.call_args[0][0]
@@ -136,9 +136,7 @@ class CliHelpersTest(unittest.TestCase):
 
     def test_download_url_direct_invalid_url(self):
         with patch.object(cli, "resolve_program_from_url", return_value=None):
-            with self.assertRaises(SystemExit) as ctx:
-                cli.download_url_direct("bad", Path("/tmp"), None, True)
-            self.assertEqual(ctx.exception.code, 1)
+            self.assertEqual(cli.download_url_direct("bad", Path("/tmp"), None, True), 1)
 
     def test_download_selected_episodes_with_skip(self):
         program = Program(site_id="S", corner_id="01", title="P", display_title="P", display_date="----", url="U")
@@ -211,7 +209,7 @@ class CliHelpersTest(unittest.TestCase):
         # 正常系: URL指定
         args.clear_cache = False
         args.url = "http://test"
-        with patch.object(cli, "download_url_direct") as direct_mock:
+        with patch.object(cli, "download_url_direct", return_value=0) as direct_mock:
             self.assertEqual(cli.run_cli(args), 0)
             direct_mock.assert_called_once_with(
                 "http://test",
