@@ -28,7 +28,8 @@ source .venv/bin/activate
 if [ $# -eq 0 ]; then
     echo "GUI モードで起動..."
     # バックグラウンドで実行してログを端末に出す
-    nhk-radio &
+    # PYTHONUNBUFFERED=1 でログバッファリングを無効化
+    PYTHONUNBUFFERED=1 nhk-radio &
     
     sleep 0.5
     exit 0
