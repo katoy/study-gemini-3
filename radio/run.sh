@@ -26,9 +26,16 @@ source .venv/bin/activate
 # GUI モードで起動（デフォルト）
 # URL を指定した場合はダウンロードモード、省略時は GUI
 if [ $# -eq 0 ]; then
-    # バックグラウンドで実行してログを削除し、スクリプトをすぐに終了
-    # これにより端末ウィンドウがアプリの背後に隠れる
+    echo "GUI モードで起動..."
+    # バックグラウンドで実行
     nhk-radio > /dev/null 2>&1 &
+    
+    # ターミナルウィンドウを背後に移動（macOS）
+    if [ "$(uname)" = "Darwin" ]; then
+        sleep 0.3
+        osascript -e 'tell application "Terminal" to set miniaturized of front window to true' 2>/dev/null || true
+    fi
+    
     sleep 0.5
     exit 0
 else
