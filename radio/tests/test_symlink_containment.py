@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -87,24 +88,34 @@ def test_is_within_output_dir_returns_false_on_os_error(tmp_path: Path) -> None:
         assert downloads.is_within_output_dir(tmp_path / "a.mp3", tmp_path) is False
 
 
+def _operations_host(**attrs: Any) -> Any:
+    """GuiOperationsMixin のメソッドを、必要な属性だけを持つ self で呼ぶための入れ物を作る。
+
+    型検査では mixin が抽象クラスになるため、Any として作る (実行時の基底は object)。
+    """
+    from nhk_radio.gui.listing.operations import GuiOperationsMixin
+
+    mixin_class: Any = GuiOperationsMixin
+    host = mixin_class()
+    vars(host).update(attrs)
+    return host
+
+
 def test_delete_episode_file_refuses_file_outside_output_dir(tmp_path: Path) -> None:
     """GUI の削除は、リンクをたどると保存先の外を指すファイルを消さない。"""
-    from types import SimpleNamespace
     from unittest.mock import MagicMock
-
-    from nhk_radio.gui.listing.operations import GuiOperationsMixin
 
     output_dir, victim = _setup_symlinked_dir(tmp_path)
     status = MagicMock()
-    fake_self = SimpleNamespace(
+    fake_self = _operations_host(
         displayed_episode_map={"item": EPISODE},
         displayed_program=PROGRAM,
         output_dir=output_dir,
         audio_only=True,
         status_var=status,
     )
-    with patch("nhk_radio.gui.listing.operations.mb.askyesno") as ask_mock:
-        GuiOperationsMixin._delete_episode_file(fake_self, "item")  # type: ignore[arg-type]
+    with patch("nhk_radio.gui.listing.operations.messagebox.askyesno") as ask_mock:
+        fake_self._delete_episode_file("item")
 
     ask_mock.assert_not_called()
     assert victim.read_text(encoding="utf-8") == "important"

@@ -61,7 +61,6 @@ class GuiSmokeTest(unittest.TestCase):
 
         # 重要属性の存在確認
         self.assertTrue(hasattr(browser, "fetch_button_var"), "fetch_button_var が欠落しています")
-        self.assertTrue(hasattr(browser, "_persist_ui_settings"), "_persist_ui_settings が欠落しています")
         self.assertEqual(browser.fetch_button_var.get(), "一覧を取得")
 
     def test_genre_filter_logic_smoke(self):
@@ -204,22 +203,6 @@ class GuiSmokeTest(unittest.TestCase):
             mock_persist.assert_called_once()
             self.assertIn("テスト検索", browser.program_search_history)
 
-    def test_persist_ui_settings_call_smoke(self):
-        """_persist_ui_settings が ThemeManager.save_settings を正しく呼び出すことを確認。"""
-        with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
-
-        # theme_manager.save_settings を直接 Mock に差し替え
-        browser.theme_manager.save_settings = MagicMock()
-
-        try:
-            browser._persist_ui_settings()
-        except TypeError as e:
-            self.fail(f"_persist_ui_settings raised TypeError: {e}")
-
-        # save_settings が呼ばれたことを確認
-        browser.theme_manager.save_settings.assert_called()
-
     def test_tree_click_callback_smoke(self):
         """Treeview のクリック時に TypeError が発生しないことを確認 (再発防止)。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
@@ -268,7 +251,7 @@ class GuiSmokeTest(unittest.TestCase):
                     # 2. 設定変更と保存
                     browser1.current_theme = "dark"
                     browser1.current_font_size = 14
-                    browser1._persist_ui_settings()
+                    browser1._save_ui_settings_from_screen()
 
                     # 3. 再起動 (再初期化)
                     browser2 = EpisodeGuiBrowser(self.programs, self.output_dir)
@@ -320,10 +303,10 @@ class GuiSmokeTest(unittest.TestCase):
         ]
         browser.filtered_programs = large_programs
 
-        first_gen = getattr(browser, "_populate_generation", 0)
+        first_gen = browser.program_view.generation
 
         browser._populate_programs()
-        self.assertEqual(browser._populate_generation, first_gen + 1)
+        self.assertEqual(browser.program_view.generation, first_gen + 1)
 
         first_children = len(browser.program_tree.get_children())
         self.assertGreater(
@@ -331,12 +314,12 @@ class GuiSmokeTest(unittest.TestCase):
             "最初のチャンクは同期的に挿入される"
         )
 
-        second_gen = browser._populate_generation
+        second_gen = browser.program_view.generation
         browser.filtered_programs = self.programs
 
         browser._populate_programs()
         self.assertEqual(
-            browser._populate_generation, second_gen + 1,
+            browser.program_view.generation, second_gen + 1,
             "世代カウンタが増加する"
         )
 
@@ -666,19 +649,6 @@ class GuiExtendedTest(unittest.TestCase):
             key = b._program_key(p)
             self.assertIsNotNone(key)
 
-    # Normalization tests (10+)
-    def test_normalize_whitespace(self):
-        with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, self.output_dir)
-        norm = b._normalized_search_text("  test  ")
-        self.assertEqual(norm.strip(), "test")
-
-    def test_search_target_has_genre(self):
-        with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, self.output_dir)
-        target = b._program_search_target(self.programs[0])
-        self.assertTrue(len(target) > 0)
-
     # Show episodes tests (10+)
     def test_show_episodes_sets_program(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
@@ -813,17 +783,6 @@ class GuiFinalTest(unittest.TestCase):
         key = b._program_key(self.programs[1])
         self.assertEqual(key, "S2_02")
 
-    def test_normalized_search_text_empty(self):
-        with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, self.output_dir)
-        norm = b._normalized_search_text("")
-        self.assertEqual(norm, "")
-
-    def test_normalized_search_text_fullwidth(self):
-        with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, self.output_dir)
-        norm = b._normalized_search_text("　テスト　")
-        self.assertTrue(len(norm) > 0)
 
     def test_genre_filter_values_always_tuple_or_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
@@ -946,17 +905,6 @@ class GuiFinalTest(unittest.TestCase):
         vals = b._program_genre_filter_values()
         self.assertEqual(vals[-1], "未分類")
 
-    def test_normalized_search_unicode(self):
-        with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, self.output_dir)
-        norm = b._normalized_search_text("テスト")
-        self.assertIsInstance(norm, str)
-
-    def test_program_search_target_contains_corner_name(self):
-        with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, self.output_dir)
-        target = b._program_search_target(self.programs[0])
-        self.assertIsInstance(target, str)
 
     def test_show_episodes_updates_status(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):

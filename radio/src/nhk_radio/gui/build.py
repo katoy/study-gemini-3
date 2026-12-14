@@ -145,8 +145,6 @@ class AppShell:
             settings_save_button_var=variables.settings_save_button,
             settings_summary_var=variables.settings_summary,
         )
-        # 設定ダイアログ移設後も clear_button 属性参照の互換性を維持する
-        self.clear_button = self.settings_view.clear_cache_button
         self._build_status_bar()
         self._bind_root_events()
 

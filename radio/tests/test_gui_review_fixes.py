@@ -45,6 +45,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
             self.browser = EpisodeGuiBrowser(self.programs, Path(self.tmp.name))
         self.browser.download_manager = MagicMock()
+        self.browser.download_manager.active_count.return_value = 0
 
     def tearDown(self):
         for p in self.patchers:
@@ -94,7 +95,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         self.browser._finish_fetch(self.programs[0], self.episodes, "api", None)
         self.assertEqual(self.browser.displayed_program, self.programs[1])
         self.assertEqual(self.browser.episode_tree.get_children(), ())
-        self.assertIn(("S1", "01"), self.browser.episodes_cache)
+        self.assertIn("S1_01", self.browser.episodes_cache)
         self.assertIn("番組A", self.browser.status_var.get())
 
     def test_finish_fetch_error_for_unselected_program_only_sets_status(self):
@@ -103,7 +104,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         self._select_program(1)
         self.browser._finish_fetch(self.programs[0], [], "api", "timeout")
         self.assertEqual(self.browser.status_var.get(), "「番組A」の取得失敗: timeout")
-        self.assertNotIn(("S1", "01"), self.browser.episodes_cache)
+        self.assertNotIn("S1_01", self.browser.episodes_cache)
 
     # --- H3 / H4: 自動選択と即 DL の抑止 ---
 
@@ -444,7 +445,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         with (
             patch("nhk_radio.downloads.find_episode_downloaded_path", return_value=target),
             patch("nhk_radio.downloads.remove_episode_from_manifest"),
-            patch("nhk_radio.gui.listing.operations.mb.askyesno", return_value=True),
+            patch("nhk_radio.gui.listing.operations.messagebox.askyesno", return_value=True),
         ):
             self.browser._delete_episode_file("episode-0")
         self.assertFalse(target.exists())
@@ -639,7 +640,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         self.assertEqual(len(self.browser.episode_tree.get_children()), 2)
 
         with (
-            patch("nhk_radio.gui.listing.operations.mb.askyesno", return_value=True),
+            patch("nhk_radio.gui.listing.operations.messagebox.askyesno", return_value=True),
             patch.object(self.browser, "_start_saved_keys_refresh"),
         ):
             # 2 件のうち 1 件を削除 → フィルタ中のツリーから即座に消える
@@ -744,7 +745,6 @@ class GuiReviewFixesTest(unittest.TestCase):
 
     def test_header_is_slim_and_clear_cache_button_is_in_settings_dialog(self):
         """キャッシュ削除ボタンは設定ダイアログ内にあり、ヘッダーロゴは 40px へスリム化されている。"""
-        self.assertIs(self.browser.shell.clear_button, self.browser.settings_view.clear_cache_button)
         self.assertIs(
             self.browser.settings_view.settings_screen.master,
             self.browser.shell.settings_dialog,
@@ -828,7 +828,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         """お気に入り登録/解除が保存・ツリー表示・★お気に入り絞り込みに反映される。"""
         import os
 
-        from nhk_radio.gui.listing.programs import FAVORITE_GENRE_LABEL
+        from nhk_radio.gui.list_queries import FAVORITE_GENRE_LABEL
 
         with patch.dict(os.environ, {"NHK_RADIO_CONFIG_DIR": str(Path(self.tmp.name) / "cfg")}):
             self._select_program(0)

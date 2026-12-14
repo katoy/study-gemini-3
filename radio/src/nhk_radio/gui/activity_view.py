@@ -177,6 +177,22 @@ class ActivityView:
         if episode_key in self.rows:
             self.remove(episode_key)
 
+    def is_running(self, episode_key: str) -> bool:
+        """指定したエピソードのジョブ行が実行中なら True を返す。
+
+        Args:
+            episode_key: エピソードのキー。
+
+        Returns:
+            行があり、実行中なら True。
+        """
+        row = self.rows.get(episode_key)
+        return row is not None and row["state"] == "running"
+
+    def has_running(self) -> bool:
+        """実行中のジョブ行が 1 つでもあれば True を返す。"""
+        return any(row["state"] == "running" for row in self.rows.values())
+
     def _handle_cancel_all(self) -> None:
         if self.on_cancel_all is not None:
             self.on_cancel_all()

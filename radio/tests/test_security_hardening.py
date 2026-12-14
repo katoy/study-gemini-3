@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -173,10 +174,22 @@ def test_program_storage_id_keeps_normal_ids() -> None:
 # ── S1: _play_episode_file のメディア拡張子と境界検証 ────────────────
 
 
+def _operations_host(**attrs: Any) -> Any:
+    """GuiOperationsMixin のメソッドを、必要な属性だけを持つ self で呼ぶための入れ物を作る。
+
+    型検査では mixin が抽象クラスになるため、Any として作る (実行時の基底は object)。
+    """
+    from nhk_radio.gui.listing.operations import GuiOperationsMixin
+
+    mixin_class: Any = GuiOperationsMixin
+    host = mixin_class()
+    vars(host).update(attrs)
+    return host
+
+
 def test_play_episode_file_rejects_non_media_extension(tmp_path: Path) -> None:
     """--keep-video 時でもメディア拡張子以外のファイル（スクリプト等）は再生・起動しない。"""
     pytest.importorskip("tkinter")
-    from nhk_radio.gui.listing.operations import GuiOperationsMixin
 
     output_dir = tmp_path / "out"
     program_dir = downloads.program_output_dir(output_dir, PROGRAM)
@@ -186,7 +199,7 @@ def test_play_episode_file_rejects_non_media_extension(tmp_path: Path) -> None:
     _write_manifest(output_dir, "payload.sh")
 
     status = MagicMock()
-    fake_self = SimpleNamespace(
+    fake_self = _operations_host(
         displayed_episode_map={"item": EPISODE},
         displayed_program=PROGRAM,
         output_dir=output_dir,
@@ -194,7 +207,7 @@ def test_play_episode_file_rejects_non_media_extension(tmp_path: Path) -> None:
         status_var=status,
     )
     with patch("subprocess.Popen") as popen_mock:
-        GuiOperationsMixin._play_episode_file(fake_self, "item")  # type: ignore[arg-type]
+        fake_self._play_episode_file("item")
 
     popen_mock.assert_not_called()
     assert "再生できないファイル形式" in status.set.call_args.args[0]
@@ -205,7 +218,6 @@ def test_play_episode_file_rejects_outside_symlink_parent(tmp_path: Path) -> Non
     if sys.platform == "win32":  # pragma: no cover
         pytest.skip("シンボリックリンクの作成に権限が要る")
     pytest.importorskip("tkinter")
-    from nhk_radio.gui.listing.operations import GuiOperationsMixin
 
     output_dir = tmp_path / "out"
     outside = tmp_path / "outside"
@@ -218,7 +230,7 @@ def test_play_episode_file_rejects_outside_symlink_parent(tmp_path: Path) -> Non
     _write_manifest(output_dir, "sub/victim.mp3")
 
     status = MagicMock()
-    fake_self = SimpleNamespace(
+    fake_self = _operations_host(
         displayed_episode_map={"item": EPISODE},
         displayed_program=PROGRAM,
         output_dir=output_dir,
@@ -226,7 +238,7 @@ def test_play_episode_file_rejects_outside_symlink_parent(tmp_path: Path) -> Non
         status_var=status,
     )
     with patch("subprocess.Popen") as popen_mock:
-        GuiOperationsMixin._play_episode_file(fake_self, "item")  # type: ignore[arg-type]
+        fake_self._play_episode_file("item")
 
     popen_mock.assert_not_called()
     assert "保存先の外" in status.set.call_args.args[0]
@@ -237,7 +249,6 @@ def test_play_episode_file_rejects_file_symlink_pointing_outside(tmp_path: Path)
     if sys.platform == "win32":  # pragma: no cover
         pytest.skip("シンボリックリンクの作成に権限が要る")
     pytest.importorskip("tkinter")
-    from nhk_radio.gui.listing.operations import GuiOperationsMixin
 
     output_dir = tmp_path / "out"
     outside = tmp_path / "outside"
@@ -250,7 +261,7 @@ def test_play_episode_file_rejects_file_symlink_pointing_outside(tmp_path: Path)
     _write_manifest(output_dir, "link.mp3")
 
     status = MagicMock()
-    fake_self = SimpleNamespace(
+    fake_self = _operations_host(
         displayed_episode_map={"item": EPISODE},
         displayed_program=PROGRAM,
         output_dir=output_dir,
@@ -258,7 +269,7 @@ def test_play_episode_file_rejects_file_symlink_pointing_outside(tmp_path: Path)
         status_var=status,
     )
     with patch("subprocess.Popen") as popen_mock:
-        GuiOperationsMixin._play_episode_file(fake_self, "item")  # type: ignore[arg-type]
+        fake_self._play_episode_file("item")
 
     popen_mock.assert_not_called()
     assert "保存先の外" in status.set.call_args.args[0]
@@ -267,7 +278,6 @@ def test_play_episode_file_rejects_file_symlink_pointing_outside(tmp_path: Path)
 def test_play_episode_file_allows_valid_media_inside_output_dir(tmp_path: Path) -> None:
     """保存先内の許可されたメディアファイル（.mp4 等）は絶対パスで再生できる。"""
     pytest.importorskip("tkinter")
-    from nhk_radio.gui.listing.operations import GuiOperationsMixin
 
     output_dir = tmp_path / "out"
     program_dir = downloads.program_output_dir(output_dir, PROGRAM)
@@ -277,7 +287,7 @@ def test_play_episode_file_allows_valid_media_inside_output_dir(tmp_path: Path) 
     _write_manifest(output_dir, "valid.mp4")
 
     status = MagicMock()
-    fake_self = SimpleNamespace(
+    fake_self = _operations_host(
         displayed_episode_map={"item": EPISODE},
         displayed_program=PROGRAM,
         output_dir=output_dir,
@@ -285,7 +295,7 @@ def test_play_episode_file_allows_valid_media_inside_output_dir(tmp_path: Path) 
         status_var=status,
     )
     with patch("sys.platform", "darwin"), patch("subprocess.Popen") as popen_mock:
-        GuiOperationsMixin._play_episode_file(fake_self, "item")  # type: ignore[arg-type]
+        fake_self._play_episode_file("item")
 
     popen_mock.assert_called_once_with(["open", os.path.abspath(media)])
     assert "再生中: valid.mp4" in status.set.call_args.args[0]

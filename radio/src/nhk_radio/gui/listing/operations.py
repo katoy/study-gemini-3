@@ -2,13 +2,14 @@
 
 import logging
 import tkinter as tk
-import tkinter.messagebox as mb
+from pathlib import Path
 from tkinter import ttk
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import Literal
 
-if TYPE_CHECKING:
-    from ..protocols import GuiBrowserProtocol
+from ...types import Episode, Program
+from ..protocols import MixinBase
+from ..toolkit import messagebox
 
 logger = logging.getLogger(__name__)
 
@@ -16,18 +17,8 @@ logger = logging.getLogger(__name__)
 KEYBOARD_MENU_OFFSET_X = 24
 
 
-class GuiOperationsMixin:
+class GuiOperationsMixin(MixinBase):
     """Logic for file operations and download status."""
-
-    if TYPE_CHECKING:
-        self: GuiBrowserProtocol
-
-    def _normalized_search_text(self, text: str) -> str:
-        """検索テキストの正規化（NFKC 正規化・小文字化・前後スペース削除）。"""
-        import unicodedata
-        if not text:
-            return ""
-        return unicodedata.normalize("NFKC", text).casefold().strip()
 
     def _tree_label(self, tree: ttk.Treeview) -> str:
         """ツリービューのラベルを返す。"""
@@ -130,7 +121,7 @@ class GuiOperationsMixin:
         else:
             menu.delete(0, "end")
 
-        state_saved = "normal" if is_saved else "disabled"
+        state_saved: Literal["normal", "disabled"] = "normal" if is_saved else "disabled"
 
         menu.add_command(
             label="デフォルトプレイヤーで再生",
@@ -174,24 +165,58 @@ class GuiOperationsMixin:
         finally:
             menu.grab_release()
 
+    def _find_displayed_episode_file(self, item_id: str) -> tuple[Program, Episode, Path | None] | None:
+        """表示中の一覧の行に対応する番組・エピソードと、保存済みファイルのパスを返す。
+
+        旧ディレクトリ構造に保存されているファイルも探す (B4)。
+
+        Args:
+            item_id: エピソード一覧の行 ID。
+
+        Returns:
+            (番組, エピソード, 保存済みファイルのパス)。ファイルが無ければパスは None。
+            番組を表示していないか、行に対応するエピソードが無ければ None。
+        """
+        # テストが nhk_radio.downloads 側を差し替えられるよう、呼ぶときに読み込む
+        from ...downloads import find_episode_downloaded_path
+
+        episode = self.displayed_episode_map.get(item_id)
+        program = self.displayed_program
+        if episode is None or program is None:
+            return None
+        path = find_episode_downloaded_path(self.output_dir, program, episode, audio_only=self.audio_only)
+        return program, episode, path
+
+    def _resolve_episode_file(self, item_id: str) -> tuple[Program, Episode, Path] | None:
+        """行に対応する保存済みファイルを返す。ファイルが無ければステータスに出して None を返す。
+
+        Args:
+            item_id: エピソード一覧の行 ID。
+
+        Returns:
+            (番組, エピソード, 保存済みファイルのパス)。見つからなければ None。
+        """
+        found = self._find_displayed_episode_file(item_id)
+        if found is None:
+            return None
+        program, episode, path = found
+        if path is None:
+            self.status_var.set("ファイルが見つかりません。")
+            return None
+        return program, episode, path
+
     def _play_episode_file(self, item_id: str):
         """デフォルトプレイヤーでエピソードファイルを再生。"""
         import os
         import subprocess
         import sys
 
-        from ...downloads import MEDIA_EXTENSIONS, find_episode_downloaded_path, is_within_output_dir
+        from ...downloads import MEDIA_EXTENSIONS, is_within_output_dir
 
-        episode = self.displayed_episode_map.get(item_id)
-        if not episode or not self.displayed_program:
+        resolved = self._resolve_episode_file(item_id)
+        if resolved is None:
             return
-
-        path = find_episode_downloaded_path(
-            self.output_dir, self.displayed_program, episode, audio_only=self.audio_only
-        )
-        if path is None:
-            self.status_var.set("ファイルが見つかりません。")
-            return
+        _program, _episode, path = resolved
 
         try:
             within_output = is_within_output_dir(path, self.output_dir) and path.resolve().is_relative_to(
@@ -221,7 +246,7 @@ class GuiOperationsMixin:
 
     def _open_selected_program_folder(self, _event=None):
         """選択中/表示中番組の保存先フォルダを開く（未作成なら保存先ルートを開く）。"""
-        from ...downloads import is_within_output_dir, open_downloaded_folder, program_search_dirs
+        from ...downloads import is_dir_within_output_dir, open_downloaded_folder, program_search_dirs
 
         program = self.displayed_program or self._selected_program()
         target_dir = self.output_dir
@@ -233,7 +258,7 @@ class GuiOperationsMixin:
 
         if target_dir == self.output_dir:
             target_dir.mkdir(parents=True, exist_ok=True)
-        elif not is_within_output_dir(target_dir / "_", self.output_dir):
+        elif not is_dir_within_output_dir(target_dir, self.output_dir):
             self.status_var.set(f"保存先の外を指すためフォルダを開きません: {target_dir}")
             return "break"
 
@@ -245,35 +270,22 @@ class GuiOperationsMixin:
 
     def _open_downloaded_episode_folder(self, item_id: str):
         """保存済みエピソードの保存先フォルダを開く。"""
-        if self.displayed_program is None:
-            return
+        from ...downloads import is_dir_within_output_dir, open_downloaded_folder, program_output_dir
 
-        # item_id に対応するエピソードを取得
-        episode = self.displayed_episode_map.get(item_id)
-        if episode is None:
+        if self.displayed_program is not None and item_id not in self.displayed_episode_map:
             self.status_var.set("エピソード情報が見つかりません。")
             return
-
-        # 保存先を確認（旧ディレクトリ構造に保存されているファイルも対象にする: B4）
-        from ...downloads import (
-            find_episode_downloaded_path,
-            is_within_output_dir,
-            open_downloaded_folder,
-            program_output_dir,
-        )
-
-        downloaded_path = find_episode_downloaded_path(
-            self.output_dir, self.displayed_program, episode, audio_only=self.audio_only
-        )
+        found = self._find_displayed_episode_file(item_id)
+        if found is None:
+            return
+        program, _episode, downloaded_path = found
         target_dir = (
-            downloaded_path.parent
-            if downloaded_path is not None
-            else program_output_dir(self.output_dir, self.displayed_program)
+            downloaded_path.parent if downloaded_path is not None else program_output_dir(self.output_dir, program)
         )
         if not target_dir.exists():
             self.status_var.set("保存先フォルダが見つかりません。")
             return
-        if not is_within_output_dir(target_dir / "_", self.output_dir):
+        if not is_dir_within_output_dir(target_dir, self.output_dir):
             self.status_var.set(f"保存先の外を指すためフォルダを開きません: {target_dir}")
             return
 
@@ -285,18 +297,10 @@ class GuiOperationsMixin:
 
     def _copy_episode_path(self, item_id: str):
         """フルパスをクリップボードにコピー。"""
-        from ...downloads import find_episode_downloaded_path
-
-        episode = self.displayed_episode_map.get(item_id)
-        if not episode or not self.displayed_program:
+        resolved = self._resolve_episode_file(item_id)
+        if resolved is None:
             return
-
-        path = find_episode_downloaded_path(
-            self.output_dir, self.displayed_program, episode, audio_only=self.audio_only
-        )
-        if path is None:
-            self.status_var.set("ファイルが見つかりません。")
-            return
+        _program, _episode, path = resolved
 
         self.root.clipboard_clear()
         self.root.clipboard_append(str(path))
@@ -304,18 +308,10 @@ class GuiOperationsMixin:
 
     def _copy_episode_filename(self, item_id: str):
         """ファイル名のみクリップボードにコピー。"""
-        from ...downloads import find_episode_downloaded_path
-
-        episode = self.displayed_episode_map.get(item_id)
-        if not episode or not self.displayed_program:
+        resolved = self._resolve_episode_file(item_id)
+        if resolved is None:
             return
-
-        path = find_episode_downloaded_path(
-            self.output_dir, self.displayed_program, episode, audio_only=self.audio_only
-        )
-        if path is None:
-            self.status_var.set("ファイルが見つかりません。")
-            return
+        _program, _episode, path = resolved
 
         self.root.clipboard_clear()
         self.root.clipboard_append(path.name)
@@ -324,28 +320,18 @@ class GuiOperationsMixin:
     def _delete_episode_file(self, item_id: str):
         """ファイルを削除（確認ダイアログ付き）。"""
         from ...downloads import episode_key as _episode_key
-        from ...downloads import (
-            find_episode_downloaded_path,
-            is_within_output_dir,
-            remove_episode_from_manifest,
-        )
+        from ...downloads import is_within_output_dir, remove_episode_from_manifest
 
-        episode = self.displayed_episode_map.get(item_id)
-        if not episode or not self.displayed_program:
+        resolved = self._resolve_episode_file(item_id)
+        if resolved is None:
             return
-
-        path = find_episode_downloaded_path(
-            self.output_dir, self.displayed_program, episode, audio_only=self.audio_only
-        )
-        if path is None:
-            self.status_var.set("ファイルが見つかりません。")
-            return
+        program, episode, path = resolved
         if not is_within_output_dir(path, self.output_dir):
             # リンクをたどると保存先の外を指すファイルは削除しない
             self.status_var.set(f"保存先の外を指すため削除しません: {path}")
             return
 
-        if not mb.askyesno(
+        if not messagebox.askyesno(
             "ファイルの削除",
             f"以下のファイルを削除しますか？\n\n{path.name}",
             parent=self.root,
@@ -354,7 +340,7 @@ class GuiOperationsMixin:
 
         try:
             path.unlink()
-            remove_episode_from_manifest(self.output_dir, self.displayed_program, episode)
+            remove_episode_from_manifest(self.output_dir, program, episode)
             self.status_var.set(f"削除しました: {path.name}")
             was_saved_only = self.episode_saved_only_var.get()
             self.displayed_saved_keys.discard(_episode_key(episode))
@@ -364,47 +350,27 @@ class GuiOperationsMixin:
             if was_saved_only:
                 # 「保存済みのみ」表示中は削除した行を即座に一覧から外す (F3, B1)
                 self._apply_episode_filter()
-            self._refresh_downloaded_column(self.displayed_program)
+            self._refresh_downloaded_column()
         except OSError as e:
             self.status_var.set(f"削除に失敗しました: {e}")
 
     def _redownload_episode(self, item_id: str):
         """エピソードを再ダウンロード（上書き確認付き）。"""
-        from ...downloads import find_episode_downloaded_path
-
-        episode = self.displayed_episode_map.get(item_id)
-        if not episode or not self.displayed_program:
+        found = self._find_displayed_episode_file(item_id)
+        if found is None:
             return
-
-        program = self.displayed_program
-        path = find_episode_downloaded_path(
-            self.output_dir, program, episode, audio_only=self.audio_only
-        )
+        program, episode, path = found
 
         # 注意: 事前の unlink は行わない。ダウンロードワーカー側で安全に退避・復元されるため、
         # ダウンロード失敗時に元ファイルを失うことを防止する (G4)
-        if path is not None and not mb.askyesno(
+        if path is not None and not messagebox.askyesno(
             "ファイルの上書き",
             f"ファイルが既に存在します。上書きしてダウンロードしますか？\n\n{path.name}",
             parent=self.root,
         ):
             return
 
-        from ...downloads import episode_key as _episode_key
-
-        episode_key = _episode_key(episode)
-        if episode_key in self.active_download_rows:
-            row = self.active_download_rows[episode_key]
-            if row.get("state") == "running":
-                self.status_var.set("既にダウンロード中です。")
-                return
-
-        self._reset_download_row(episode_key)
-        self._add_download_row(program, episode)
-        self.download_manager.start_download(program, episode)
-
-        if not self.download_polling:
-            self.download_polling = True
-            self.root.after(100, self._poll_download_result)
-
+        if not self._enqueue_download(program, episode):
+            self.status_var.set("既にダウンロード中です。")
+            return
         self.status_var.set(f"「{program.display_title or program.title}」の再ダウンロードを開始しました。")

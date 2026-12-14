@@ -91,6 +91,11 @@ class DownloadManager:
         with self.process_lock:
             return len(self.processes) > 0
 
+    def active_count(self) -> int:
+        """実行中 (開始から後始末まで) のダウンロードの数を返す。"""
+        with self.process_lock:
+            return len(self.processes)
+
     def get_active_program_dirs(self) -> set[Path]:
         """現在ダウンロード進行中の番組ディレクトリのセットを返す (2-2)。"""
         with self.process_lock:

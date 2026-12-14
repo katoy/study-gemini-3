@@ -25,8 +25,6 @@ class GuiConsistencyTest(unittest.TestCase):
         self.tm_mock.current_theme = "light"
         self.tm_mock.current_font_size = 11
         self.tm_mock.settings = {"program_search_history": []}
-        self.tm_mock.font_family = "sans-serif"
-        self.tm_mock.mono_family = "monospace"
         # 実行時に期待される全パレットキー
         self.tm_mock.palette = {
             "bg": "white", "text": "black", "row_odd": "gray",
@@ -111,7 +109,7 @@ class GuiConsistencyTest(unittest.TestCase):
         b._set_loading(True)
         b._set_loading(False)
         # 2. 設定の保存
-        b._persist_ui_settings()
+        b._save_ui_settings_from_screen()
 
     def test_method_argument_arity(self):
         """
@@ -207,7 +205,7 @@ class GuiConsistencyTest(unittest.TestCase):
             iid = list(browser.displayed_episode_map.keys())[0]
 
             # 1) _refresh_downloaded_column を呼び出し、バックグラウンドの判定結果が届くまで待つ (G13)
-            browser._refresh_downloaded_column(program)
+            browser._refresh_downloaded_column()
             self._wait_saved_keys(browser)
             # episode_tree.item の値に「保存済」が含まれること
             values = browser.episode_tree.item(iid, "values")

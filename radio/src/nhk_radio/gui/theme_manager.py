@@ -23,8 +23,6 @@ class ThemeManager:
             self.settings.get("font_size_pt", config.DEFAULT_UI_FONT_SIZE_PT)
         )
 
-        self.font_family = self._resolve_ui_font_family()
-        self.mono_family = self._resolve_mono_font_family()
         self.palette = self._get_palette(self.current_theme)
         self.font_profile = self._get_font_profile(self.current_font_size)
 
