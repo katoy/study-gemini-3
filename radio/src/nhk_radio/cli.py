@@ -17,12 +17,12 @@ from .core import (
     url_to_program,
 )
 from .downloads import (
-    _yt_dlp_command,
     cleanup_partial_episode_files,
     download_episode_command,
     is_episode_downloaded,
     mark_episode_downloaded,
     output_template,
+    program_download_command,
     program_filename_template,
     program_output_dir,
     run_yt_dlp_subprocess,
@@ -214,13 +214,7 @@ def download_url_direct(
 
     tmpl = output_template(target_dir, program_filename_template(program, max_items=bool(max_items)))
 
-    cmd = _yt_dlp_command(
-        program.url,
-        tmpl,
-        audio_only=audio_only,
-        no_playlist=not bool(max_items),
-        max_items=max_items,
-    )
+    cmd = program_download_command(program.url, tmpl, audio_only=audio_only, max_items=max_items)
 
     logger.info(f"番組: {program.display_title}")
     logger.info(f"保存先: {target_dir}")

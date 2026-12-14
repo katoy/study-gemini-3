@@ -30,25 +30,25 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             d1, d2, d3 = Path("/dir1"), Path("/dir2"), Path("/dir3")
             filesystem._FILE_SCAN_CACHE[d1] = (1.0, [])
             filesystem._FILE_SCAN_CACHE[d2] = (1.0, [])
-            # 3つ目を入れるのは get_cached_glob_files 経由である必要がある (関数内の len チェックを通すため)
+            # 3つ目を入れるのは _list_cached_files 経由である必要がある (関数内の len チェックを通すため)
             with (
                 patch.object(Path, "is_dir", return_value=True),
                 patch.object(Path, "stat", return_value=MagicMock(st_mtime=1.0)),
                 patch.object(Path, "iterdir", return_value=[])
             ):
-                downloads._get_cached_glob_files(d3)
+                downloads.filesystem._list_cached_files(d3)
                 self.assertEqual(len(filesystem._FILE_SCAN_CACHE), 2)
                 self.assertNotIn(d1, filesystem._FILE_SCAN_CACHE)
 
-    def test_get_cached_glob_files_oserror_on_stat(self):
+    def test_list_cached_files_oserror_on_stat(self):
         # downloads.py: 191 (OSError on stat)
         with (
             patch.object(Path, "is_dir", return_value=True),
             patch.object(Path, "stat", side_effect=OSError("denied")),
         ):
-            self.assertEqual(downloads._get_cached_glob_files(Path("/tmp/any")), [])
+            self.assertEqual(downloads.filesystem._list_cached_files(Path("/tmp/any")), ())
 
-    def test_get_cached_glob_files_oserror_on_iterdir(self):
+    def test_list_cached_files_oserror_on_iterdir(self):
         # downloads.py: 200 (OSError on iterdir)
         with (
             patch.object(Path, "is_dir", return_value=True),
@@ -56,7 +56,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             patch.object(Path, "iterdir", side_effect=OSError("iterdir fail")),
             patch("nhk_radio.downloads.filesystem.logger") as log_mock
         ):
-            self.assertEqual(downloads._get_cached_glob_files(Path("/tmp/any")), [])
+            self.assertEqual(downloads.filesystem._list_cached_files(Path("/tmp/any")), ())
             log_mock.debug.assert_called()
 
     def test_episode_output_matches_empty_sanitized(self):
@@ -67,7 +67,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         episode = Episode(id="1", title="///", display_title="///", date="20240401", display_date="D", broadcast_time="", duration_str="", url="U")
         with tempfile.NamedTemporaryFile(suffix=".mp3") as tmp:
             p = Path(tmp.name)
-            self.assertFalse(filesystem._episode_output_matches(p, program, episode))
+            self.assertFalse(filesystem._episode_output_matches(p, filesystem._episode_output_identity(program, episode)))
 
     # --- text.py ---
     def test_format_onair_date_invalid_started_at(self):
@@ -246,7 +246,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             part_file.touch()
 
             with (
-                patch("nhk_radio.downloads.filesystem._program_search_dirs", return_value=[output_dir]),
+                patch("nhk_radio.downloads.filesystem.program_search_dirs", return_value=[output_dir]),
                 patch("nhk_radio.downloads.filesystem._clear_file_scan_cache"),
                 patch("nhk_radio.downloads.filesystem._episode_output_patterns", return_value=[]),
             ):
@@ -296,7 +296,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             (program_dir / "20240415_番組A_第1回.mp3").write_text("x")
             # マニフェストには記録されていないため、ディレクトリスキャンでマッチする
             result = manifest.get_downloaded_episode_keys(output_dir, program, [episode])
-            self.assertIn(filesystem._episode_key(episode), result)
+            self.assertIn(filesystem.episode_key(episode), result)
 
     # --- text.py ---
     def test_program_genre_labels_with_genres(self):
@@ -436,7 +436,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         episode = Episode(id="1", title="第1回", display_title="第1回", date="20240401", display_date="D", broadcast_time="", duration_str="", url="U")
         path = Path("/tmp/20240401_番組_第1回.mp4")
         with patch.object(Path, "is_file", return_value=True):
-            self.assertFalse(filesystem._episode_output_matches(path, program, episode, audio_only=True))
+            self.assertFalse(filesystem._episode_output_matches(path, filesystem._episode_output_identity(program, episode), audio_only=True))
 
     def test_is_episode_downloaded_audio_only_ignores_mp4(self):
         import tempfile
@@ -499,7 +499,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         episode = Episode(id="1", title="", display_title="", date="20240401", display_date="D", broadcast_time="", duration_str="", url="U")
         path = Path("/tmp/20240401_番組.mp3")
         with patch.object(Path, "is_file", return_value=True):
-            self.assertTrue(filesystem._episode_output_matches(path, program, episode, audio_only=True))
+            self.assertTrue(filesystem._episode_output_matches(path, filesystem._episode_output_identity(program, episode), audio_only=True))
 
     def test_filesystem_title_variants_with_empty_tv(self):
         from nhk_radio.downloads import filesystem
@@ -508,7 +508,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         episode = Episode(id="1", title="///", display_title="///", date="20240401", display_date="D", broadcast_time="", duration_str="", url="U")
         path = Path("/tmp/20240401_番組_nomatch.mp3")
         with patch.object(Path, "is_file", return_value=True):
-            self.assertFalse(filesystem._episode_output_matches(path, program, episode, audio_only=True))
+            self.assertFalse(filesystem._episode_output_matches(path, filesystem._episode_output_identity(program, episode), audio_only=True))
 
     def test_episode_output_patterns_yt_dlp_sanitize(self):
         from nhk_radio.downloads import filesystem
@@ -543,7 +543,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
 
             path = Path("/tmp/20240401_番組_Title.mp3")
             with patch.object(Path, "is_file", return_value=True):
-                self.assertTrue(filesystem._episode_output_matches(path, program, episode, audio_only=True))
+                self.assertTrue(filesystem._episode_output_matches(path, filesystem._episode_output_identity(program, episode), audio_only=True))
 
     # --- downloads/manifest.py: M2 ---
     def test_manifest_load_non_dict_payload(self):
@@ -670,7 +670,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             patch.object(runner, "sys", SimpleNamespace(platform="win32")),
             patch("os.killpg") as killpg_mock,
         ):
-            runner._terminate_process(process)
+            runner.terminate_process(process)
         killpg_mock.assert_not_called()
         process.terminate.assert_called_once_with()
 
@@ -689,13 +689,12 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             self.assertTrue(runner.run_yt_dlp_subprocess(["test"]))
         self.assertNotIn("start_new_session", popen_mock.call_args.kwargs)
 
-    def test_yt_dlp_command_without_playlist_options(self):
-        """件数も単一指定も無いときは、プレイリストの指定を付けない。"""
+    def test_yt_dlp_command_with_max_items_has_no_no_playlist(self):
+        """件数を指定したときは、--no-playlist を付けずに --playlist-end を付ける。"""
         from nhk_radio.downloads import runner
-        cmd = runner._yt_dlp_command("https://e", "out.%(ext)s", audio_only=False, no_playlist=False)
+        cmd = runner._yt_dlp_command("https://e", "out.%(ext)s", audio_only=False, max_items=2)
         self.assertNotIn("--no-playlist", cmd)
-        self.assertNotIn("--playlist-end", cmd)
-        self.assertEqual(cmd[-4:], ["-o", "out.%(ext)s", "--", "https://e"])
+        self.assertEqual(cmd[-6:], ["-o", "out.%(ext)s", "--playlist-end", "2", "--", "https://e"])
 
     def test_run_yt_dlp_subprocess_error_logging(self):
         from nhk_radio.downloads import runner
@@ -989,7 +988,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             patch("os.getpgid", return_value=12345) as mock_getpgid,
             patch("os.killpg") as mock_killpg,
         ):
-            runner._terminate_process(mock_proc)
+            runner.terminate_process(mock_proc)
             mock_getpgid.assert_called_once_with(12345)
             mock_killpg.assert_called_once()
             mock_proc.terminate.assert_called_once()
@@ -1000,7 +999,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             patch("sys.platform", "darwin"),
             patch("os.getpgid", side_effect=ProcessLookupError),
         ):
-            runner._terminate_process(mock_proc)
+            runner.terminate_process(mock_proc)
             mock_proc.terminate.assert_called_once()
 
     def test_download_manager_active_program_dirs(self):
@@ -1018,7 +1017,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
     # --- downloads/runner.py ---
     def test_build_yt_dlp_options_includes_progress_with_after_move(self):
         from nhk_radio.downloads import runner
-        cmd = runner._yt_dlp_command("https://example.com", "/out/%(title)s.%(ext)s", audio_only=True, no_playlist=True, print_filepath=True)
+        cmd = runner._yt_dlp_command("https://example.com", "/out/%(title)s.%(ext)s", audio_only=True, print_filepath=True)
         self.assertIn("--progress", cmd)
         self.assertIn("--print", cmd)
         self.assertIn("after_move:filepath", cmd)
@@ -1031,8 +1030,8 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         ep = Episode(id="ep1", title="回1", display_title="回1", date="2024-04-15", display_date="2024-04-15", broadcast_time="", duration_str="", url="")
         bak_path = Path("/dummy/2024-04-15_回1.m4a.bak")
         nhk_bak_path = Path("/dummy/2024-04-15_回1.m4a.nhkradio-bak")
-        self.assertFalse(filesystem._episode_output_matches(bak_path, program, ep, audio_only=True))
-        self.assertFalse(filesystem._episode_output_matches(nhk_bak_path, program, ep, audio_only=True))
+        self.assertFalse(filesystem._episode_output_matches(bak_path, filesystem._episode_output_identity(program, ep), audio_only=True))
+        self.assertFalse(filesystem._episode_output_matches(nhk_bak_path, filesystem._episode_output_identity(program, ep), audio_only=True))
 
     def test_cleanup_partial_episode_files_restores_nhkradio_bak_and_ignores_memo_bak(self):
         from nhk_radio.downloads import cleanup
@@ -1200,7 +1199,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         with (
             patch("nhk_radio.downloads.runner.subprocess.Popen", return_value=process),
             patch("nhk_radio.downloads.runner._parse_yt_dlp_progress", side_effect=KeyboardInterrupt),
-            patch("nhk_radio.downloads.runner._terminate_process") as terminate_mock,
+            patch("nhk_radio.downloads.runner.terminate_process") as terminate_mock,
         ):
             with self.assertRaises(KeyboardInterrupt):
                 runner.run_yt_dlp_subprocess(["yt-dlp"], on_progress=MagicMock())
@@ -1216,7 +1215,7 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         with (
             patch("nhk_radio.downloads.runner.subprocess.Popen", return_value=process),
             patch("nhk_radio.downloads.runner._parse_yt_dlp_progress", side_effect=RuntimeError("unexpected")),
-            patch("nhk_radio.downloads.runner._terminate_process") as terminate_mock,
+            patch("nhk_radio.downloads.runner.terminate_process") as terminate_mock,
         ):
             result = runner.run_yt_dlp_subprocess(["yt-dlp"], on_progress=MagicMock())
             self.assertFalse(result)

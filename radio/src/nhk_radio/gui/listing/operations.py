@@ -180,8 +180,7 @@ class GuiOperationsMixin:
         import subprocess
         import sys
 
-        from ...downloads import find_episode_downloaded_path, is_within_output_dir
-        from ...downloads.cleanup import MEDIA_EXTENSIONS
+        from ...downloads import MEDIA_EXTENSIONS, find_episode_downloaded_path, is_within_output_dir
 
         episode = self.displayed_episode_map.get(item_id)
         if not episode or not self.displayed_program:
@@ -222,12 +221,12 @@ class GuiOperationsMixin:
 
     def _open_selected_program_folder(self, _event=None):
         """選択中/表示中番組の保存先フォルダを開く（未作成なら保存先ルートを開く）。"""
-        from ...downloads import _program_search_dirs, is_within_output_dir, open_downloaded_folder
+        from ...downloads import is_within_output_dir, open_downloaded_folder, program_search_dirs
 
         program = self.displayed_program or self._selected_program()
         target_dir = self.output_dir
         if program is not None:
-            for candidate in _program_search_dirs(self.output_dir, program):
+            for candidate in program_search_dirs(self.output_dir, program):
                 if candidate.exists():
                     target_dir = candidate
                     break
@@ -324,8 +323,8 @@ class GuiOperationsMixin:
 
     def _delete_episode_file(self, item_id: str):
         """ファイルを削除（確認ダイアログ付き）。"""
+        from ...downloads import episode_key as _episode_key
         from ...downloads import (
-            _episode_key,
             find_episode_downloaded_path,
             is_within_output_dir,
             remove_episode_from_manifest,
@@ -391,7 +390,7 @@ class GuiOperationsMixin:
         ):
             return
 
-        from ...downloads import _episode_key
+        from ...downloads import episode_key as _episode_key
 
         episode_key = _episode_key(episode)
         if episode_key in self.active_download_rows:

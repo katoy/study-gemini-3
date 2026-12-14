@@ -12,6 +12,7 @@ import pytest
 import yt_dlp
 
 from nhk_radio import cache, cli, core, downloads
+from nhk_radio.downloads import filesystem
 from nhk_radio.types import Episode, Program
 from tests import _support  # noqa: F401
 
@@ -55,7 +56,7 @@ def _write_manifest(output_dir: Path, saved_path: str) -> None:
     program_dir = downloads.program_output_dir(output_dir, PROGRAM)
     program_dir.mkdir(parents=True, exist_ok=True)
     (program_dir / ".downloaded.json").write_text(
-        json.dumps({"paths": {downloads._episode_key(EPISODE): saved_path}}), encoding="utf-8"
+        json.dumps({"paths": {downloads.episode_key(EPISODE): saved_path}}), encoding="utf-8"
     )
 
 
@@ -113,7 +114,7 @@ def test_check_downloaded_episodes_ignores_outside_path(tmp_path: Path) -> None:
 
 def test_yt_dlp_command_puts_double_dash_before_url() -> None:
     """URL の直前に `--` を置き、`-` で始まる URL をオプションと解釈させない。"""
-    cmd = downloads._yt_dlp_command("--exec=evil", "x", audio_only=True, no_playlist=True)
+    cmd = downloads.program_download_command("--exec=evil", "x", audio_only=True, max_items=None)
 
     assert cmd[-2:] == ["--", "--exec=evil"]
 
@@ -157,7 +158,7 @@ def test_output_template_without_percent_is_unchanged() -> None:
 
 def test_program_storage_id_sanitizes_ids() -> None:
     """site_id / corner_id のパス区切りを置き換え、保存先の外へ出ないようにする。"""
-    storage_id = downloads._program_storage_id(_program(site_id="../../etc", corner_id="a/b"))
+    storage_id = filesystem._program_storage_id(_program(site_id="../../etc", corner_id="a/b"))
 
     assert "/" not in storage_id
     assert "\\" not in storage_id
@@ -166,7 +167,7 @@ def test_program_storage_id_sanitizes_ids() -> None:
 
 def test_program_storage_id_keeps_normal_ids() -> None:
     """通常の英数字の ID は変わらない（既存の保存先を保つ）。"""
-    assert downloads._program_storage_id(_program(site_id="SITE", corner_id="01")) == "SITE_01"
+    assert filesystem._program_storage_id(_program(site_id="SITE", corner_id="01")) == "SITE_01"
 
 
 # ── S1: _play_episode_file のメディア拡張子と境界検証 ────────────────
@@ -346,7 +347,7 @@ def test_download_url_direct_passes_canonical_program_url(tmp_path: Path) -> Non
     )
     with (
         patch.object(cli, "resolve_program_from_url", return_value=canonical_program),
-        patch.object(cli, "_yt_dlp_command", wraps=cli._yt_dlp_command) as cmd_spy,
+        patch.object(cli, "program_download_command", wraps=cli.program_download_command) as cmd_spy,
         patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0)),
     ):
         cli.download_url_direct(raw_url, tmp_path, None, True)

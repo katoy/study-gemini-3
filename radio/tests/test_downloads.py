@@ -5,6 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from nhk_radio import downloads
+from nhk_radio.downloads import filesystem, runner
+from nhk_radio.downloads import manifest as manifest_module
 from nhk_radio.types import Episode, Program
 from tests import _support  # noqa: F401
 
@@ -35,19 +37,19 @@ class DownloadHelpersTest(unittest.TestCase):
     def test_program_storage_helpers(self):
         output_dir = Path("/tmp/output")
         self.assertEqual(downloads.program_output_dir(output_dir, PROGRAM), output_dir / "SITE_01")
-        self.assertEqual(downloads._program_storage_id(Program(title="番/組", display_title="", display_date="", site_id="", corner_id="", url="")), "番_組")
-        self.assertEqual(downloads._program_storage_title(Program(title="", display_title="表示", display_date="", site_id="", corner_id="", url="")), "表示")
+        self.assertEqual(filesystem._program_storage_id(Program(title="番/組", display_title="", display_date="", site_id="", corner_id="", url="")), "番_組")
+        self.assertEqual(filesystem._program_storage_title(Program(title="", display_title="表示", display_date="", site_id="", corner_id="", url="")), "表示")
         self.assertEqual(
-            downloads._program_storage_titles(
+            filesystem._program_storage_titles(
                 Program(title="A", display_title="A", site_id="SITE", corner_id="01", display_date="", url="")
             ),
             ["A", "SITE_01"],
         )
 
     def test_legacy_search_dirs(self):
-        legacy_dirs = downloads._legacy_program_output_dirs(Path("/tmp/out"), PROGRAM)
+        legacy_dirs = filesystem._legacy_program_output_dirs(Path("/tmp/out"), PROGRAM)
         self.assertIn(Path("/tmp/out/語学/番組A"), legacy_dirs)
-        search_dirs = downloads._program_search_dirs(Path("/tmp/out"), PROGRAM)
+        search_dirs = downloads.program_search_dirs(Path("/tmp/out"), PROGRAM)
         self.assertEqual(search_dirs[0], Path("/tmp/out/SITE_01"))
 
         multi_genre_program = Program(
@@ -62,13 +64,15 @@ class DownloadHelpersTest(unittest.TestCase):
             genres=("hobby",),
             genre_labels=("新番組", "趣味/教養"),
         )
-        multi_dirs = downloads._legacy_program_output_dirs(Path("/tmp/out"), multi_genre_program)
+        multi_dirs = filesystem._legacy_program_output_dirs(Path("/tmp/out"), multi_genre_program)
         self.assertIn(Path("/tmp/out/新番組/ラジオ文芸館"), multi_dirs)
         self.assertIn(Path("/tmp/out/趣味_教養/ラジオ文芸館"), multi_dirs)
 
     def test_episode_identity_and_filename_templates(self):
+        identity = filesystem._episode_output_identity(PROGRAM, EPISODE)
         self.assertEqual(
-            downloads._episode_output_identity(PROGRAM, EPISODE), (["番組A", "SITE_01"], "第1回", "20240415")
+            (identity.program_titles, identity.episode_title, identity.episode_date),
+            (("番組A", "SITE_01"), "第1回", "20240415"),
         )
         # エピソード名はファイル名が上限を超えないようバイト数で詰める (L5)
         # 日付は放送時刻があれば JST にする (L1)
@@ -81,7 +85,7 @@ class DownloadHelpersTest(unittest.TestCase):
             downloads.program_filename_template(PROGRAM, max_items=True),
             f"%(playlist_index)s_{date_field}_番組A_%(title).{title_bytes}B.%(ext)s",
         )
-        self.assertEqual(downloads._episode_key(Episode(id="", date="20240415", title="第1回", display_title="", display_date="", broadcast_time="", duration_str="", url="")), "20240415:第1回")
+        self.assertEqual(downloads.episode_key(Episode(id="", date="20240415", title="第1回", display_title="", display_date="", broadcast_time="", duration_str="", url="")), "20240415:第1回")
 
     def test_load_download_manifest_handles_invalid_and_legacy_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -96,7 +100,7 @@ class DownloadHelpersTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            saved_paths = downloads._load_download_manifest(PROGRAM, output_dir)
+            saved_paths = manifest_module._load_download_manifest(PROGRAM, output_dir)
 
         # 旧ディレクトリの相対パスは、旧ディレクトリを基準にした絶対パスになる (L3)
         self.assertEqual(saved_paths["ep-1"], str(legacy_dir / "20240415_番組A_第1回.mp3"))
@@ -111,11 +115,11 @@ class DownloadHelpersTest(unittest.TestCase):
             other.write_text("x", encoding="utf-8")
             partial.write_text("x", encoding="utf-8")
 
-            patterns = downloads._episode_output_patterns(PROGRAM, EPISODE)
+            patterns = filesystem._episode_output_patterns(PROGRAM, EPISODE)
             self.assertIn("20240415_番組A_第1回.*", patterns)
-            self.assertTrue(downloads._episode_output_matches(preferred, PROGRAM, EPISODE))
-            self.assertFalse(downloads._episode_output_matches(partial, PROGRAM, EPISODE))
-            self.assertEqual(downloads._episode_output_candidates(program_dir, PROGRAM, EPISODE)[0], preferred)
+            self.assertTrue(filesystem._episode_output_matches(preferred, filesystem._episode_output_identity(PROGRAM, EPISODE)))
+            self.assertFalse(filesystem._episode_output_matches(partial, filesystem._episode_output_identity(PROGRAM, EPISODE)))
+            self.assertEqual(filesystem._episode_output_candidates(program_dir, PROGRAM, EPISODE)[0], preferred)
 
     def test_episode_output_matches_when_sanitized_title_is_empty(self):
         """yt-dlp のサニタイズ結果が空でも、他の表記ゆれ候補で照合できる。"""
@@ -123,11 +127,11 @@ class DownloadHelpersTest(unittest.TestCase):
             path = Path(tmp) / "20240415_番組A_第1回.mp3"
             path.write_text("x", encoding="utf-8")
             with patch("yt_dlp.utils.sanitize_filename", return_value=""):
-                self.assertTrue(downloads._episode_output_matches(path, PROGRAM, EPISODE))
+                self.assertTrue(filesystem._episode_output_matches(path, filesystem._episode_output_identity(PROGRAM, EPISODE)))
 
     def test_episode_output_helpers_without_date_and_manifest_only_cases(self):
         episode = Episode(id="", title="第1回", display_title="第1回", date="", display_date="", broadcast_time="", duration_str="", url="")
-        patterns = downloads._episode_output_patterns(PROGRAM, episode)
+        patterns = filesystem._episode_output_patterns(PROGRAM, episode)
         self.assertIn("番組A_第1回.*", patterns)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -136,11 +140,11 @@ class DownloadHelpersTest(unittest.TestCase):
             direct = program_dir / "番組A_第1回.mp3"
             nested.write_text("x", encoding="utf-8")
             direct.write_text("x", encoding="utf-8")
-            self.assertTrue(downloads._episode_output_matches(nested, PROGRAM, episode))
+            self.assertTrue(filesystem._episode_output_matches(nested, filesystem._episode_output_identity(PROGRAM, episode)))
             wrong = program_dir / "other.mp3"
             wrong.write_text("x", encoding="utf-8")
-            self.assertEqual(downloads._episode_output_candidates(program_dir, PROGRAM, episode)[0], direct)
-            self.assertFalse(downloads._episode_output_matches(wrong, PROGRAM, episode))
+            self.assertEqual(filesystem._episode_output_candidates(program_dir, PROGRAM, episode)[0], direct)
+            self.assertFalse(filesystem._episode_output_matches(wrong, filesystem._episode_output_identity(PROGRAM, episode)))
 
         with tempfile.TemporaryDirectory() as tmp:
             program_dir = Path(tmp)
@@ -148,8 +152,8 @@ class DownloadHelpersTest(unittest.TestCase):
             mismatch = program_dir / "20240415_番組A_別回.mp3"
             dated.write_text("x", encoding="utf-8")
             mismatch.write_text("x", encoding="utf-8")
-            self.assertFalse(downloads._episode_output_matches(mismatch, PROGRAM, EPISODE))
-            self.assertEqual(downloads._episode_output_candidates(program_dir, PROGRAM, EPISODE), [dated])
+            self.assertFalse(filesystem._episode_output_matches(mismatch, filesystem._episode_output_identity(PROGRAM, EPISODE)))
+            self.assertEqual(filesystem._episode_output_candidates(program_dir, PROGRAM, EPISODE), [dated])
 
         with tempfile.TemporaryDirectory() as tmp:
             output_dir = Path(tmp)
@@ -201,7 +205,7 @@ class DownloadHelpersTest(unittest.TestCase):
                 patch("nhk_radio.downloads.filesystem._episode_output_patterns", return_value=["*.mp3", "*.mp3"]),
                 patch("nhk_radio.downloads.filesystem._episode_output_matches", return_value=True),
             ):
-                candidates = downloads._episode_output_candidates(program_dir, PROGRAM, EPISODE)
+                candidates = filesystem._episode_output_candidates(program_dir, PROGRAM, EPISODE)
             self.assertEqual(candidates, [file_path])
 
     def test_mark_and_resolve_downloaded_episode(self):
@@ -228,24 +232,24 @@ class DownloadHelpersTest(unittest.TestCase):
             manifest = json.loads((output_dir / "SITE_01" / ".downloaded.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["paths"]["ep-1"], str(outside_path))
 
-    def test_get_cached_glob_files_returns_empty_on_iterdir_error(self):
+    def test_list_cached_files_returns_empty_on_iterdir_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp)
-            downloads._clear_file_scan_cache()
+            filesystem._clear_file_scan_cache()
             with patch.object(Path, "iterdir", side_effect=OSError("denied")):
-                result = downloads._get_cached_glob_files(target)
-            self.assertEqual(result, [])
+                result = filesystem._list_cached_files(target)
+            self.assertEqual(result, ())
 
-    def test_get_cached_glob_files_returns_empty_on_stat_error(self):
+    def test_list_cached_files_returns_empty_on_stat_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp)
-            downloads._clear_file_scan_cache()
+            filesystem._clear_file_scan_cache()
             with (
                 patch.object(Path, "is_dir", return_value=True),
                 patch("pathlib.Path.stat", side_effect=OSError("denied")),
             ):
-                result = downloads._get_cached_glob_files(target)
-            self.assertEqual(result, [])
+                result = filesystem._list_cached_files(target)
+            self.assertEqual(result, ())
 
     def test_cleanup_partial_episode_files_swallows_iterdir_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -317,13 +321,9 @@ class DownloadHelpersTest(unittest.TestCase):
             self.assertFalse(partial.exists())
             self.assertFalse(ytdl.exists())
 
-    def test_download_manifest_lock_is_shared_per_manifest(self):
-        lock_a = downloads._download_manifest_lock(PROGRAM, Path("/tmp/output"))
-        lock_b = downloads._download_manifest_lock(PROGRAM, Path("/tmp/output"))
-
-        self.assertIs(lock_a, lock_b)
-        # lock が実装の RLock インスタンスであることを確認
-        self.assertEqual(type(lock_a).__name__, "RLock")
+    def test_manifest_lock_is_shared_rlock(self):
+        # 全番組で 1 つの RLock を共有する
+        self.assertEqual(type(manifest_module._MANIFEST_LOCK).__name__, "RLock")
 
     def test_load_download_manifest_error(self):
         program = Program(site_id="SITE", corner_id="01", title="番組", display_title="番組", display_date="----", url="U")
@@ -335,14 +335,14 @@ class DownloadHelpersTest(unittest.TestCase):
             manifest.write_text("{bad", encoding="utf-8")
 
             with patch("nhk_radio.downloads.manifest.logger") as logger_mock:
-                paths = downloads._load_download_manifest(program, out)
+                paths = manifest_module._load_download_manifest(program, out)
                 self.assertEqual(paths, {})
                 logger_mock.debug.assert_called()
 
     def test_episode_output_patterns_no_date(self):
         program = Program(site_id="SITE", corner_id="01", title="P", display_title="P", display_date="----", url="U")
         episode = Episode(id="", title="E", display_title="E", date="", display_date="", broadcast_time="", duration_str="", url="")
-        patterns = downloads._episode_output_patterns(program, episode)
+        patterns = filesystem._episode_output_patterns(program, episode)
         self.assertIn("P_E.*", patterns)
 
     def test_episode_output_matches_edge_cases(self):
@@ -352,12 +352,12 @@ class DownloadHelpersTest(unittest.TestCase):
         # タイトル不一致
         path = Path("20240415_OTHER_E.mp3")
         with patch("pathlib.Path.is_file", return_value=True):
-            self.assertFalse(downloads._episode_output_matches(path, program, episode))
+            self.assertFalse(filesystem._episode_output_matches(path, filesystem._episode_output_identity(program, episode)))
 
     def test_episode_output_patterns_multi_title(self):
         program = Program(site_id="SITE", corner_id="01", title="P", display_title="D", display_date="----", url="U")
         episode = Episode(id="", title="E", display_title="E", date="2024", display_date="2024", broadcast_time="", duration_str="", url="")
-        patterns = downloads._episode_output_patterns(program, episode)
+        patterns = filesystem._episode_output_patterns(program, episode)
         self.assertIn("2024_P_E.*", patterns)
         self.assertIn("2024_D_E.*", patterns)
 
@@ -366,7 +366,7 @@ class DownloadHelpersTest(unittest.TestCase):
         episode = Episode(id="", title="E", display_title="E", date="", display_date="", broadcast_time="", duration_str="", url="")
         path = Path("P_E.mp3")
         with patch("pathlib.Path.is_file", return_value=True):
-            self.assertTrue(downloads._episode_output_matches(path, program, episode))
+            self.assertTrue(filesystem._episode_output_matches(path, filesystem._episode_output_identity(program, episode)))
 
     def test_find_episode_downloaded_path_missing_file(self):
         program = Program(site_id="SITE", corner_id="01", title="P", display_title="P", display_date="----", url="U")
@@ -382,41 +382,63 @@ class DownloadHelpersTest(unittest.TestCase):
             self.assertIsNone(downloads.find_episode_downloaded_path(out, program, episode))
 
     def test_download_progress_formatters_and_command_builders(self):
-        self.assertEqual(downloads._format_download_percent(None), "--%")
-        self.assertEqual(downloads._format_download_percent(10.0), "10%")
-        self.assertEqual(downloads._format_download_percent(10.26), "10.3%")
-        self.assertEqual(downloads._format_download_eta("00:10"), "残り 00:10")
-        self.assertEqual(downloads._format_download_eta(None), "残り --:--")
-        self.assertEqual(downloads._parse_yt_dlp_progress(""), (None, None, None))
-        self.assertEqual(downloads._parse_yt_dlp_progress("[ExtractAudio] Destination"), (100.0, None, "変換中..."))
+        self.assertEqual(downloads.format_download_percent(None), "--%")
+        self.assertEqual(downloads.format_download_percent(10.0), "10%")
+        self.assertEqual(downloads.format_download_percent(10.26), "10.3%")
+        self.assertEqual(downloads.format_download_eta("00:10"), "残り 00:10")
+        self.assertEqual(downloads.format_download_eta(None), "残り --:--")
+        self.assertEqual(runner._parse_yt_dlp_progress(""), (None, None, None))
+        self.assertEqual(runner._parse_yt_dlp_progress("[ExtractAudio] Destination"), (100.0, None, "変換中..."))
         self.assertEqual(
-            downloads._parse_yt_dlp_progress("[download]  53.2% of 1.0MiB at 1MiB/s ETA 00:03"),
+            runner._parse_yt_dlp_progress("[download]  53.2% of 1.0MiB at 1MiB/s ETA 00:03"),
             (53.2, "00:03", "ダウンロード中..."),
         )
         self.assertEqual(
-            downloads._parse_yt_dlp_progress("[download]  100% of 1.0MiB at 1MiB/s"),
+            runner._parse_yt_dlp_progress("[download]  100% of 1.0MiB at 1MiB/s"),
             (100.0, None, "変換中..."),
         )
-        self.assertEqual(downloads._parse_yt_dlp_progress("noise"), (None, None, None))
+        self.assertEqual(runner._parse_yt_dlp_progress("noise"), (None, None, None))
         self.assertIn("--newline", downloads.download_episode_command("https://e", Path("/tmp"), "%(title)s.%(ext)s"))
         self.assertIn(
             "--playlist-end",
-            downloads._yt_dlp_command("https://e", "x", audio_only=False, no_playlist=False, max_items=3),
+            runner._yt_dlp_command("https://e", "x", audio_only=False, max_items=3),
         )
-        self.assertIn("--no-playlist", downloads._yt_dlp_command("https://e", "x", audio_only=False, no_playlist=True))
+        self.assertIn("--no-playlist", runner._yt_dlp_command("https://e", "x", audio_only=False))
         # AES-128 暗号化 HLS の ffmpeg muxer 失敗を防ぐため --hls-use-mpegts が必須
         self.assertIn(
             "--hls-use-mpegts", downloads.download_episode_command("https://e", Path("/tmp"), "%(title)s.%(ext)s")
         )
         self.assertIn(
-            "--hls-use-mpegts", downloads._yt_dlp_command("https://e", "x", audio_only=True, no_playlist=True)
+            "--hls-use-mpegts", runner._yt_dlp_command("https://e", "x", audio_only=True)
+        )
+
+    def test_download_episode_command_argv(self):
+        """エピソード 1 件の保存で yt-dlp に渡すコマンドが、従来と同じであること。"""
+        from nhk_radio.constants import YTDLP_CONCURRENT_FRAGMENTS, YTDLP_SOCKET_TIMEOUT
+
+        fragments = ["--concurrent-fragments", str(YTDLP_CONCURRENT_FRAGMENTS), "--socket-timeout", str(YTDLP_SOCKET_TIMEOUT)]
+        printing = ["--print", "after_move:filepath", "--progress"]
+        self.assertEqual(
+            downloads.download_episode_command("https://e/1", Path("/out/100%"), "t.%(ext)s"),
+            [
+                "yt-dlp", "--newline", "--hls-use-mpegts", *printing, *fragments,
+                "-x", "--audio-format", "mp3", "--audio-quality", "0",
+                "-o", "/out/100%%/t.%(ext)s", "--no-playlist", "--", "https://e/1",
+            ],
+        )
+        self.assertEqual(
+            downloads.download_episode_command("https://e/1", Path("/out"), "t.%(ext)s", False, force_overwrites=True),
+            [
+                "yt-dlp", "--newline", "--hls-use-mpegts", "--force-overwrites", *printing, *fragments,
+                "-o", "/out/t.%(ext)s", "--no-playlist", "--", "https://e/1",
+            ],
         )
 
     def test_yt_dlp_command_contains_concurrency_and_timeout_flags(self):
         """yt-dlp コマンドが HLS フラグメント並列化とソケットタイムアウトオプションを含む"""
         from nhk_radio.constants import YTDLP_CONCURRENT_FRAGMENTS, YTDLP_SOCKET_TIMEOUT
 
-        cmd = downloads._yt_dlp_command("https://e", "x", audio_only=False, no_playlist=True)
+        cmd = runner._yt_dlp_command("https://e", "x", audio_only=False)
         self.assertIn("--concurrent-fragments", cmd)
         self.assertIn(str(YTDLP_CONCURRENT_FRAGMENTS), cmd)
         self.assertIn("--socket-timeout", cmd)
@@ -625,7 +647,7 @@ class DownloadHelpersTest(unittest.TestCase):
             self.assertFalse(result)
 
     def test_get_program_search_dirs_with_duplicate_genres(self):
-        """重複した genre で _program_search_dirs が重複をスキップすることをテスト"""
+        """重複した genre で program_search_dirs が重複をスキップすることをテスト"""
         program = PROGRAM
         with tempfile.TemporaryDirectory() as tmp:
             output_dir = Path(tmp)
@@ -635,7 +657,7 @@ class DownloadHelpersTest(unittest.TestCase):
                 # 同じディレクトリを 2 回返す
                 same_dir = Path(tmp) / "genre" / "title"
                 mock_legacy.return_value = [same_dir, same_dir]
-                result = downloads._program_search_dirs(output_dir, program)
+                result = downloads.program_search_dirs(output_dir, program)
                 # primary + レガシー 1 件（2 番目の重複はスキップ）
                 self.assertEqual(len(result), 2)  # primary + レガシー 1 件
                 self.assertEqual(len(result), len(set(result)))  # 重複なし
@@ -646,7 +668,7 @@ class DownloadHelpersTest(unittest.TestCase):
         with patch("nhk_radio.downloads.filesystem._program_genre_labels") as mock_labels:
             # _safe_name 処理を通すと同じ値になる異なるラベルを返す
             mock_labels.return_value = ("A", "A")  # 同じラベルを 2 回（_safe_name 後も同じ）
-            dirs = downloads._legacy_program_output_dirs(Path("/tmp"), program)
+            dirs = filesystem._legacy_program_output_dirs(Path("/tmp"), program)
             # duplicate detection で、同じ (genre_dir, title_dir) 組み合わせは dict.fromkeys により 1 回だけ追加
             # genre_labels=["A","A"], titles=["番組A","SITE_01"] → 2×2 - 2 (重複) = 2 件
             self.assertEqual(len(dirs), 2)
@@ -657,19 +679,19 @@ class DownloadHelpersTest(unittest.TestCase):
         program = PROGRAM
         with tempfile.TemporaryDirectory() as tmp:
             output_dir = Path(tmp)
-            manifest_path = downloads._download_manifest_path(program, output_dir)
+            manifest_path = manifest_module._download_manifest_path(program, output_dir)
             manifest_path.parent.mkdir(parents=True, exist_ok=True)
             manifest_data = {"paths": {"key1": "/path/to/file1"}}
             import json
             manifest_path.write_text(json.dumps(manifest_data))
 
             # 最初の読み込みでキャッシュを作成
-            result1 = downloads._load_download_manifest(program, output_dir)
+            result1 = manifest_module._load_download_manifest(program, output_dir)
             self.assertEqual(result1, {"key1": "/path/to/file1"})
 
             # stat() をモック化して OSError を発生させ、キャッシュが使用されることを確認
             with patch("pathlib.Path.stat", side_effect=OSError("permission denied")):
-                result2 = downloads._load_download_manifest(program, output_dir)
+                result2 = manifest_module._load_download_manifest(program, output_dir)
                 self.assertEqual(result2, result1)  # キャッシュから返される
 
     def test_load_download_manifest_json_decode_error(self):
@@ -677,12 +699,12 @@ class DownloadHelpersTest(unittest.TestCase):
         program = PROGRAM
         with tempfile.TemporaryDirectory() as tmp:
             output_dir = Path(tmp)
-            manifest_path = downloads._download_manifest_path(program, output_dir)
+            manifest_path = manifest_module._download_manifest_path(program, output_dir)
             manifest_path.parent.mkdir(parents=True, exist_ok=True)
             manifest_path.write_text("{ invalid json }")  # 無効な JSON
 
             with patch("nhk_radio.downloads.manifest.logger"):
-                result = downloads._load_download_manifest(program, output_dir)
+                result = manifest_module._load_download_manifest(program, output_dir)
             self.assertEqual(result, {})
 
     def test_save_download_manifest_oserror(self):
@@ -694,7 +716,7 @@ class DownloadHelpersTest(unittest.TestCase):
                 patch("nhk_radio._io.atomic_write_json", side_effect=OSError("disk full")),
                 patch("nhk_radio.downloads.manifest.logger")
             ):
-                result = downloads._save_download_manifest(program, output_dir, {})
+                result = manifest_module._save_download_manifest(program, output_dir, {})
             self.assertFalse(result)
 
     def test_clear_manifest_cache_all(self):
@@ -702,18 +724,18 @@ class DownloadHelpersTest(unittest.TestCase):
         program = PROGRAM
         with tempfile.TemporaryDirectory() as tmp:
             output_dir = Path(tmp)
-            manifest_path = downloads._download_manifest_path(program, output_dir)
+            manifest_path = manifest_module._download_manifest_path(program, output_dir)
             manifest_path.parent.mkdir(parents=True, exist_ok=True)
 
             # キャッシュを作成
             manifest_path.write_text(json.dumps({"paths": {"ep1": "file1.mp3"}}))
-            result1 = downloads._load_download_manifest(program, output_dir)
+            result1 = manifest_module._load_download_manifest(program, output_dir)
             self.assertEqual(result1, {"ep1": "file1.mp3"})
 
             # すべてクリア
-            downloads._clear_manifest_cache(None)
+            manifest_module._clear_manifest_cache(None)
             # クリア後に再ロードするとキャッシュではなくファイルから読まれる
-            result2 = downloads._load_download_manifest(program, output_dir)
+            result2 = manifest_module._load_download_manifest(program, output_dir)
             self.assertEqual(result2, {"ep1": "file1.mp3"})
 
     def test_get_downloaded_episode_keys_relative_path(self):
@@ -728,7 +750,7 @@ class DownloadHelpersTest(unittest.TestCase):
 
             # マニフェストに相対パスを記録 (key は episode.id)
             manifest_data = {"paths": {"ep-1": "test.m4a"}}
-            manifest_path = downloads._download_manifest_path(program, output_dir)
+            manifest_path = manifest_module._download_manifest_path(program, output_dir)
             manifest_path.parent.mkdir(parents=True, exist_ok=True)
             manifest_path.write_text(json.dumps(manifest_data))
 
@@ -747,7 +769,7 @@ class DownloadHelpersTest(unittest.TestCase):
             (program_dir / "20240415_番組A_第1回.m4a").touch()
 
             # マニフェストは空
-            manifest_path = downloads._download_manifest_path(program, output_dir)
+            manifest_path = manifest_module._download_manifest_path(program, output_dir)
             manifest_path.parent.mkdir(parents=True, exist_ok=True)
             manifest_path.write_text(json.dumps({"paths": {}}))
 
@@ -766,7 +788,7 @@ class DownloadHelpersTest(unittest.TestCase):
 
             # マニフェストを作成 (key は episode.id)
             manifest_data = {"paths": {"ep-1": "test.mp4"}}
-            manifest_path = downloads._download_manifest_path(program, output_dir)
+            manifest_path = manifest_module._download_manifest_path(program, output_dir)
             manifest_path.parent.mkdir(parents=True, exist_ok=True)
             manifest_path.write_text(json.dumps(manifest_data))
 
@@ -774,7 +796,7 @@ class DownloadHelpersTest(unittest.TestCase):
             self.assertTrue(result)
 
             # マニフェストから削除されたことを確認
-            updated = downloads._load_download_manifest(program, output_dir)
+            updated = manifest_module._load_download_manifest(program, output_dir)
             self.assertNotIn("ep-1", updated)
 
 

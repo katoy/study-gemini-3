@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ..downloads import _episode_key, _format_download_eta, _format_download_percent
+from ..downloads import episode_key as _episode_key
+from ..downloads import format_download_eta, format_download_percent
 from ..types import Episode
 from .accessibility import set_accessible_description, set_accessible_name
 from .toolkit import tk, ttk
@@ -105,12 +106,12 @@ class ActivityView:
             if row is None or row["state"] != "running":
                 return
             if percent is not None:
-                row["percent_var"].set(_format_download_percent(percent))
+                row["percent_var"].set(format_download_percent(percent))
                 row["progress"].stop()
                 row["progress"].configure(mode="determinate", maximum=100, value=min(max(percent, 0.0), 100.0))
-                row["progress_meta_var"].set(f"{row['percent_var'].get()} / {_format_download_eta(eta)}")
+                row["progress_meta_var"].set(f"{row['percent_var'].get()} / {format_download_eta(eta)}")
             elif eta is not None:
-                row["progress_meta_var"].set(f"{row['percent_var'].get()} / {_format_download_eta(eta)}")
+                row["progress_meta_var"].set(f"{row['percent_var'].get()} / {format_download_eta(eta)}")
             if status_text is not None:
                 row["status_var"].set(status_text)
 

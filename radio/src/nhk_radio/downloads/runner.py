@@ -2,7 +2,9 @@
 
 import collections
 import logging
+import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -12,9 +14,18 @@ from pathlib import Path
 from typing import Any
 
 from ..constants import YTDLP_CONCURRENT_FRAGMENTS, YTDLP_SOCKET_TIMEOUT
-from .cleanup import MEDIA_EXTENSIONS
+from .filesystem import MEDIA_EXTENSIONS
 
 logger = logging.getLogger(__name__)
+
+# 失敗時のログに残す、yt-dlp の出力の末尾の行数
+OUTPUT_TAIL_LINES = 20
+# 出力を読み終えた後、yt-dlp の終了を待つ秒数
+PROCESS_EXIT_TIMEOUT_SECONDS = 120
+# 停止を求めた後、yt-dlp の終了を待つ秒数
+PROCESS_STOP_TIMEOUT_SECONDS = 10
+# キャンセル監視スレッドがキャンセルを確かめる間隔 (秒)
+CANCEL_POLL_INTERVAL_SECONDS = 0.1
 
 
 def _yt_dlp_command(
@@ -22,7 +33,6 @@ def _yt_dlp_command(
     output_template: str,
     *,
     audio_only: bool,
-    no_playlist: bool,
     newline: bool = False,
     max_items: int | None = None,
     force_overwrites: bool = False,
@@ -45,7 +55,7 @@ def _yt_dlp_command(
     cmd += ["-o", output_template]
     if max_items:
         cmd += ["--playlist-end", str(max_items)]
-    elif no_playlist:
+    else:
         cmd.append("--no-playlist")
     # `-` で始まる URL をオプションと解釈させないよう、`--` の後に置く (L4)
     cmd += ["--", url]
@@ -67,6 +77,23 @@ def output_template(output_dir: Path, filename_template: str) -> str:
     return str(Path(str(output_dir).replace("%", "%%")) / filename_template)
 
 
+def program_download_command(
+    url: str, output_template: str, *, audio_only: bool, max_items: int | None
+) -> list[str]:
+    """番組の回をまとめて保存する yt-dlp コマンドを作る (CLI 用)。
+
+    Args:
+        url: 番組の URL。
+        output_template: `-o` に渡す出力テンプレート。
+        audio_only: True なら音声だけを mp3 で保存する。
+        max_items: 保存する回の上限 (`--playlist-end`)。None か 0 なら上限を付けず、`--no-playlist` を付ける。
+
+    Returns:
+        yt-dlp のコマンド (リスト形式)。
+    """
+    return _yt_dlp_command(url, output_template, audio_only=audio_only, max_items=max_items)
+
+
 def download_episode_command(
     url: str,
     output_dir: Path,
@@ -79,7 +106,6 @@ def download_episode_command(
         url,
         output_template(output_dir, filename_template),
         audio_only=audio_only,
-        no_playlist=True,
         newline=True,
         force_overwrites=force_overwrites,
         print_filepath=True,
@@ -105,7 +131,15 @@ def _parse_yt_dlp_progress(line: str) -> tuple[float | None, str | None, str | N
     return None, None, None
 
 
-def _format_download_percent(percent: float | None) -> str:
+def format_download_percent(percent: float | None) -> str:
+    """進捗の割合を表示用の文字列にする。
+
+    Args:
+        percent: 進捗 (%)。分からなければ None。
+
+    Returns:
+        「42%」や「42.5%」の形。分からなければ「--%」。
+    """
     if percent is None:
         return "--%"
     percent = min(max(percent, 0.0), 100.0)
@@ -115,16 +149,21 @@ def _format_download_percent(percent: float | None) -> str:
     return f"{percent:.1f}%"
 
 
-def _format_download_eta(eta: str | None) -> str:
+def format_download_eta(eta: str | None) -> str:
+    """残り時間を表示用の文字列にする。
+
+    Args:
+        eta: yt-dlp が出す残り時間 (例: 01:23)。分からなければ None。
+
+    Returns:
+        「残り 01:23」の形。分からなければ「残り --:--」。
+    """
     return f"残り {eta}" if eta else "残り --:--"
 
 
-def _terminate_process(process: subprocess.Popen) -> None:
+def terminate_process(process: subprocess.Popen) -> None:
     """プロセス（POSIX ではプロセスグループ）を確実に終了させる (G5)。"""
     if sys.platform != "win32":
-        import os
-        import signal
-
         try:
             pgid = os.getpgid(process.pid)
             os.killpg(pgid, signal.SIGTERM)
@@ -141,6 +180,109 @@ def _failure_reason(output_lines: Iterable[str], return_code: int) -> str:
         if stripped.startswith("ERROR:"):
             return stripped.removeprefix("ERROR:").strip() or stripped
     return f"yt-dlp が終了コード {return_code} で終了しました"
+
+
+def _is_cancelled(cancel_event: threading.Event | None) -> bool:
+    """キャンセルが求められているかを返す。"""
+    return cancel_event is not None and cancel_event.is_set()
+
+
+def _stop_process(process: subprocess.Popen) -> None:
+    """プロセスを止め、PROCESS_STOP_TIMEOUT_SECONDS 秒まで終了を待つ。"""
+    terminate_process(process)
+    try:
+        process.wait(timeout=PROCESS_STOP_TIMEOUT_SECONDS)
+    except Exception as e:
+        logger.debug(f"yt-dlp の終了待ちに失敗: {e}")
+
+
+def _start_cancel_watcher(
+    process: subprocess.Popen, cancel_event: threading.Event, stop_monitor: threading.Event
+) -> None:
+    """出力のない区間でも即座にキャンセルできるよう、監視スレッドを起動する (M10, G5)。
+
+    Args:
+        process: 監視する yt-dlp のプロセス。
+        cancel_event: セットされたらプロセスを止めるイベント。
+        stop_monitor: セットされたら監視をやめるイベント。
+    """
+    def _cancel_watcher() -> None:
+        while not stop_monitor.is_set() and process.poll() is None:
+            if cancel_event.wait(timeout=CANCEL_POLL_INTERVAL_SECONDS):
+                terminate_process(process)
+                break
+
+    threading.Thread(target=_cancel_watcher, daemon=True).start()
+
+
+def _output_path_from_line(line: str) -> Path | None:
+    """yt-dlp の出力 1 行から、保存したファイルのパス (--print after_move:filepath) を取り出す (H1)。
+
+    Args:
+        line: yt-dlp の出力 1 行。
+
+    Returns:
+        メディアファイルのパス。パスの行でなければ None。
+    """
+    stripped = line.strip()
+    if stripped.startswith("[") or Path(stripped).suffix.lower() not in MEDIA_EXTENSIONS:
+        return None
+    candidate_p = Path(stripped)
+    if candidate_p.is_absolute() or candidate_p.parent.name:
+        return candidate_p
+    return None
+
+
+def _relay_output(
+    process: subprocess.Popen,
+    output_lines: collections.deque[str],
+    cancel_event: threading.Event | None,
+    on_progress: Callable[[float | None, str | None, str | None], None] | None,
+    on_output_path: Callable[[Path], None] | None,
+) -> None:
+    """yt-dlp の出力を読み、保存先と進捗をコールバックへ渡す。キャンセルされたらプロセスを止める。"""
+    if not process.stdout:
+        return
+    for line in process.stdout:
+        output_lines.append(line)
+        # キャンセルイベントがセットされたら terminate (G5)
+        if _is_cancelled(cancel_event):
+            terminate_process(process)
+            break
+
+        if on_output_path:
+            output_path = _output_path_from_line(line)
+            if output_path is not None:
+                on_output_path(output_path)
+
+        # 進捗コールバックを実行
+        if on_progress:
+            percent, eta, status = _parse_yt_dlp_progress(line)
+            if percent is not None or eta is not None or status is not None:
+                on_progress(percent, eta, status)
+
+
+def _wait_for_exit(
+    process: subprocess.Popen,
+    output_lines: collections.deque[str],
+    cancel_event: threading.Event | None,
+    on_error: Callable[[str], None] | None,
+) -> bool:
+    """yt-dlp の終了を待ち、成功したかを返す。応答しなければ強制終了する。"""
+    try:
+        return_code = process.wait(timeout=PROCESS_EXIT_TIMEOUT_SECONDS)
+        if return_code != 0 and not _is_cancelled(cancel_event):
+            logger.error(f"yt-dlp 実行失敗 (終了コード {return_code}):\n" + "".join(output_lines))
+            if on_error:
+                on_error(_failure_reason(output_lines, return_code))
+        return return_code == 0 and not _is_cancelled(cancel_event)
+    except subprocess.TimeoutExpired:
+        logger.warning("yt-dlp プロセスが応答しません。強制終了します。")
+        process.kill()
+        process.wait()
+        if on_error:
+            on_error("yt-dlp が応答しないため強制終了しました")
+        return False
 
 
 def run_yt_dlp_subprocess(
@@ -165,7 +307,7 @@ def run_yt_dlp_subprocess(
         成功時 True、キャンセル時 False、失敗時 False
     """
     process = None
-    output_lines: collections.deque[str] = collections.deque(maxlen=20)
+    output_lines: collections.deque[str] = collections.deque(maxlen=OUTPUT_TAIL_LINES)
     stop_monitor = threading.Event()
 
     popen_kwargs: dict[str, Any] = {}
@@ -187,70 +329,22 @@ def run_yt_dlp_subprocess(
         if on_process:
             on_process(process)
 
-        # 出力のない区間でも即座にキャンセルできるよう監視スレッドを起動 (M10, G5)
         if cancel_event:
-            def _cancel_watcher():
-                while not stop_monitor.is_set() and process.poll() is None:
-                    if cancel_event.wait(timeout=0.1):
-                        _terminate_process(process)
-                        break
+            _start_cancel_watcher(process, cancel_event, stop_monitor)
 
-            threading.Thread(target=_cancel_watcher, daemon=True).start()
-
-        if process.stdout:
-            for line in process.stdout:
-                output_lines.append(line)
-                # キャンセルイベントがセットされたら terminate (G5)
-                if cancel_event and cancel_event.is_set():
-                    _terminate_process(process)
-                    break
-
-                stripped = line.strip()
-                if (
-                    on_output_path
-                    and not stripped.startswith("[")
-                    and Path(stripped).suffix.lower() in MEDIA_EXTENSIONS
-                ):
-                    candidate_p = Path(stripped)
-                    if candidate_p.is_absolute() or candidate_p.parent.name:
-                        on_output_path(candidate_p)
-
-                # 進捗コールバックを実行
-                if on_progress:
-                    percent, eta, status = _parse_yt_dlp_progress(line)
-                    if percent is not None or eta is not None or status is not None:
-                        on_progress(percent, eta, status)
-
-        # タイムアウト 120 秒で wait
-        try:
-            return_code = process.wait(timeout=120)
-            if return_code != 0 and not (cancel_event and cancel_event.is_set()):
-                logger.error(f"yt-dlp 実行失敗 (終了コード {return_code}):\n" + "".join(output_lines))
-                if on_error:
-                    on_error(_failure_reason(output_lines, return_code))
-            return return_code == 0 and not (cancel_event and cancel_event.is_set())
-        except subprocess.TimeoutExpired:
-            logger.warning("yt-dlp プロセスが応答しません。強制終了します。")
-            process.kill()
-            process.wait()
-            if on_error:
-                on_error("yt-dlp が応答しないため強制終了しました")
-            return False
+        _relay_output(process, output_lines, cancel_event, on_progress, on_output_path)
+        return _wait_for_exit(process, output_lines, cancel_event, on_error)
     except Exception as e:
         logger.error(f"yt-dlp 実行エラー: {e}")
         if on_error:
             on_error(f"yt-dlp の実行エラー: {e}")
         if process is not None:
-            _terminate_process(process)
-            with suppress(Exception):
-                process.wait(timeout=10)
+            _stop_process(process)
         return False
     except BaseException:
         # start_new_session により SIGINT が子へ届かないため、明示的に停止してから再送出する (2-2)
         if process is not None:
-            _terminate_process(process)
-            with suppress(Exception):
-                process.wait(timeout=10)
+            _stop_process(process)
         raise
     finally:
         stop_monitor.set()

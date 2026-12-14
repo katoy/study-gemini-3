@@ -91,7 +91,7 @@ def test_find_episode_downloaded_path_finds_file_recorded_in_legacy_manifest(tmp
     legacy_dir = tmp_path / "語学" / "番組A"
     # パターン照合では見つからない名前にして、マニフェスト経由で見つかることを確かめる
     saved = legacy_dir / "renamed.mp3"
-    _write_manifest(legacy_dir, {downloads._episode_key(EPISODE): "renamed.mp3"})
+    _write_manifest(legacy_dir, {downloads.episode_key(EPISODE): "renamed.mp3"})
     saved.write_text("x", encoding="utf-8")
 
     assert downloads.find_episode_downloaded_path(tmp_path, PROGRAM, EPISODE) == saved

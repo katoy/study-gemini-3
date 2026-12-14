@@ -11,13 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from ..downloads import (
-    _episode_key,
     cleanup_partial_episode_files,
     download_episode_command,
     program_output_dir,
     run_yt_dlp_subprocess,
     sync_episode_download_history,
+    terminate_process,
 )
+from ..downloads import episode_key as _episode_key
 from ..downloads.cleanup import BACKUP_MIN_AGE_SECONDS
 from ..types import Episode, Program
 
@@ -74,9 +75,7 @@ class DownloadManager:
 
             process = self.processes.get(episode_key)
             if process:
-                from ..downloads.runner import _terminate_process
-
-                _terminate_process(process)
+                terminate_process(process)
 
     def cancel_all(self):
         """Cancels all active downloads."""
@@ -85,9 +84,7 @@ class DownloadManager:
                 cancel_event.set()
                 process = self.processes.get(key)
                 if process:
-                    from ..downloads.runner import _terminate_process
-
-                    _terminate_process(process)
+                    terminate_process(process)
 
     def is_active(self) -> bool:
         """Returns True if any downloads are currently running."""

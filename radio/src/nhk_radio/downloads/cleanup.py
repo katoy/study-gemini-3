@@ -10,15 +10,12 @@ from pathlib import Path
 
 from ..types import Episode, Program
 from . import filesystem
-from .manifest import is_within_output_dir
+from .filesystem import BACKUP_SUFFIX, MEDIA_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
-BACKUP_SUFFIX = ".nhkradio-bak"
 # 起動時整理で、この秒数以内に更新された退避ファイルは DL 中とみなしてスキップする
 BACKUP_MIN_AGE_SECONDS = 10.0
-BACKUP_EXTENSIONS = (BACKUP_SUFFIX,)
-MEDIA_EXTENSIONS = {".mp3", ".m4a", ".aac", ".wav", ".mp4"}
 
 
 def _extract_backup_orig_name(path: Path) -> str | None:
@@ -36,10 +33,32 @@ def _extract_backup_orig_name(path: Path) -> str | None:
     return None
 
 
-def cleanup_partial_episode_files(output_dir: Path, program: Program, episode: Episode):
+def _restore_or_discard_backup(path: Path, orig_name: str) -> bool:
+    """退避ファイルを元の名前に戻す。元のファイルがすでにあれば、退避ファイルを消す。
+
+    Args:
+        path: 退避ファイルのパス。
+        orig_name: 戻す先の元のファイル名。
+
+    Returns:
+        戻すか消すかできたら True。失敗したら debug ログを出して False。
+    """
+    orig = path.with_name(orig_name)
+    try:
+        if not orig.exists():
+            path.replace(orig)
+        else:
+            path.unlink()
+    except OSError as e:
+        logger.debug(f"バックアップファイルの整理に失敗: {path} ({e})")
+        return False
+    return True
+
+
+def cleanup_partial_episode_files(output_dir: Path, program: Program, episode: Episode) -> None:
     """ダウンロード中の一時ファイル (.part, .ytdl) を削除する。"""
-    for program_dir in filesystem._program_search_dirs(output_dir, program):
-        if not program_dir.exists() or not is_within_output_dir(program_dir / "_", output_dir):
+    for program_dir in filesystem.program_search_dirs(output_dir, program):
+        if not program_dir.exists() or not filesystem.is_dir_within_output_dir(program_dir, output_dir):
             continue
         filesystem._clear_file_scan_cache(program_dir)
         try:
@@ -53,14 +72,7 @@ def cleanup_partial_episode_files(output_dir: Path, program: Program, episode: E
             if orig_name is not None:
                 # 前回のクラッシュ等で残った該当エピソードのバックアップを復元または掃除 (G4, 2-1)
                 if any(fnmatch.fnmatch(orig_name, pattern) for pattern in patterns):
-                    orig = path.with_name(orig_name)
-                    try:
-                        if not orig.exists():
-                            path.replace(orig)
-                        else:
-                            path.unlink()
-                    except OSError as e:
-                        logger.debug(f"バックアップファイルの整理に失敗: {path} ({e})")
+                    _restore_or_discard_backup(path, orig_name)
                 continue
 
             is_temp = (".part" in path.name) or path.name.endswith(".ytdl")
@@ -128,15 +140,8 @@ def cleanup_residual_backup_files(
                 except OSError:
                     continue
 
-            orig = path.with_name(orig_name)
-            try:
-                if not os.path.exists(orig):
-                    path.replace(orig)
-                else:
-                    path.unlink()
+            if _restore_or_discard_backup(path, orig_name):
                 cleaned += 1
-            except OSError as e:
-                logger.debug(f"残存バックアップの整理に失敗: {path} ({e})")
 
     return cleaned
 

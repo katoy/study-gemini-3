@@ -285,13 +285,13 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `constants.py` | 17 | 100% |
 | `core.py` | 260 | 100% |
 | `downloads/__init__.py` | 5 | 100% |
-| `downloads/cleanup.py` | 104 | 100% |
-| `downloads/filesystem.py` | 182 | 100% |
-| `downloads/manifest.py` | 161 | 100% |
-| `downloads/runner.py` | 141 | 100% |
+| `downloads/cleanup.py` | 99 | 100% |
+| `downloads/filesystem.py` | 201 | 100% |
+| `downloads/manifest.py` | 154 | 100% |
+| `downloads/runner.py` | 164 | 100% |
 | `gui/__init__.py` | 2 | 100% |
 | `gui/accessibility.py` | 33 | 100% |
-| `gui/activity_view.py` | 163 | 100% |
+| `gui/activity_view.py` | 164 | 100% |
 | `gui/build.py` | 171 | 100% |
 | `gui/episode_view.py` | 178 | 100% |
 | `gui/help_markdown.py` | 190 | 100% |
@@ -301,7 +301,7 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `gui/shortcuts.py` | 14 | 100% |
 | `text.py` | 150 | 100% |
 | `types.py` | 32 | 100% |
-| **合計** | **2569** | **100%** |
+| **合計** | **2600** | **100%** |
 <!-- COVERAGE-END -->
 ## ライセンス
 
