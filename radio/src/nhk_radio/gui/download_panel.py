@@ -3,23 +3,27 @@
 import queue
 import threading
 import webbrowser
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from .protocols import GuiBrowserProtocol
 
 from ..cache import clear_all_cache
 from ..constants import NHK_ONDEMAND_URL
 from ..downloads import episode_key as _episode_key
 from ..downloads import program_output_dir
 from ..types import Episode, Program
+from .list_queries import program_key
+from .protocols import MixinBase
+from .toolkit import messagebox
+
+# ダウンロード結果を待つポーリング間隔 (ms)。同時に走る数が多いときは短くして応答性を上げる
+DOWNLOAD_POLL_INTERVAL_MS = 100
+DOWNLOAD_POLL_FAST_INTERVAL_MS = 50
+# ポーリング間隔を短くする、同時ダウンロード数の下限
+DOWNLOAD_POLL_FAST_THRESHOLD = 3
+# エピソード一覧の取得結果を待つポーリング間隔 (ms)
+FETCH_POLL_INTERVAL_MS = 50
 
 
-class GuiDownloadsMixin:
+class GuiDownloadsMixin(MixinBase):
     """Delegates download logic to DownloadManager and handles UI updates."""
-
-    if TYPE_CHECKING:
-        self: "GuiBrowserProtocol"
 
     def _update_download_row_progress(
         self,
@@ -52,13 +56,11 @@ class GuiDownloadsMixin:
         if self.loading:
             return
         program = self._selected_program()
-        fetched = program is not None and (program.site_id, program.corner_id) in self.episodes_cache
+        fetched = program is not None and program_key(program) in self.episodes_cache
         self.fetch_button_var.set("再取得" if fetched else "一覧を取得")
 
     def _start_download_selected(self, _event=None):
         """UI event handler for Download button."""
-        import tkinter.messagebox as mb
-
         # マウスのダブルクリックが「保存」列 (saved: #1) で発生した場合はダウンロード処理を行わず終了 (G9)
         # キー操作 (<Return> 等) の場合はマウス座標に影響されないようスキップする
         is_mouse_click = _event is not None and (getattr(_event, "num", None) == 1 or not getattr(_event, "keysym", None))
@@ -95,7 +97,7 @@ class GuiDownloadsMixin:
         # 上書き確認
         if existing_episodes:
             episode_names = "\n".join(f"  • {ep.display_title or ep.title}" for ep, _ in existing_episodes)
-            if not mb.askyesno(
+            if not messagebox.askyesno(
                 "ファイルが既に存在します",
                 f"以下のエピソードは既に保存済みです。\n上書きしてダウンロードしますか？\n\n{episode_names}",
                 parent=self.root,
@@ -103,7 +105,7 @@ class GuiDownloadsMixin:
                 return "break"
             # 注意: 事前の unlink は行わない。yt-dlp の --force-overwrites により安全に上書きされるため、
             # ダウンロード失敗時に元ファイルを失うことを防止する (G4)
-        elif _event is not None and not mb.askyesno(
+        elif _event is not None and not messagebox.askyesno(
             "ダウンロードの確認",
             f"選択した {len(selected)} 件のエピソードをダウンロードしますか？",
             parent=self.root,
@@ -111,24 +113,11 @@ class GuiDownloadsMixin:
             # ダブルクリック / Enter による誤操作での即 DL を防ぐ (H3)
             return "break"
 
-        new_jobs_count = 0
-        for episode in selected:
-            episode_key = _episode_key(episode)
-            # すでに実行中でないか確認
-            row = self.active_download_rows.get(episode_key)
-            if row and row["state"] == "running":
-                continue
-
-            self._reset_download_row(episode_key)
-            self._add_download_row(program, episode)
-            self.download_manager.start_download(program, episode)
-            new_jobs_count += 1
+        # すでに実行中の回は飛ばす
+        new_jobs_count = sum(self._enqueue_download(program, episode) for episode in selected)
 
         if new_jobs_count > 0:
             self.status_var.set(f"「{program.display_title or program.title}」のダウンロードを開始しました ({new_jobs_count} 件)。")
-            if not self.download_polling:
-                self.download_polling = True
-                self.root.after(100, self._poll_download_result)
         else:
             self.status_var.set("選択したエピソードはすでにダウンロード中です。")
 
@@ -163,12 +152,9 @@ class GuiDownloadsMixin:
                 self._finish_download_row(episode_key, "完了")
                 self.status_var.set(f"ダウンロード完了: {episode.display_title or episode.title}")
                 self.episode_message_var.set(f"保存先: {program_output_dir(self.output_dir, program)}")
-                if (
-                    self.displayed_program is not None
-                    and self.displayed_program.site_id == program.site_id
-                    and self.displayed_program.corner_id == program.corner_id
-                ):
-                    self._refresh_downloaded_column(program)
+                displayed = self.displayed_program
+                if displayed is not None and program_key(displayed) == program_key(program):
+                    self._refresh_downloaded_column()
             elif kind == "failed_one":
                 # data には失敗理由 (str) が入る。理由が取れない場合は None (F4)
                 reason = data if isinstance(data, str) and data else None
@@ -180,10 +166,11 @@ class GuiDownloadsMixin:
                 self.status_var.set(f"ダウンロードを中断しました: {episode.display_title or episode.title}")
 
         if self.download_manager.is_active() or not self.download_result_queue.empty():
-            # アクティブなダウンロード数に基づいて動的にポーリング間隔を調整
-            # 3 個以上なら 50ms、1-2 個なら 100ms（複数ジョブでの応答性 vs CPU 使用率）
-            active_count = len(self.download_manager.processes)
-            poll_interval = 50 if active_count >= 3 else 100
+            # アクティブなダウンロード数に基づいて動的にポーリング間隔を調整（複数ジョブでの応答性 vs CPU 使用率）
+            if self.download_manager.active_count() >= DOWNLOAD_POLL_FAST_THRESHOLD:
+                poll_interval = DOWNLOAD_POLL_FAST_INTERVAL_MS
+            else:
+                poll_interval = DOWNLOAD_POLL_INTERVAL_MS
             self.root.after(poll_interval, self._poll_download_result)
         else:
             self.download_polling = False
@@ -204,7 +191,7 @@ class GuiDownloadsMixin:
 
         self._set_loading(True)
         self.data_manager.start_fetch_episodes(program)
-        self.root.after(50, self._poll_fetch_result)
+        self.root.after(FETCH_POLL_INTERVAL_MS, self._poll_fetch_result)
         return "break"
 
     def _poll_fetch_result(self):
@@ -215,7 +202,7 @@ class GuiDownloadsMixin:
             program, episodes, source, error = self.fetch_result_queue.get_nowait()
         except queue.Empty:
             if self.loading:
-                self.root.after(50, self._poll_fetch_result)
+                self.root.after(FETCH_POLL_INTERVAL_MS, self._poll_fetch_result)
             return
 
         self._finish_fetch(program, episodes, source, error)
@@ -258,12 +245,10 @@ class GuiDownloadsMixin:
         self._refresh_fetch_button_label()
 
     def _clear_cache(self):
-        import tkinter.messagebox as mb
-
         if self.loading:
             return
         parent = self._settings_dialog_parent() if hasattr(self, "_settings_dialog_parent") else self.root
-        if not mb.askyesno(
+        if not messagebox.askyesno(
             "キャッシュを全削除",
             "番組一覧とエピソード一覧のキャッシュをすべて削除しますか？\n(保存済みの音声ファイルは削除されません)",
             parent=parent,
@@ -314,26 +299,36 @@ class GuiDownloadsMixin:
 
     def _retry_download(self, program: Program, episode: Episode):
         """失敗・中断したダウンロードを同じ番組・エピソードでやり直す (F4)。"""
+        if self._enqueue_download(program, episode):
+            self.status_var.set(f"再試行しています: {episode.display_title or episode.title}")
+
+    def _enqueue_download(self, program: Program, episode: Episode) -> bool:
+        """実行中でなければ、ジョブ行を作り直してダウンロードを始め、結果のポーリングを始める。
+
+        Args:
+            program: エピソードの番組。
+            episode: ダウンロードするエピソード。
+
+        Returns:
+            ダウンロードを始めたら True。すでに実行中なら False。
+        """
         episode_key = _episode_key(episode)
-        row = self.active_download_rows.get(episode_key)
-        if row and row["state"] == "running":
-            return
+        if self.activity_view.is_running(episode_key):
+            return False
         self._reset_download_row(episode_key)
         self._add_download_row(program, episode)
         self.download_manager.start_download(program, episode)
-        self.status_var.set(f"再試行しています: {episode.display_title or episode.title}")
+        self._ensure_download_polling()
+        return True
+
+    def _ensure_download_polling(self) -> None:
+        """ダウンロード結果のポーリングが止まっていれば始める。"""
         if not self.download_polling:
             self.download_polling = True
-            self.root.after(100, self._poll_download_result)
-
-    def _remove_download_row(self, episode_key: str):
-        self.activity_view.remove(episode_key)
+            self.root.after(DOWNLOAD_POLL_INTERVAL_MS, self._poll_download_result)
 
     def _reset_download_row(self, episode_key: str):
         self.activity_view.reset(episode_key)
-
-    def _reflow_download_rows(self, *, auto_scroll: bool = False):
-        self.activity_view._reflow(auto_scroll=auto_scroll)
 
     def _show_error_banner(self, message: str) -> None:
         self.episode_view.show_error(message)

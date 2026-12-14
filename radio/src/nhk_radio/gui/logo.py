@@ -19,12 +19,6 @@ def create_brand_logo(parent, palette: dict[str, str], size: int = 60):
     return canvas
 
 
-def update_brand_logo(canvas, palette: dict[str, str]):
-    size = int(canvas.cget("width"))
-    canvas.configure(background=palette["surface"])
-    _draw_brand_logo(canvas, palette, size)
-
-
 def _draw_brand_logo(canvas, palette: dict[str, str], size: int):
     canvas.delete("all")
 

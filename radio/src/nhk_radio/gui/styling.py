@@ -1,28 +1,21 @@
 """UI Styling and Theme management for EpisodeGuiBrowser."""
 
-# mypy: disable-error-code="attr-defined"
-
 import logging
 
 from ..config import UI_FONT_SIZE_MAX_PT, UI_FONT_SIZE_MIN_PT
+from .protocols import MixinBase
 from .settings_view import THEME_LABELS
 from .theme_manager import ThemeManager
 
 logger = logging.getLogger(__name__)
 
 
-class GuiStylingMixin:
+class GuiStylingMixin(MixinBase):
     """Handles UI styling, theme switching, and font adjustments."""
-
-    # Mixin properties to help type checker
-    if False:
-        from .browser import EpisodeGuiBrowser
-        self = EpisodeGuiBrowser()
 
     def _initialize_theme(self):
         """Initializes ThemeManager and initial styles."""
         self.theme_manager = ThemeManager(self.root)
-        self.style = self.theme_manager.style
 
         # Manager がロードした最新の状態を Mixin 側へ同期
         self.current_theme = self.theme_manager.current_theme
@@ -51,9 +44,6 @@ class GuiStylingMixin:
         self._app_title_font = f["app_title"]
         self._heading_font = f["heading"]
         self._card_title_font = f["card_title"]
-        self._hero_title_font = f["hero_title"]
-        self._popup_title_font = f["popup_title"]
-        self._tree_rowheight = f["rowheight"]
 
     def _refresh_treeview_theme(self):
         """Applies theme tags to treeview rows (Safety first version)."""

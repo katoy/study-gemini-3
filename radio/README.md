@@ -291,17 +291,18 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `downloads/runner.py` | 164 | 100% |
 | `gui/__init__.py` | 2 | 100% |
 | `gui/accessibility.py` | 33 | 100% |
-| `gui/activity_view.py` | 164 | 100% |
-| `gui/build.py` | 171 | 100% |
+| `gui/activity_view.py` | 169 | 100% |
+| `gui/build.py` | 170 | 100% |
 | `gui/episode_view.py` | 178 | 100% |
 | `gui/help_markdown.py` | 190 | 100% |
+| `gui/list_queries.py` | 72 | 100% |
 | `gui/listing/__init__.py` | 5 | 100% |
 | `gui/program_view.py` | 121 | 100% |
 | `gui/settings_view.py` | 103 | 100% |
 | `gui/shortcuts.py` | 14 | 100% |
 | `text.py` | 150 | 100% |
 | `types.py` | 32 | 100% |
-| **合計** | **2600** | **100%** |
+| **合計** | **2676** | **100%** |
 <!-- COVERAGE-END -->
 ## ライセンス
 

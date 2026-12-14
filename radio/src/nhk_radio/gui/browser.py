@@ -8,7 +8,6 @@ import queue
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from ..config import (
     DEFAULT_UI_FONT_SIZE_PT,
@@ -29,20 +28,37 @@ from .help_markdown import (
     find_help_matches,
     render_help_markdown,
 )
+from .list_queries import ALL_GENRES_LABEL
 from .listing import GuiListingMixin
-from .protocols import GuiBrowserProtocol
 from .styling import GuiStylingMixin
 from .toolkit import messagebox, tk, ttk
-
-if TYPE_CHECKING:
-    # Protocol を実装していることをコンパイラに確認させる
-    _: GuiBrowserProtocol
 
 logger = logging.getLogger(__name__)
 
 # 終了時に中止した DL の後始末を待つ上限秒数とポーリング間隔
 _QUIT_WAIT_SECONDS = 5.0
 _QUIT_POLL_INTERVAL_MS = 100
+# 初回起動時にヘルプを開くまでの遅延 (ms)。メインウィンドウの描画を先に済ませる
+_FIRST_HELP_DELAY_MS = 600
+# 起動後に番組一覧の取得を始めるまでの遅延 (ms)
+_INITIAL_FETCH_DELAY_MS = 100
+# 番組一覧の取得結果を待つポーリング間隔 (ms)
+_PROGRAM_FETCH_POLL_INTERVAL_MS = 100
+# メインウィンドウの初期サイズ・デモモードでの位置・最小サイズ
+_ROOT_WINDOW_SIZE = "1360x840"
+_ROOT_WINDOW_DEMO_POSITION = "+0+0"
+_ROOT_WINDOW_MIN_SIZE = (1040, 680)
+# ヘルプダイアログの初期サイズと最小サイズ
+_HELP_DIALOG_SIZE = "980x680"
+_HELP_DIALOG_MIN_SIZE = (760, 520)
+# キーイベントの state のうち、1 文字ショートカットを無効にする修飾キーのビット
+# 0x4: Control, 0x8: Mod1/Alt, 0x100000: Command (macOS)
+_CONTROL_MASK = 0x4
+_MOD1_MASK = 0x8
+_MAC_COMMAND_MASK = 0x100000
+_SHORTCUT_BLOCKING_MODIFIERS = _CONTROL_MASK | _MOD1_MASK | _MAC_COMMAND_MASK
+# Shift のビット。「?」の入力判定に使う
+_SHIFT_MASK = 0x1
 
 
 class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
@@ -71,11 +87,11 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         seen_ver = int(self.theme_manager.settings.get("help_seen_version", 0))
         if seen_ver < HELP_CONTENT_VERSION:
             save_help_seen_version(HELP_CONTENT_VERSION)
-            self.root.after(600, self._show_help_dialog)
+            self.root.after(_FIRST_HELP_DELAY_MS, self._show_help_dialog)
 
         if programs is None:
             # 起動後に非同期取得を開始
-            self.root.after(100, lambda: self._start_fetch_programs(genre))
+            self.root.after(_INITIAL_FETCH_DELAY_MS, lambda: self._start_fetch_programs(genre))
 
     def _build_widgets(self) -> None:
         self.shell = AppShell(
@@ -121,7 +137,6 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         self.program_search_entry = shell.program_view.search_entry
         self.episode_tree = shell.episode_view.tree
         self.displayed_episode_map = shell.episode_view.episodes_by_item
-        self.episode_scroll = shell.episode_view.scrollbar
         self.episode_title_var = shell.episode_view.episode_title_var
         self.episode_search_entry = shell.episode_view.search_entry
         self.episode_saved_only_check = shell.episode_view.saved_only_check
@@ -292,10 +307,10 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         import os
 
         if os.environ.get("NHK_RADIO_DEMO_MODE"):
-            self.root.geometry("1360x840+0+0")
+            self.root.geometry(_ROOT_WINDOW_SIZE + _ROOT_WINDOW_DEMO_POSITION)
         else:
-            self.root.geometry("1360x840")
-        self.root.minsize(1040, 680)
+            self.root.geometry(_ROOT_WINDOW_SIZE)
+        self.root.minsize(*_ROOT_WINDOW_MIN_SIZE)
         self.root.protocol("WM_DELETE_WINDOW", self._cancel)
 
     def _initialize_ui_state(self, programs: list[Program]) -> None:
@@ -307,15 +322,12 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         self.saved_theme = self.current_theme
         self.saved_font_size = self.current_font_size
 
-        self.font_family = tm.mono_family
-        self.ui_font_family = tm.font_family
-
         self.status_var = tk.StringVar(value="番組を選択してください。")
         self.selected_cell_meta_var = tk.StringVar(value="")
         self.selected_cell_value_var = tk.StringVar(value="")
         self.program_list_summary_var = tk.StringVar(value=f"{len(programs)} 番組")
         self.program_search_var = tk.StringVar()
-        self.program_genre_filter_var = tk.StringVar(value="すべて")
+        self.program_genre_filter_var = tk.StringVar(value=ALL_GENRES_LABEL)
         self.selected_program_title_var = tk.StringVar(value="")
         self.selected_program_meta_var = tk.StringVar(value="")
         self.selected_program_stats_var = tk.StringVar(value="")
@@ -337,14 +349,6 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         self.program_search_var.trace_add("write", self._on_program_search_change)
         self.episode_search_var.trace_add("write", self._on_episode_filter_change)
         self.episode_saved_only_var.trace_add("write", self._on_episode_filter_change)
-
-    def _persist_ui_settings(self):
-        """UI設定を永続化する。ThemeManager を通じて保存。"""
-        self.theme_manager.save_settings(
-            theme=self.current_theme,
-            font_size=self.current_font_size,
-            search_history=self.program_search_history,
-        )
 
     def _persist_search_history(self):
         """検索履歴のみを永続化する (G8)。"""
@@ -397,7 +401,7 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         self.status_var.set("番組一覧を読み込み中...")
         self._set_loading(True)
         self.data_manager.start_fetch_programs(genre)
-        self.root.after(100, self._poll_fetch_programs)
+        self.root.after(_PROGRAM_FETCH_POLL_INTERVAL_MS, self._poll_fetch_programs)
 
     def _poll_fetch_programs(self):
         try:
@@ -405,7 +409,7 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
             self._finish_fetch_programs(*res)
         except queue.Empty:
             if self.loading:
-                self.root.after(100, self._poll_fetch_programs)
+                self.root.after(_PROGRAM_FETCH_POLL_INTERVAL_MS, self._poll_fetch_programs)
 
     def _finish_fetch_programs(self, programs: list[Program], error: str | None):
         self._set_loading(False)
@@ -434,8 +438,7 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
             ):
                 return
             self._discard_unsaved_settings()
-        has_running_download = any(row["state"] == "running" for row in self.active_download_rows.values())
-        if has_running_download:
+        if self.activity_view.has_running():
             # DL 中でも「すべて中止して終了」を選べるようにする (M4)
             if messagebox is None or not messagebox.askyesno(
                 "ダウンロード処理中です",
@@ -504,8 +507,8 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
 
         popup = tk.Toplevel(self.root)
         popup.title("使い方説明書 / ヘルプ")
-        popup.geometry("980x680")
-        popup.minsize(760, 520)
+        popup.geometry(_HELP_DIALOG_SIZE)
+        popup.minsize(*_HELP_DIALOG_MIN_SIZE)
         popup.transient(self.root)
         popup.configure(background=self._palette["surface"])
         popup.bind("<Escape>", self._handle_escape)
@@ -745,11 +748,11 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
             try:
                 if widget.winfo_toplevel() != self.root:
                     return None
-            except Exception:
-                pass
+            except Exception as e:
+                # 破棄済みのウィジェットなどで判定できなくても、ショートカットの処理は続ける
+                logger.debug(f"ショートカットの対象ウィンドウを判定できませんでした: {e}")
         # 修飾キー (Control, Alt/Option, Command など) が押されている場合は無視 (G10)
-        # 0x4: Control, 0x8: Mod1/Alt, 0x100000: Command (macOS)
-        if getattr(event, "state", 0) & (0x4 | 0x8 | 0x100000):
+        if getattr(event, "state", 0) & _SHORTCUT_BLOCKING_MODIFIERS:
             return None
         key = (event.keysym or "").lower()
         in_program_tree = widget is self.program_tree
@@ -764,7 +767,7 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
             return self._select_unsaved_episodes()
         if (in_program_tree or in_episode_tree) and key == "s":
             return self._sort_tree_by_selected_cell(widget)
-        if (in_program_tree or in_episode_tree) and key in {"question", "slash"} and bool(event.state & 0x1):
+        if (in_program_tree or in_episode_tree) and key in {"question", "slash"} and bool(event.state & _SHIFT_MASK):
             return self._show_help_dialog()
         return None
 
@@ -777,9 +780,3 @@ def browse_programs(
         return EpisodeGuiBrowser(programs, output_dir, audio_only=audio_only, genre=genre).run()
     except tk.TclError as e:
         raise RuntimeError(str(e)) from e
-
-
-
-# ──────────────────────────────────────────────────────
-# 対話型選択 UI
-# ──────────────────────────────────────────────────────

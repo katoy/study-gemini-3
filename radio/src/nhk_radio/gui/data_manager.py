@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 from ..core import fetch_program_list, refresh_episode_list
 from ..types import Episode, Program
+from .list_queries import program_key
 
 # エピソードキャッシュに保持する番組数の上限
 EPISODE_CACHE_MAX_PROGRAMS = 100
@@ -27,10 +28,11 @@ class DataManager:
         self.on_program_result = on_program_result
         self.on_episode_result = on_episode_result
 
-        self.episodes_cache: OrderedDict[tuple[str, str], tuple[float, list[Episode]]] = OrderedDict()
+        # キーは番組キー (list_queries.program_key)
+        self.episodes_cache: OrderedDict[str, tuple[float, list[Episode]]] = OrderedDict()
 
         self._fetching_programs = False
-        self._fetching_episodes: set[tuple[str, str]] = set()
+        self._fetching_episodes: set[str] = set()
 
     def start_fetch_programs(self, genre: str | None = None):
         """Fetches the full program list in the background."""
@@ -54,7 +56,7 @@ class DataManager:
 
     def start_fetch_episodes(self, program: Program):
         """Fetches episodes for a specific program in the background."""
-        key = (program.site_id, program.corner_id)
+        key = program_key(program)
         if key in self._fetching_episodes:
             return
 
@@ -76,7 +78,7 @@ class DataManager:
 
     def get_cached_episodes(self, program: Program, ttl_seconds: int) -> list[Episode] | None:
         """Returns cached episodes if available and not expired."""
-        key = (program.site_id, program.corner_id)
+        key = program_key(program)
         cached = self.episodes_cache.get(key)
         if cached is not None:
             cached_at, episodes = cached
@@ -92,7 +94,7 @@ class DataManager:
             program: 対象の番組。
             episodes: 取得したエピソード一覧。
         """
-        key = (program.site_id, program.corner_id)
+        key = program_key(program)
         self.episodes_cache[key] = (time.time(), episodes)
         self.episodes_cache.move_to_end(key)
         while len(self.episodes_cache) > EPISODE_CACHE_MAX_PROGRAMS:

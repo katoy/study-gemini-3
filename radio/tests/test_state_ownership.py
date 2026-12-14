@@ -57,8 +57,8 @@ def test_store_episodes_evicts_oldest_over_limit() -> None:
         dm.store_episodes(_program(index), [_episode(f"e{index}")])
 
     assert len(dm.episodes_cache) == EPISODE_CACHE_MAX_PROGRAMS
-    assert ("S0", "01") not in dm.episodes_cache
-    assert (f"S{EPISODE_CACHE_MAX_PROGRAMS}", "01") in dm.episodes_cache
+    assert "S0_01" not in dm.episodes_cache
+    assert f"S{EPISODE_CACHE_MAX_PROGRAMS}_01" in dm.episodes_cache
 
 
 def test_store_episodes_moves_updated_entry_to_end() -> None:
@@ -69,9 +69,9 @@ def test_store_episodes_moves_updated_entry_to_end() -> None:
     dm.store_episodes(_program(0), [_episode("new")])
     dm.store_episodes(_program(EPISODE_CACHE_MAX_PROGRAMS), [])
 
-    assert ("S0", "01") in dm.episodes_cache
-    assert ("S1", "01") not in dm.episodes_cache
-    assert dm.episodes_cache[("S0", "01")][1] == [_episode("new")]
+    assert "S0_01" in dm.episodes_cache
+    assert "S1_01" not in dm.episodes_cache
+    assert dm.episodes_cache["S0_01"][1] == [_episode("new")]
 
 
 def test_start_fetch_episodes_worker_does_not_write_cache() -> None:
@@ -145,8 +145,8 @@ class BrowserStateOwnershipTest(unittest.TestCase):
         self.browser._finish_fetch(self.programs[0], [_episode("e1")], "network", None)
 
         self.assertEqual(len(self.browser.episodes_cache), EPISODE_CACHE_MAX_PROGRAMS)
-        self.assertIn(("S1", "01"), self.browser.episodes_cache)
-        self.assertNotIn(("S100", "01"), self.browser.episodes_cache)
+        self.assertIn("S1_01", self.browser.episodes_cache)
+        self.assertNotIn("S100_01", self.browser.episodes_cache)
 
     def test_clear_cache_worker_does_not_touch_memory_state(self):
         """キャッシュ全削除のワーカーは、メモリ上の状態を書き換えない。"""
@@ -160,7 +160,7 @@ class BrowserStateOwnershipTest(unittest.TestCase):
             self.browser._clear_cache()
 
         # UI スレッドへの引き渡し (root.after) の前は、キャッシュも番組リストもそのまま
-        self.assertIn(("S1", "01"), self.browser.episodes_cache)
+        self.assertIn("S1_01", self.browser.episodes_cache)
         self.assertEqual(self.browser.programs, self.programs)
         after_mock.assert_called_once()
 

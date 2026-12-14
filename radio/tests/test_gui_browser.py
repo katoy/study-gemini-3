@@ -41,8 +41,6 @@ class TestGuiComprehensive(unittest.TestCase):
                 "row_odd": "gray", "dl_even": "blue", "dl_odd": "lightblue",
                 "accent": "orange", "accent_soft": "lightorange", "border": "gray"
             }
-            tm_instance.font_family = "sans-serif"
-            tm_instance.mono_family = "monospace"
             tm_instance.font_profile = {"ui_base": ("sans-serif", 12), "rowheight": 30}
 
             browser = EpisodeGuiBrowser(self.programs, self.output_dir)

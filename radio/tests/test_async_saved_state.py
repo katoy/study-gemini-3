@@ -82,8 +82,7 @@ class AsyncSavedStateTest(unittest.TestCase):
         ):
             self.browser.episode_saved_only_var.set(True)
             self.browser._apply_episode_filter()
-            self.browser.episode_sort_state = ("saved", False)
-            self.browser._rerender_displayed_episodes()
+            self.browser._toggle_episode_sort("saved")
             self.browser._refresh_saved_only_button_state()
             self.browser._update_program_overview(PROGRAM_A, EPISODES, "キャッシュ表示")
 
@@ -126,7 +125,7 @@ class AsyncSavedStateTest(unittest.TestCase):
         """ダウンロード完了や削除の後の更新は、バックグラウンドで判定し直す。"""
         self._show_with_saved(PROGRAM_A, set())
         with patch("nhk_radio.gui.listing.episodes.get_downloaded_episode_keys", return_value={"e2"}):
-            self.browser._refresh_downloaded_column(PROGRAM_A)
+            self.browser._refresh_downloaded_column()
             self._wait_saved_keys()
 
         self.assertEqual(self.browser.displayed_saved_keys, {"e2"})
@@ -136,7 +135,7 @@ class AsyncSavedStateTest(unittest.TestCase):
         """一覧を表示していなければ、判定を始めない。"""
         self.browser.displayed_program = None
         generation = self.browser.saved_keys_generation
-        self.browser._refresh_downloaded_column(PROGRAM_A)
+        self.browser._refresh_downloaded_column()
         self.browser._start_saved_keys_refresh()
 
         self.assertEqual(self.browser.saved_keys_generation, generation)

@@ -6,30 +6,34 @@ import queue
 import tkinter as tk
 from tkinter import ttk
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 
 from ...constants import CACHE_TTL_INFINITE
 from ...downloads import episode_key as _episode_key
 from ...downloads import get_downloaded_episode_keys
-from ...text import _sortable_day_value, _sortable_duration_value, _sortable_timestamp_value
 from ...types import Episode, Program
 from ..accessibility import set_accessible_description
 from ..episode_view import SAVED_CELL_TEXT
-
-if TYPE_CHECKING:
-    from ..protocols import GuiBrowserProtocol
+from ..list_queries import filter_episodes, sort_episodes, toggle_sort_state
+from ..protocols import MixinBase
 
 logger = logging.getLogger(__name__)
 
+# 保存状態の判定結果を待つポーリング間隔 (ms)
+SAVED_KEYS_POLL_INTERVAL_MS = 50
+# 「保存済みのみ」の切り替え可否を更新するまでの遅延 (ms)。描画が続くときにまとめて 1 回にする
+SAVED_BUTTON_REFRESH_DELAY_MS = 200
+# エピソード検索の入力が止まってから絞り込むまでの遅延 (ms)
+EPISODE_FILTER_DEBOUNCE_MS = 150
+# ツールチップをマウスポインタから右下にずらす量 (px)
+TOOLTIP_OFFSET_X = 14
+TOOLTIP_OFFSET_Y = 18
 
-class GuiEpisodeMixin:
+
+class GuiEpisodeMixin(MixinBase):
     """Logic for episode listing, filtering, and selection."""
 
-    if TYPE_CHECKING:
-        self: GuiBrowserProtocol
-
     def _render_episode_rows(self, program: Program, episodes: list[Episode], clear_selection: bool = True):
-        preserved_keys = ()
+        preserved_keys: tuple[str, ...] = ()
         if not clear_selection:
             preserved_keys = self._selected_episode_keys() or self.selected_episode_keys
         rendered = self._sorted_episodes(episodes)
@@ -69,7 +73,7 @@ class GuiEpisodeMixin:
             target=self._saved_keys_worker, args=(program, episodes, generation), daemon=True
         ).start()
         if self.saved_keys_poll_id is None:
-            self.saved_keys_poll_id = self.root.after(50, self._poll_saved_keys)
+            self.saved_keys_poll_id = self.root.after(SAVED_KEYS_POLL_INTERVAL_MS, self._poll_saved_keys)
 
     def _saved_keys_worker(self, program: Program, episodes: list[Episode], generation: int) -> None:
         """バックグラウンドで保存状態を判定し、結果をキューに入れる。"""
@@ -97,7 +101,7 @@ class GuiEpisodeMixin:
             if keys is not None and self._program_key(program) == self._program_key(self.displayed_program):
                 self._apply_saved_keys(program, keys)
         if not latest_received:
-            self.saved_keys_poll_id = self.root.after(50, self._poll_saved_keys)
+            self.saved_keys_poll_id = self.root.after(SAVED_KEYS_POLL_INTERVAL_MS, self._poll_saved_keys)
 
     def _apply_saved_keys(self, program: Program, keys: set[str]) -> None:
         """判定した保存状態をキャッシュに入れ、保存列・ボタン・概要・一覧に反映する。"""
@@ -112,20 +116,11 @@ class GuiEpisodeMixin:
         if was_saved_only or self.episode_saved_only_var.get() or self.episode_sort_state[0] == "saved":
             self._render_episode_rows(program, self.displayed_episodes, clear_selection=False)
 
-    def _rerender_displayed_episodes(self):
-        if self.displayed_program is None:
-            return
-        self._render_episode_rows(self.displayed_program, self.displayed_episodes, clear_selection=True)
-
-    def _refresh_downloaded_column(self, program: Program):
+    def _refresh_downloaded_column(self) -> None:
         """ダウンロード完了や削除の後に、保存状態をバックグラウンドで判定し直す (G13)。"""
         if self.displayed_program is None:
             return
         self._start_saved_keys_refresh()
-
-    def _downloaded_cell_text(self, downloaded: bool) -> str:
-        # 記号だけでは読み上げで意味が伝わらないため、文字で示す (アクセシビリティレビュー C3)
-        return SAVED_CELL_TEXT if downloaded else ""
 
     def _is_saved_item(self, item_id: str) -> bool:
         values = self.episode_tree.item(item_id, "values")
@@ -135,7 +130,7 @@ class GuiEpisodeMixin:
         if self.saved_button_refresh_pending:
             return
         self.saved_button_refresh_pending = True
-        self.root.after(200, self._refresh_saved_only_button_state)
+        self.root.after(SAVED_BUTTON_REFRESH_DELAY_MS, self._refresh_saved_only_button_state)
 
     def _refresh_saved_only_button_state(self):
         self.saved_button_refresh_pending = False
@@ -156,7 +151,7 @@ class GuiEpisodeMixin:
         if getattr(self, "_episode_search_timer", None):
             with contextlib.suppress(tk.TclError, ValueError):
                 self.root.after_cancel(self._episode_search_timer)
-        self._episode_search_timer = self.root.after(150, self._apply_episode_filter)
+        self._episode_search_timer = self.root.after(EPISODE_FILTER_DEBOUNCE_MS, self._apply_episode_filter)
 
     def _apply_episode_filter(self):
         if self.displayed_program:
@@ -173,16 +168,6 @@ class GuiEpisodeMixin:
         if hasattr(self, "episode_search_entry"):
             self.episode_search_entry.focus_set()
         return "break"
-
-    def _clear_episode_filter(self, _event=None):
-        return self._clear_episode_search(_event)
-
-    def _episode_search_target(self, episode: Episode) -> str:
-        """タイトル・放送日・放送時刻・長さを含む検索対象文字列を返す。"""
-        return self._normalized_search_text(
-            f"{episode.title} {episode.display_title} {episode.display_date} "
-            f"{episode.date} {episode.broadcast_time} {episode.duration_str}"
-        )
 
     def _select_unsaved_episodes(self, _event=None):
         """表示中のエピソードのうち未保存の回だけをすべて選択する。"""
@@ -209,58 +194,27 @@ class GuiEpisodeMixin:
         return "break"
 
     def _sorted_episodes(self, episodes: list[Episode]) -> list[Episode]:
-        # フィルタリング
-        needle = self._normalized_search_text(self.episode_search_var.get())
-        saved_only = self.episode_saved_only_var.get()
+        """検索語と「保存済みのみ」で絞り込み、選んだ列で並べ替える。
 
-        # 保存状態はメモリ上のキャッシュを使う。入力のたびにファイル I/O をしない (G13)
-        downloaded_keys = self.displayed_saved_keys
-
-        filtered = episodes
-        if needle:
-            filtered = [e for e in filtered if needle in self._episode_search_target(e)]
-        if saved_only and self.displayed_program:
-            filtered = [e for e in filtered if _episode_key(e) in downloaded_keys]
-
-        # ソート
-        col, reverse = self.episode_sort_state
-        if col == "saved":
-            # 保存済みを優先
-            def key_func(episode: Episode) -> bool:
-                return _episode_key(episode) in downloaded_keys
-        elif col == "date":
-            def key_func(episode: Episode):
-                day_key = _sortable_day_value(episode.display_date or episode.date)
-                if day_key[0] == 0:
-                    ts_key = _sortable_timestamp_value(episode.date)
-                    return (ts_key[0], ts_key[1], episode.broadcast_time or "")
-                return (day_key[0], float(day_key[1]), episode.broadcast_time or "")
-        elif col == "duration":
-            def key_func(episode: Episode):
-                return _sortable_duration_value(episode.duration_str)
-        elif col == "title":
-            def key_func(episode: Episode) -> str:
-                return episode.display_title or episode.title
-        else:
-            return filtered
-
-        return sorted(filtered, key=key_func, reverse=reverse)
+        保存状態はメモリ上のキャッシュを使う。入力のたびにファイル I/O をしない (G13)。
+        """
+        saved_keys = self.displayed_saved_keys
+        filtered = filter_episodes(
+            episodes,
+            search_text=self.episode_search_var.get(),
+            saved_only=self.episode_saved_only_var.get() and self.displayed_program is not None,
+            saved_keys=saved_keys,
+        )
+        return sort_episodes(filtered, self.episode_sort_state, saved_keys)
 
     def _toggle_episode_sort(self, col: str):
-        current_col, current_reverse = self.episode_sort_state
-        if current_col == col:
-            self.episode_sort_state = (col, not current_reverse)
-        else:
-            self.episode_sort_state = (col, False)
+        self.episode_sort_state = toggle_sort_state(self.episode_sort_state, col)
         self._update_episode_tree_headings()
         if self.displayed_program:
             self._render_episode_rows(self.displayed_program, self.displayed_episodes, clear_selection=False)
 
     def _update_episode_tree_headings(self):
         self.episode_view.update_headings(self.episode_sort_state)
-
-    def _update_episode_filter_summary(self, count: int, total: int):
-        self.episode_view.update_filter_summary(count, total)
 
     def _update_episode_selection_summary(self):
         self.episode_view.update_selection_summary()
@@ -390,8 +344,8 @@ class GuiEpisodeMixin:
     def _move_tooltip(self, event):
         if not hasattr(self, "tooltip_window") or self.tooltip_window is None or not self.tooltip_window.winfo_exists():
             return
-        x = event.x_root + 14
-        y = event.y_root + 18
+        x = event.x_root + TOOLTIP_OFFSET_X
+        y = event.y_root + TOOLTIP_OFFSET_Y
         self.tooltip_window.geometry(f"+{x}+{y}")
 
     def _hide_tooltip(self):

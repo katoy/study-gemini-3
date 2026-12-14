@@ -4,32 +4,26 @@ import logging
 import tkinter as tk
 import webbrowser  # noqa: F401
 from contextlib import suppress
-from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 from ...config import SEARCH_HISTORY_LIMIT
-from ...constants import GENRE_LABELS, NHK_GENRES
-from ...text import (
-    _program_genre_labels,
-    _program_genre_text,
-    _sortable_day_value,
-)
+from ...text import _program_genre_text
 from ...types import Program
-
-if TYPE_CHECKING:
-    from ..protocols import GuiBrowserProtocol
+from ..list_queries import (
+    filter_programs,
+    genre_filter_values,
+    normalized_search_text,
+    program_key,
+    sort_programs,
+    toggle_sort_state,
+)
+from ..protocols import MixinBase
 
 logger = logging.getLogger(__name__)
 
-FAVORITE_GENRE_LABEL = "★ お気に入り"
 
-
-class GuiProgramsMixin:
+class GuiProgramsMixin(MixinBase):
     """Logic for program listing, filtering, and selection."""
-
-    if TYPE_CHECKING:
-        # 型チェック時に self の型をアノテート
-        self: "GuiBrowserProtocol"
 
     def _is_favorite_program(self, program: Program | None) -> bool:
         """指定番組がお気に入り登録されているか返す。"""
@@ -89,20 +83,12 @@ class GuiProgramsMixin:
             self.program_view.set_genres(self._program_genre_filter_values())
 
     def _apply_program_filters(self):
-        needle = self._normalized_search_text(self.program_search_var.get())
-        genre_filter = self.program_genre_filter_var.get()
-        filtered = list(self.programs)
-        if genre_filter == FAVORITE_GENRE_LABEL:
-            filtered = [program for program in filtered if self._is_favorite_program(program)]
-        elif genre_filter and genre_filter != "すべて":
-            filtered = [
-                program
-                for program in filtered
-                if genre_filter in _program_genre_labels(program)
-            ]
-        if needle:
-            filtered = [program for program in filtered if needle in self._program_search_target(program)]
-        self.filtered_programs = filtered
+        self.filtered_programs = filter_programs(
+            self.programs,
+            search_text=self.program_search_var.get(),
+            genre_label=self.program_genre_filter_var.get(),
+            favorite_keys=getattr(self, "favorite_programs", ()),
+        )
         self._update_program_search_history_values()
         self._update_program_genre_filter_values()
         self._populate_programs()
@@ -128,28 +114,10 @@ class GuiProgramsMixin:
             _on_rendered,
             is_favorite=self._is_favorite_program,
         )
-        self._populate_generation = self.program_view.generation
         self._refresh_favorite_button_label()
 
     def _program_genre_filter_values(self) -> list[str]:
-        seen_labels = list(
-            dict.fromkeys(
-                label
-                for program in self.programs
-                for label in _program_genre_labels(program)
-                if label != "未分類"
-            )
-        )
-        ordered = [GENRE_LABELS[g] for g in NHK_GENRES if GENRE_LABELS[g] in seen_labels]
-        remaining = [label for label in seen_labels if label not in ordered]
-        return ["すべて", FAVORITE_GENRE_LABEL, *ordered, *remaining, "未分類"]
-
-    def _program_search_target(self, program: Program) -> str:
-        text = (
-            f"{program.title} {program.display_title} {program.corner_name or ''} "
-            f"{' '.join(_program_genre_labels(program))}"
-        )
-        return self._normalized_search_text(text)
+        return genre_filter_values(self.programs)
 
     def _update_program_search_history_values(self):
         if hasattr(self, "program_view"):
@@ -161,13 +129,13 @@ class GuiProgramsMixin:
             return
 
         history = list(self.program_search_history)
-        normalized_term = self._normalized_search_text(term)
+        normalized_term = normalized_search_text(term)
 
         # 重複除去 (大文字小文字無視)
         new_history = [term]
         seen = {normalized_term}
         for item in history:
-            normalized = self._normalized_search_text(item)
+            normalized = normalized_search_text(item)
             if normalized not in seen:
                 new_history.append(item)
                 seen.add(normalized)
@@ -177,9 +145,7 @@ class GuiProgramsMixin:
         self._persist_search_history()
 
     def _program_key(self, program: Program | None) -> str | None:
-        if program is None:
-            return None
-        return f"{program.site_id}_{program.corner_id}"
+        return None if program is None else program_key(program)
 
     def _selected_program(self) -> Program | None:
         selection = self.program_tree.selection()
@@ -275,10 +241,7 @@ class GuiProgramsMixin:
                 self.program_tree.selection_set(children[0])
 
     def _commit_program_search(self, _event=None):
-        self._remember_program_search(self.program_search_var.get())
-        self._apply_program_filters()
-
-    def _on_program_search_history_selected(self, _event=None):
+        """Enter や履歴の選択で、検索語を履歴に残して絞り込む。"""
         self._remember_program_search(self.program_search_var.get())
         self._apply_program_filters()
 
@@ -292,25 +255,10 @@ class GuiProgramsMixin:
             self._remember_program_search(val)
 
     def _sorted_programs(self, programs: list[Program]) -> list[Program]:
-        col, reverse = self.program_sort_state
-        if col == "no":
-            return sorted(programs, key=lambda p: self.program_order_map.get(self._program_key(p), 0), reverse=reverse)
-        if col == "date":
-            return sorted(
-                programs,
-                key=lambda p: (_sortable_day_value(p.display_date or p.onair_date or ""), p.display_date or ""),
-                reverse=reverse,
-            )
-        if col == "title":
-            return sorted(programs, key=lambda p: p.display_title or p.title, reverse=reverse)
-        return programs
+        return sort_programs(programs, self.program_sort_state, self.program_order_map)
 
     def _toggle_program_sort(self, col: str):
-        current_col, current_reverse = self.program_sort_state
-        if current_col == col:
-            self.program_sort_state = (col, not current_reverse)
-        else:
-            self.program_sort_state = (col, False)
+        self.program_sort_state = toggle_sort_state(self.program_sort_state, col)
         self._update_program_tree_headings()
         self._populate_programs()
 
