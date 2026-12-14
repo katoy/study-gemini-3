@@ -9,6 +9,13 @@ from nhk_radio.gui.browser import EpisodeGuiBrowser
 from nhk_radio.types import Episode, Program
 
 
+def _make_output_dir(test: unittest.TestCase) -> Path:
+    """テストごとの出力先フォルダを作り、テスト終了時に消す。"""
+    tmp = tempfile.TemporaryDirectory()
+    test.addCleanup(tmp.cleanup)
+    return Path(tmp.name)
+
+
 class GuiSmokeTest(unittest.TestCase):
     def setUp(self):
         # 1) 本物の root window を作る (表示はしない)
@@ -19,11 +26,10 @@ class GuiSmokeTest(unittest.TestCase):
             # ディスプレイがない環境(CI等)ではモックで代用
             self.root = MagicMock(spec=tk.Tk)
 
-        # 2) 依存マネージャーをモック
+        # 2) 出力先は一時フォルダにし、起動時の後片付けスレッドは止める
+        self.output_dir = _make_output_dir(self)
         self.patchers = [
-            patch("nhk_radio.gui.data_manager.DataManager"),
-            patch("nhk_radio.gui.theme_manager.ThemeManager"),
-            patch("nhk_radio.gui.download_manager.DownloadManager"),
+            patch("nhk_radio.gui.browser.EpisodeGuiBrowser._start_residual_backup_cleanup"),
             patch("nhk_radio.gui.toolkit.ttk.Style"),
             patch("nhk_radio.gui.toolkit.ttk.Scrollbar"),
             patch("nhk_radio.gui.toolkit.tk.Canvas"),
@@ -49,7 +55,7 @@ class GuiSmokeTest(unittest.TestCase):
         """GUIがエラーなく初期化され、必要な変数が保持されていることを確認。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
             try:
-                browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+                browser = EpisodeGuiBrowser(self.programs, self.output_dir)
             except Exception as e:
                 self.fail(f"EpisodeGuiBrowser initialization raised {type(e).__name__} unexpectedly: {e}")
 
@@ -61,7 +67,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_genre_filter_logic_smoke(self):
         """ジャンル絞り込みの連動が正しく動作することを確認。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         # ジャンル一覧が生成されているか (ダミーデータの music=音楽, language=語学 に対応)
         genres = browser._program_genre_filter_values()
@@ -95,7 +101,7 @@ class GuiSmokeTest(unittest.TestCase):
         ]
 
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(programs, self.output_dir)
 
         genres = browser._program_genre_filter_values()
         self.assertIn("新番組", genres)
@@ -110,7 +116,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_genre_combobox_update_on_populate(self):
         """_populate_programs がコンボボックスの値をリフレッシュすることを検証。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         # 初期状態の確認 (すべて, 音楽, 語学 が含まれているはず)
         values = browser.program_genre_filter_combo.cget("values")
@@ -131,7 +137,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_genre_combobox_not_reconfigured_when_values_unchanged(self):
         """同じ候補を再設定しないことで、マウス選択中の状態を崩さない。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         with patch.object(browser.program_genre_filter_combo, "configure") as mock_configure:
             browser._update_program_genre_filter_values()
@@ -140,7 +146,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_populate_programs_preserves_last_selected_program(self):
         """一時的に tree selection が空でも、最後に選んだ番組へ戻る。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         second_id = browser.program_tree.get_children()[1]
         browser._select_program_item(second_id)
@@ -153,7 +159,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_render_episode_rows_preserves_selected_episode(self):
         """エピソード一覧の再描画後も選択中エピソードを維持する。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         episodes = [
             Episode(id="ep1", title="E1", display_title="E1", date="20240415", display_date="2024-04-15", broadcast_time="", duration_str="", url=""),
@@ -173,22 +179,24 @@ class GuiSmokeTest(unittest.TestCase):
     def test_refresh_saved_only_state_does_not_reset_false_var(self):
         """保存済みなしの更新で不要な set(False) をしない。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         browser.episode_saved_only_var.set(False)
         browser.displayed_program = self.programs[0]
         browser.displayed_episodes = []
 
-        with patch("nhk_radio.downloads.get_downloaded_episode_keys", return_value={}), \
+        # 保存状態はメモリ上のキャッシュだけで判断し、保存履歴は読み直さない (G13)
+        with patch("nhk_radio.gui.listing.episodes.get_downloaded_episode_keys") as keys_mock, \
              patch.object(browser.episode_saved_only_var, "set") as mock_set:
             browser._refresh_saved_only_button_state()
 
         mock_set.assert_not_called()
+        keys_mock.assert_not_called()
 
     def test_search_history_persistence_smoke(self):
         """検索履歴の保存（_persist_search_history）が呼ばれることを確認。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         # 検索履歴を確定したときに永続化が呼ばれるか
         with patch.object(browser, "_persist_search_history") as mock_persist:
@@ -199,7 +207,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_persist_ui_settings_call_smoke(self):
         """_persist_ui_settings が ThemeManager.save_settings を正しく呼び出すことを確認。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         # theme_manager.save_settings を直接 Mock に差し替え
         browser.theme_manager.save_settings = MagicMock()
@@ -215,7 +223,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_tree_click_callback_smoke(self):
         """Treeview のクリック時に TypeError が発生しないことを確認 (再発防止)。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         # 擬似的なクリックイベント
         event = MagicMock()
@@ -254,7 +262,7 @@ class GuiSmokeTest(unittest.TestCase):
 
 
                     # 1. 初期化 (デフォルト)
-                    browser1 = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+                    browser1 = EpisodeGuiBrowser(self.programs, self.output_dir)
                     self.assertEqual(browser1.current_theme, "light")
 
                     # 2. 設定変更と保存
@@ -263,7 +271,7 @@ class GuiSmokeTest(unittest.TestCase):
                     browser1._persist_ui_settings()
 
                     # 3. 再起動 (再初期化)
-                    browser2 = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+                    browser2 = EpisodeGuiBrowser(self.programs, self.output_dir)
 
                     # 設定が引き継がれているか
                     self.assertEqual(browser2.current_theme, "dark")
@@ -276,7 +284,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_start_fetch_programs_can_run_multiple_times(self):
         """番組一覧再取得を繰り返してもキューが無効化されない。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         browser.root.after = MagicMock()
         browser.data_manager.start_fetch_programs = MagicMock()
@@ -300,7 +308,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_populate_programs_chunk_cancels_stale(self):
         """チャンク挿入中に _populate_programs() が再度呼ばれると、古いチャンクは放棄される。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
 
         large_programs = self.programs + [
             Program(
@@ -355,7 +363,7 @@ class GuiSmokeTest(unittest.TestCase):
 
                 # 初回起動: help dialog が schedule される
                 try:
-                    _browser1 = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+                    _browser1 = EpisodeGuiBrowser(self.programs, self.output_dir)
                     # after(600, _show_help_dialog) が呼ばれたことを確認
                     self.assertTrue(self.root.after.called)
                 finally:
@@ -366,7 +374,7 @@ class GuiSmokeTest(unittest.TestCase):
 
                 # 2 回目起動: help_seen_version が設定済みなので after が呼ばれない
                 try:
-                    _browser2 = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+                    _browser2 = EpisodeGuiBrowser(self.programs, self.output_dir)
                     # help dialog schedule に関連する after 呼び出しを検索
                     help_scheduled = any(
                         call[0][1].__name__ == "_show_help_dialog" if callable(call[0][1])
@@ -380,7 +388,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_program_filter_values_list_structure(self):
         """ジャンル絞り込み値がリスト構造を持つ。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         values = browser._program_genre_filter_values()
         self.assertIsInstance(values, (list, tuple))
         self.assertGreaterEqual(len(values), 2)  # 最低「すべて」+1ジャンル
@@ -390,7 +398,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_apply_program_filters_preserves_programs_list(self):
         """フィルタ適用後もプログラムリストが存在。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         browser._apply_program_filters()
         # デフォルト（フィルタなし）で全プログラムが返される
         self.assertEqual(browser.filtered_programs, browser.programs)
@@ -398,7 +406,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_apply_program_filters_genre_all_returns_all(self):
         """ジャンル「すべて」で全プログラムが返される。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         browser.program_genre_filter_var.set("すべて")
         browser.program_search_var.set("")
         browser._apply_program_filters()
@@ -407,7 +415,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_show_episodes_with_loading_status(self):
         """エピソード表示時にステータスが「読み込み中」になる。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         episodes = [
             Episode(id="e1", title="E1", display_title="E1", date="20240415",
                    display_date="2024-04-15", broadcast_time="", duration_str="", url=""),
@@ -418,7 +426,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_program_order_map_initialized(self):
         """プログラム順序マップが初期化される。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         # 初期化後は全番組と同件数のエントリを持つ
         self.assertIsInstance(browser.program_order_map, dict)
         self.assertEqual(len(browser.program_order_map), len(self.programs))
@@ -426,7 +434,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_filtered_programs_initialized(self):
         """フィルタ済みプログラムリストが初期化される。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         # 初期化直後は全番組と同件数のはず
         self.assertIsInstance(browser.filtered_programs, list)
         self.assertEqual(len(browser.filtered_programs), len(self.programs))
@@ -434,7 +442,7 @@ class GuiSmokeTest(unittest.TestCase):
     def test_program_search_history_initialized(self):
         """プログラム検索履歴が初期化される。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         # リスト型で、文字列要素を持つことを確認
         self.assertIsInstance(browser.program_search_history, list)
         if browser.program_search_history:  # 要素がある場合は文字列確認
@@ -444,61 +452,61 @@ class GuiSmokeTest(unittest.TestCase):
     def test_episode_search_var_exists(self):
         """エピソード検索変数が存在。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNotNone(browser.episode_search_var)
 
     def test_program_search_var_exists(self):
         """プログラム検索変数が存在。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNotNone(browser.program_search_var)
 
     def test_program_genre_filter_var_exists(self):
         """ジャンル絞り込み変数が存在。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNotNone(browser.program_genre_filter_var)
 
     def test_episode_saved_only_var_exists(self):
         """保存済みのみ変数が存在。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNotNone(browser.episode_saved_only_var)
 
     def test_status_var_initialized(self):
         """ステータス変数が初期化される。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNotNone(browser.status_var.get())
 
     def test_program_fetch_queue_exists(self):
         """プログラム取得キューが存在。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNotNone(browser.program_fetch_queue)
 
     def test_loading_flag_initialized_false(self):
         """ローディングフラグが初期値 False。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertFalse(browser.loading)
 
     def test_current_theme_initialized(self):
         """現在のテーマが初期化される。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNotNone(browser.current_theme)
 
     def test_displayed_program_initialized(self):
         """表示中プログラムが初期化される。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNone(browser.displayed_program)
 
     def test_displayed_episodes_initialized(self):
         """表示中エピソードリストが初期化される。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            browser = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            browser = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertEqual(browser.displayed_episodes, [])
 
 if __name__ == "__main__":
@@ -514,10 +522,9 @@ class GuiExtendedTest(unittest.TestCase):
         except tk.TclError:
             self.root = MagicMock(spec=tk.Tk)
 
+        self.output_dir = _make_output_dir(self)
         self.patchers = [
-            patch("nhk_radio.gui.data_manager.DataManager"),
-            patch("nhk_radio.gui.theme_manager.ThemeManager"),
-            patch("nhk_radio.gui.download_manager.DownloadManager"),
+            patch("nhk_radio.gui.browser.EpisodeGuiBrowser._start_residual_backup_cleanup"),
             patch("nhk_radio.gui.toolkit.ttk.Style"),
             patch("nhk_radio.gui.toolkit.ttk.Scrollbar"),
             patch("nhk_radio.gui.toolkit.tk.Canvas"),
@@ -543,35 +550,35 @@ class GuiExtendedTest(unittest.TestCase):
     # Filtering tests (30+)
     def test_filter_by_genre_music(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_genre_filter_var.set("音楽")
         b._apply_program_filters()
         self.assertGreaterEqual(len(b.filtered_programs), 1)
 
     def test_filter_by_genre_language(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_genre_filter_var.set("語学")
         b._apply_program_filters()
         self.assertGreater(len(b.filtered_programs), 0)
 
     def test_filter_by_search_a(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_search_var.set("A")
         b._apply_program_filters()
         self.assertEqual(len(b.filtered_programs), 1)
 
     def test_filter_by_search_b(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_search_var.set("B")
         b._apply_program_filters()
         self.assertEqual(len(b.filtered_programs), 1)
 
     def test_filter_combined_search_and_genre(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_search_var.set("A")
         b.program_genre_filter_var.set("音楽")
         b._apply_program_filters()
@@ -581,7 +588,7 @@ class GuiExtendedTest(unittest.TestCase):
 
     def test_filter_with_empty_search(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_search_var.set("")
         b.program_genre_filter_var.set("すべて")
         b._apply_program_filters()
@@ -590,7 +597,7 @@ class GuiExtendedTest(unittest.TestCase):
     # Sorting tests (20+)
     def test_sort_programs_by_order(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_sort_column = "order"
         b.program_sort_reverse = False
         sorted_p = b._sorted_programs(self.programs)
@@ -598,7 +605,7 @@ class GuiExtendedTest(unittest.TestCase):
 
     def test_sort_programs_by_date(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_sort_column = "date"
         b.program_sort_reverse = False
         sorted_p = b._sorted_programs(self.programs)
@@ -606,7 +613,7 @@ class GuiExtendedTest(unittest.TestCase):
 
     def test_sort_programs_by_title(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_sort_column = "title"
         b.program_sort_reverse = False
         sorted_p = b._sorted_programs(self.programs)
@@ -614,7 +621,7 @@ class GuiExtendedTest(unittest.TestCase):
 
     def test_sort_episodes_empty_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.episode_sort_column = "date"
         b.episode_sort_reverse = False
         sorted_e = b._sorted_episodes([])
@@ -623,38 +630,38 @@ class GuiExtendedTest(unittest.TestCase):
     # Genre filter values tests (10+)
     def test_genre_values_contains_all(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertIn("すべて", vals)
 
     def test_genre_values_contains_music(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertIn("音楽", vals)
 
     def test_genre_values_is_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertIsInstance(vals, (list, tuple))
 
     def test_genre_values_unique(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertEqual(len(vals), len(set(vals)))
 
     # Program key tests (10+)
     def test_program_key_format(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         key = b._program_key(self.programs[0])
         self.assertEqual(key, "S1_01")
 
     def test_program_key_all_programs(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         for p in self.programs:
             key = b._program_key(p)
             self.assertIsNotNone(key)
@@ -662,20 +669,20 @@ class GuiExtendedTest(unittest.TestCase):
     # Normalization tests (10+)
     def test_normalize_whitespace(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         norm = b._normalized_search_text("  test  ")
         self.assertEqual(norm.strip(), "test")
 
     def test_search_target_has_genre(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         target = b._program_search_target(self.programs[0])
         self.assertTrue(len(target) > 0)
 
     # Show episodes tests (10+)
     def test_show_episodes_sets_program(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         eps = [Episode(id="e1", title="E", display_title="E", date="20240415",
                       display_date="2024-04-15", broadcast_time="", duration_str="", url="")]
         b._show_episodes(self.programs[0], eps, "loaded")
@@ -683,7 +690,7 @@ class GuiExtendedTest(unittest.TestCase):
 
     def test_show_episodes_sets_episodes(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         eps = [Episode(id="e1", title="E", display_title="E", date="20240415",
                       display_date="2024-04-15", broadcast_time="", duration_str="", url="")]
         b._show_episodes(self.programs[0], eps, "loaded")
@@ -691,7 +698,7 @@ class GuiExtendedTest(unittest.TestCase):
 
     def test_show_episodes_empty_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b._show_episodes(self.programs[0], [], "loaded")
         self.assertEqual(b.displayed_episodes, [])
 
@@ -709,10 +716,9 @@ class GuiFinalTest(unittest.TestCase):
         except tk.TclError:
             self.root = MagicMock(spec=tk.Tk)
 
+        self.output_dir = _make_output_dir(self)
         self.patchers = [
-            patch("nhk_radio.gui.data_manager.DataManager"),
-            patch("nhk_radio.gui.theme_manager.ThemeManager"),
-            patch("nhk_radio.gui.download_manager.DownloadManager"),
+            patch("nhk_radio.gui.browser.EpisodeGuiBrowser._start_residual_backup_cleanup"),
             patch("nhk_radio.gui.toolkit.ttk.Style"),
             patch("nhk_radio.gui.toolkit.ttk.Scrollbar"),
             patch("nhk_radio.gui.toolkit.tk.Canvas"),
@@ -736,14 +742,14 @@ class GuiFinalTest(unittest.TestCase):
     # Additional filtering/sorting tests (50+)
     def test_filter_all_programs(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_genre_filter_var.set("すべて")
         b._apply_program_filters()
         self.assertEqual(len(b.filtered_programs), 2)
 
     def test_filter_empty_result_genre(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_genre_filter_var.set("音楽")
         b.program_search_var.set("NotExist")
         b._apply_program_filters()
@@ -751,14 +757,14 @@ class GuiFinalTest(unittest.TestCase):
 
     def test_sort_none_column(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_sort_column = None
         sorted_p = b._sorted_programs(self.programs)
         self.assertEqual(len(sorted_p), 2)
 
     def test_episode_sort_none_column(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.episode_sort_column = None
         eps = [Episode(id="e1", title="E", display_title="E", date="20240415",
                       display_date="2024-04-15", broadcast_time="", duration_str="", url="")]
@@ -767,13 +773,13 @@ class GuiFinalTest(unittest.TestCase):
 
     def test_program_genre_filter_values_multiple(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertGreaterEqual(len(vals), 2)
 
     def test_apply_filters_updates_filtered_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         initial = len(b.filtered_programs)
         b.program_search_var.set("A")
         b._apply_program_filters()
@@ -781,14 +787,14 @@ class GuiFinalTest(unittest.TestCase):
 
     def test_program_search_with_space(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_search_var.set("  A  ")
         b._apply_program_filters()
         self.assertGreater(len(b.filtered_programs), 0)
 
     def test_show_episodes_with_different_source(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         eps = [Episode(id="e1", title="E", display_title="E", date="20240415",
                       display_date="2024-04-15", broadcast_time="", duration_str="", url="")]
         b._show_episodes(self.programs[0], eps, "cached")
@@ -796,51 +802,51 @@ class GuiFinalTest(unittest.TestCase):
 
     def test_show_episodes_with_error_source(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         eps = []
         b._show_episodes(self.programs[0], eps, "error")
         self.assertEqual(b.displayed_program, self.programs[0])
 
     def test_program_key_second_program(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         key = b._program_key(self.programs[1])
         self.assertEqual(key, "S2_02")
 
     def test_normalized_search_text_empty(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         norm = b._normalized_search_text("")
         self.assertEqual(norm, "")
 
     def test_normalized_search_text_fullwidth(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         norm = b._normalized_search_text("　テスト　")
         self.assertTrue(len(norm) > 0)
 
     def test_genre_filter_values_always_tuple_or_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertTrue(isinstance(vals, (list, tuple)))
 
     def test_filtered_programs_is_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         # 初期化直後は全番組と同件数のはず
         self.assertIsInstance(b.filtered_programs, list)
         self.assertEqual(len(b.filtered_programs), len(self.programs))
 
     def test_displayed_episodes_is_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         # 初期化直後は空のはず
         self.assertEqual(b.displayed_episodes, [])
 
     def test_program_search_history_is_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         # リスト型で、文字列要素を持つことを確認
         self.assertIsInstance(b.program_search_history, list)
         if b.program_search_history:  # 要素がある場合は文字列確認
@@ -849,53 +855,53 @@ class GuiFinalTest(unittest.TestCase):
 
     def test_status_var_not_empty(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         status = b.status_var.get()
         # ステータスが空でないことを確認
         self.assertGreater(len(status), 0)
 
     def test_program_order_map_is_dict(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         # 初期化後は全番組と同件数のエントリを持つ
         self.assertIsInstance(b.program_order_map, dict)
         self.assertEqual(len(b.program_order_map), len(self.programs))
 
     def test_active_downloads_is_dict(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         # active_download_rows 属性が dict であることを確認
         self.assertIsInstance(b.active_download_rows, dict)
 
     def test_program_fetch_queue_not_none(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNotNone(b.program_fetch_queue)
 
     def test_loading_flag_false_initially(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertFalse(b.loading)
 
     def test_current_theme_not_none(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNotNone(b.current_theme)
 
     def test_displayed_program_none_initially(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         self.assertIsNone(b.displayed_program)
 
     def test_filter_values_no_duplicates(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertEqual(len(vals), len(set(vals)))
 
     def test_apply_program_filters_with_both_empty(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_search_var.set("")
         b.program_genre_filter_var.set("すべて")
         b._apply_program_filters()
@@ -903,7 +909,7 @@ class GuiFinalTest(unittest.TestCase):
 
     def test_multiple_genre_filter_calls(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_genre_filter_var.set("音楽")
         b._apply_program_filters()
         len1 = len(b.filtered_programs)
@@ -916,7 +922,7 @@ class GuiFinalTest(unittest.TestCase):
 
     def test_program_sort_title_asc(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_sort_column = "title"
         b.program_sort_reverse = False
         sorted_p = b._sorted_programs(self.programs)
@@ -924,37 +930,37 @@ class GuiFinalTest(unittest.TestCase):
 
     def test_episode_sort_empty_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         sorted_e = b._sorted_episodes([])
         self.assertEqual(len(sorted_e), 0)
 
     def test_genre_values_starts_with_all(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertEqual(vals[0], "すべて")
 
     def test_genre_values_ends_with_uncategorized(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertEqual(vals[-1], "未分類")
 
     def test_normalized_search_unicode(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         norm = b._normalized_search_text("テスト")
         self.assertIsInstance(norm, str)
 
     def test_program_search_target_contains_corner_name(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         target = b._program_search_target(self.programs[0])
         self.assertIsInstance(target, str)
 
     def test_show_episodes_updates_status(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         eps = [Episode(id="e1", title="E", display_title="E", date="20240415",
                       display_date="2024-04-15", broadcast_time="", duration_str="", url="")]
         b._show_episodes(self.programs[0], eps, "loaded")
@@ -962,39 +968,39 @@ class GuiFinalTest(unittest.TestCase):
 
     def test_apply_filters_preserves_programs_list(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         original_count = len(b.programs)
         b._apply_program_filters()
         self.assertEqual(len(b.programs), original_count)
 
     def test_program_key_with_special_chars(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         key = b._program_key(self.programs[0])
         self.assertTrue("_" in key)
 
     def test_filtered_programs_after_filter(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_search_var.set("A")
         b._apply_program_filters()
         self.assertTrue(len(b.filtered_programs) > 0)
 
     def test_genre_filter_values_has_music(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertIn("音楽", vals)
 
     def test_genre_filter_values_has_language(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         vals = b._program_genre_filter_values()
         self.assertIn("語学", vals)
 
     def test_apply_filters_handles_unicode_search(self):
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b.program_search_var.set("番組")
         b._apply_program_filters()
         self.assertIsInstance(b.filtered_programs, list)
@@ -1002,7 +1008,7 @@ class GuiFinalTest(unittest.TestCase):
     def test_smoke_populate_programs_consistency(self):
         """T-2: _populate_programs 後の番組リストの整合性を検証。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         # 番組リストはブラウザだけが持ち、絞り込み結果は別のリストにする (G16)
         self.assertEqual(len(b.programs), len(self.programs))
         self.assertEqual(b.programs[0].site_id, self.programs[0].site_id)
@@ -1011,7 +1017,7 @@ class GuiFinalTest(unittest.TestCase):
     def test_smoke_episode_cache_initial_empty(self):
         """T-2: 初期状態で episodes_cache が有効なことを検証。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         # episodes_cache は OrderedDict であること
         self.assertIsNotNone(b.episodes_cache)
         self.assertEqual(len(b.episodes_cache), 0)
@@ -1019,7 +1025,7 @@ class GuiFinalTest(unittest.TestCase):
     def test_handle_browser_shortcut_modifiers_and_popups(self):
         """G10: 修飾キーまたはポップアップ表示中にショートカットが無視されることを確認。"""
         with patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root):
-            b = EpisodeGuiBrowser(self.programs, Path("/tmp"))
+            b = EpisodeGuiBrowser(self.programs, self.output_dir)
         b._start_download_selected = MagicMock()
         b._start_fetch_selected = MagicMock()
 

@@ -30,3 +30,16 @@ def _guard_killpg(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr(os, "killpg", _safe_killpg)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _isolate_user_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """キャッシュと設定の置き場所を、テストごとの一時フォルダに向ける。
+
+    既定ではプロジェクト直下の .cache と .config (Git 管理の ui_settings.json を含む) を
+    読み書きしてしまうため、環境変数で差し替える。tmp_path は各テストが自由に使えるよう、
+    別の一時フォルダを tmp_path_factory で作る。
+    """
+    user_dirs = tmp_path_factory.mktemp("user_dirs")
+    monkeypatch.setenv("NHK_RADIO_CACHE_DIR", str(user_dirs / "cache"))
+    monkeypatch.setenv("NHK_RADIO_CONFIG_DIR", str(user_dirs / "config"))

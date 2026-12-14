@@ -25,8 +25,4 @@ exclude_lines =
     if TYPE_CHECKING:
     @abstractmethod
     @abc.abstractmethod
-    except ImportError
-    except OSError
-    if sys.platform
-    except KeyboardInterrupt
     \.\.\.$

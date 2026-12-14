@@ -209,8 +209,8 @@ class CoverageGapExtraTest(unittest.TestCase):
         downloads._clear_file_scan_cache()
         self.assertEqual(downloads._FILE_SCAN_CACHE, {})
 
-    def test_episode_output_candidates_dedupes_seen_paths(self):
-        # downloads.py: 219 (if path in seen: continue)
+    def test_episode_output_candidates_filters_and_sorts_by_suffix(self):
+        # downloads/filesystem.py: 一致しないファイルを除き、拡張子の優先度 (.mp3 > .m4a) で並べる
         from nhk_radio.types import Episode, Program
         program = Program(
             title="番組A", display_title="番組A", display_date="----",
@@ -223,12 +223,44 @@ class CoverageGapExtraTest(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
-            f = d / "20240415_番組A_第1回.mp3"
-            f.write_text("x", encoding="utf-8")
-            # 同一ファイルを2回返してdedup分岐を踏ませる
-            with patch.object(downloads, "_get_cached_glob_files", return_value=[f, f]):
+            mp3 = d / "20240415_番組A_第1回.mp3"
+            m4a = d / "20240415_番組A_第1回.m4a"
+            other = d / "20240416_番組A_第2回.mp3"
+            for path in (mp3, m4a, other):
+                path.write_text("x", encoding="utf-8")
+            # 走査結果の順序を固定するため、filesystem モジュール内で参照される名前を差し替える
+            with patch(
+                "nhk_radio.downloads.filesystem._get_cached_glob_files", return_value=[other, m4a, mp3]
+            ) as glob_mock:
                 candidates = downloads._episode_output_candidates(d, program, episode)
-                self.assertEqual(candidates, [f])
+            glob_mock.assert_called_once_with(d)
+            self.assertEqual(candidates, [mp3, m4a])
+
+    def test_episode_output_candidates_tolerates_vanished_files(self):
+        # downloads/filesystem.py: 走査の後に消えたファイルは、更新時刻を読めなくても並べられる
+        from nhk_radio.types import Episode, Program
+        program = Program(
+            title="番組A", display_title="番組A", display_date="----",
+            site_id="S", corner_id="01", url="U",
+        )
+        episode = Episode(
+            id="ep1", title="第1回", display_title="第1回",
+            date="20240415", display_date="2024-04-15",
+            broadcast_time="", duration_str="", url="",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            vanished_m4a = d / "20240415_番組A_第1回.m4a"
+            vanished_mp3 = d / "20240415_番組A_第1回.mp3"
+            with (
+                patch(
+                    "nhk_radio.downloads.filesystem._get_cached_glob_files",
+                    return_value=[vanished_m4a, vanished_mp3],
+                ),
+                patch("nhk_radio.downloads.filesystem._episode_output_matches", return_value=True),
+            ):
+                candidates = downloads._episode_output_candidates(d, program, episode)
+            self.assertEqual(candidates, [vanished_mp3, vanished_m4a])
 
     def test_cleanup_partial_episode_files_oserror_logged(self):
         # downloads.py: 320-321 (unlink OSError path)

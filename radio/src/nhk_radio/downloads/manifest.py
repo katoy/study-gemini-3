@@ -85,17 +85,17 @@ def _load_download_manifest(program: Program, output_dir: Path) -> dict[str, str
     # キャッシュミス: ディスクから読み込み
     saved_paths: dict[str, str] = {}
     manifest_paths = [primary_manifest_path]
-    for legacy_dir in filesystem._legacy_program_output_dirs(output_dir, program):  # pragma: no cover
+    for legacy_dir in filesystem._legacy_program_output_dirs(output_dir, program):
         manifest_path = legacy_dir / ".downloaded.json"
-        if manifest_path not in manifest_paths:  # pragma: no cover
+        if manifest_path not in manifest_paths:
             manifest_paths.append(manifest_path)
 
     for manifest_path in manifest_paths:
-        if not os.path.exists(manifest_path):  # pragma: no cover
+        if not os.path.exists(manifest_path):
             continue
         try:
             payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:  # pragma: no cover
+        except (OSError, json.JSONDecodeError) as e:
             logger.debug(f"マニフェストの読み込みに失敗: {manifest_path} ({e})")
             continue
 
@@ -104,7 +104,7 @@ def _load_download_manifest(program: Program, output_dir: Path) -> dict[str, str
             continue
 
         paths = payload.get("paths")
-        if isinstance(paths, dict):  # pragma: no cover
+        if isinstance(paths, dict):
             for key, value in paths.items():
                 path_str = str(value)
                 # 旧ディレクトリの相対パスは、そのマニフェストがあるディレクトリを基準に解決する (L3)
@@ -205,7 +205,7 @@ def mark_episode_downloaded(
         saved_paths = _load_download_manifest(program, output_dir)
         episode_key = filesystem._episode_key(episode)
         program_dir = filesystem.program_output_dir(output_dir, program)
-        if path is not None and path.exists() and is_within_output_dir(path, output_dir):  # pragma: no cover
+        if path is not None and path.exists() and is_within_output_dir(path, output_dir):
             try:
                 saved_paths[episode_key] = str(path.relative_to(program_dir))
             except ValueError:
@@ -234,10 +234,12 @@ def get_downloaded_episode_keys(
         episode_key = filesystem._episode_key(episode)
         saved_path_str = saved_paths.get(episode_key)
         resolved = _resolve_manifest_path(saved_path_str, output_dir, program) if saved_path_str else None
-        if resolved is not None:  # noqa: SIM102
-            if resolved.exists():  # pragma: no cover  # noqa: SIM102
-                if not audio_only or resolved.suffix.lower() in {".mp3", ".m4a", ".aac", ".wav"}:
-                    downloaded_keys.add(episode_key)
+        if (
+            resolved is not None
+            and resolved.exists()
+            and (not audio_only or resolved.suffix.lower() in {".mp3", ".m4a", ".aac", ".wav"})
+        ):
+            downloaded_keys.add(episode_key)
 
     # ステップ 2: ディレクトリスキャン (マニフェスト未記録のエピソードのみ)
     program_dirs = filesystem._program_search_dirs(output_dir, program)
@@ -246,7 +248,7 @@ def get_downloaded_episode_keys(
         for episode in episodes:
             if filesystem._episode_key(episode) in downloaded_keys:
                 continue
-            if any(filesystem._episode_output_matches(f, program, episode, audio_only=audio_only) for f in files):  # pragma: no cover
+            if any(filesystem._episode_output_matches(f, program, episode, audio_only=audio_only) for f in files):
                 downloaded_keys.add(filesystem._episode_key(episode))
 
     return downloaded_keys
@@ -264,10 +266,12 @@ def find_episode_downloaded_path(
     # 1) マニフェストに記録されたパスを最優先で確認
     saved_path_str = saved_paths.get(episode_key)
     resolved = _resolve_manifest_path(saved_path_str, output_dir, program) if saved_path_str else None
-    if resolved is not None:  # noqa: SIM102
-        if resolved.exists():  # pragma: no cover  # noqa: SIM102
-            if not audio_only or resolved.suffix.lower() in {".mp3", ".m4a", ".aac", ".wav"}:
-                return resolved
+    if (
+        resolved is not None
+        and resolved.exists()
+        and (not audio_only or resolved.suffix.lower() in {".mp3", ".m4a", ".aac", ".wav"})
+    ):
+        return resolved
 
     # 2) ディレクトリをスキャンして候補を探す
     for program_dir in filesystem._program_search_dirs(output_dir, program):
@@ -304,7 +308,7 @@ def sync_episode_download_history(
 ) -> Path | None:
     """ディスク上の実ファイルを確認し、必要に応じてマニフェストを更新する (明示的な副作用)。"""
     path = find_episode_downloaded_path(output_dir, program, episode, audio_only=audio_only)
-    if path:  # pragma: no cover
+    if path:
         # 見つかった場合はマニフェストに反映しておく (副作用の明示化)
         mark_episode_downloaded(output_dir, program, episode, path)
     return path

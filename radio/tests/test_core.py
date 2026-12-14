@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import httpx
 import yt_dlp  # type: ignore[import-untyped]
@@ -26,10 +26,18 @@ class CoreHelpersTest(unittest.TestCase):
             ]
         )
 
-        with patch("nhk_radio.core.logger"):
+        # 実際には待たず、指数バックオフの待ち時間だけを確かめる
+        with (
+            patch("nhk_radio.core.logger"),
+            patch("nhk_radio.core.asyncio.sleep", new_callable=AsyncMock) as sleep_mock,
+        ):
             result = asyncio.run(core.http_get_json_async(mock_client, "https://example.com"))
         self.assertEqual(result, {"ok": True})
         self.assertEqual(mock_client.get.call_count, 3)
+        self.assertEqual(
+            sleep_mock.await_args_list,
+            [call(core.HTTP_RETRY_BASE_DELAY), call(core.HTTP_RETRY_BASE_DELAY * 2)],
+        )
 
     def test_http_get_json_async_retries_on_429(self):
         # 429 エラー → バックオフ → 成功
@@ -50,10 +58,18 @@ class CoreHelpersTest(unittest.TestCase):
             ]
         )
 
-        with patch("nhk_radio.core.logger"):
+        # Retry-After が無いときは指数バックオフで待つ (実際には待たない)
+        with (
+            patch("nhk_radio.core.logger"),
+            patch("nhk_radio.core.asyncio.sleep", new_callable=AsyncMock) as sleep_mock,
+        ):
             result = asyncio.run(core.http_get_json_async(mock_client, "https://example.com"))
         self.assertEqual(result, {"ok": True})
         self.assertEqual(mock_client.get.call_count, 3)
+        self.assertEqual(
+            sleep_mock.await_args_list,
+            [call(core.HTTP_RETRY_BASE_DELAY), call(core.HTTP_RETRY_BASE_DELAY * 2)],
+        )
 
     def test_http_get_json_async_retries_on_5xx(self):
         # 500 エラー → バックオフ → 成功
@@ -73,10 +89,14 @@ class CoreHelpersTest(unittest.TestCase):
             ]
         )
 
-        with patch("nhk_radio.core.logger"):
+        with (
+            patch("nhk_radio.core.logger"),
+            patch("nhk_radio.core.asyncio.sleep", new_callable=AsyncMock) as sleep_mock,
+        ):
             result = asyncio.run(core.http_get_json_async(mock_client, "https://example.com"))
         self.assertEqual(result, {"ok": True})
         self.assertEqual(mock_client.get.call_count, 2)
+        sleep_mock.assert_awaited_once_with(core.HTTP_RETRY_BASE_DELAY)
 
     def test_http_get_json_async_429_retry_after_header(self):
         # 429 + Retry-After ヘッダー → ヘッダー値を使用
@@ -208,6 +228,36 @@ class CoreHelpersTest(unittest.TestCase):
         self.assertEqual(resolved.genres, ("music",))
         self.assertEqual(resolved.genre_labels, ("音楽",))
         self.assertEqual(load_cache_mock.call_count, 2)
+
+    def test_resolve_program_from_url_without_match_or_genre(self):
+        """キャッシュに同じ番組が無く、ジャンルの指定も無ければ URL から作った番組をそのまま返す。"""
+        other_program = Program(
+            title="番組B", display_title="番組B", display_date="2024-04-15(月)",
+            site_id="OTHER", corner_id="01",
+            url="https://www.nhk.or.jp/radio/ondemand/detail.html?p=OTHER_01",
+        )
+        url = "https://www.nhk.or.jp/radio/ondemand/detail.html?p=SITE_01"
+        with patch.object(core, "load_program_cache", return_value=[other_program]):
+            resolved = core.resolve_program_from_url(url)
+
+        self.assertEqual(resolved, core.url_to_program(url))
+        self.assertIsNone(resolved.genre)
+
+    def test_fetch_all_skips_duplicate_new_arrival_corners(self):
+        """最新追加の一覧に同じ番組が重なっても、1 件だけにする。"""
+        corner = {"series_site_id": "SITE", "corner_site_id": "01", "title": "番組A"}
+        with (
+            patch.object(core, "NHK_GENRES", ["music"]),
+            patch.object(
+                core,
+                "http_get_json_async",
+                new_callable=AsyncMock,
+                side_effect=[{"corners": [corner, dict(corner)]}, {"series": []}],
+            ),
+            patch("nhk_radio.core.logger"),
+        ):
+            programs = asyncio.run(core._fetch_all_async())
+        self.assertEqual([(p.site_id, p.corner_id) for p in programs], [("SITE", "01")])
 
     def test_make_entry_with_corner_name_and_genre(self):
         entry = core._make_entry(

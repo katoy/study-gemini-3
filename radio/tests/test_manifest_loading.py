@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from nhk_radio import downloads
-from nhk_radio.downloads import manifest
+from nhk_radio.downloads import filesystem, manifest
 from nhk_radio.types import Episode, Program
 
 PROGRAM = Program(
@@ -95,3 +95,40 @@ def test_find_episode_downloaded_path_finds_file_recorded_in_legacy_manifest(tmp
     saved.write_text("x", encoding="utf-8")
 
     assert downloads.find_episode_downloaded_path(tmp_path, PROGRAM, EPISODE) == saved
+
+
+def test_load_download_manifest_reads_each_manifest_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """旧ディレクトリの一覧に同じディレクトリが重なっても、マニフェストは 1 度だけ読む。"""
+    legacy_dir = tmp_path / "語学" / "番組A"
+    _write_manifest(legacy_dir, {"ep-1": "old.mp3"})
+    real_read_text = Path.read_text
+    read_paths: list[Path] = []
+
+    def _read_text(path: Path, *args, **kwargs) -> str:
+        # 他のスレッドの読み込みを数えないよう、このテストのフォルダの下だけを記録する
+        if path.is_relative_to(tmp_path):
+            read_paths.append(path)
+        return real_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(filesystem, "_legacy_program_output_dirs", lambda _output_dir, _program: [legacy_dir, legacy_dir])
+    monkeypatch.setattr(Path, "read_text", _read_text)
+
+    saved_paths = manifest._load_download_manifest(PROGRAM, tmp_path)
+
+    assert saved_paths == {"ep-1": str(legacy_dir / "old.mp3")}
+    assert read_paths == [legacy_dir / ".downloaded.json"]
+
+
+def test_load_download_manifest_ignores_non_dict_paths(tmp_path: Path) -> None:
+    """paths が辞書でないマニフェストは、記録が無いものとして扱う。"""
+    program_dir = downloads.program_output_dir(tmp_path, PROGRAM)
+    program_dir.mkdir(parents=True)
+    (program_dir / ".downloaded.json").write_text(json.dumps({"paths": ["a.mp3"]}), encoding="utf-8")
+
+    assert manifest._load_download_manifest(PROGRAM, tmp_path) == {}
+
+
+def test_sync_episode_download_history_returns_none_without_saved_file(tmp_path: Path) -> None:
+    """保存済みのファイルが無ければ、マニフェストを書かずに None を返す。"""
+    assert downloads.sync_episode_download_history(tmp_path, PROGRAM, EPISODE) is None
+    assert not (downloads.program_output_dir(tmp_path, PROGRAM) / ".downloaded.json").exists()

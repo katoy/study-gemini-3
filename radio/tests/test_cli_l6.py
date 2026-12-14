@@ -1,5 +1,6 @@
 """レビュー L6（cli.py）の回帰テスト。"""
 
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -36,6 +37,25 @@ def test_cli_imports_without_tkinter() -> None:
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "True"
+
+
+def test_cli_module_sets_browse_programs_none_when_gui_import_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GUI を import できないときは browse_programs を None にする。
+
+    上の別プロセスのテストはカバレッジに数えられないため、同じプロセスで cli.py を
+    別名のモジュールとして読み込み直して確かめる (本物の nhk_radio.cli は差し替えない)。
+    """
+    spec = importlib.util.spec_from_file_location("nhk_radio._cli_without_gui", cli.__file__)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    original_browse_programs = cli.browse_programs
+    monkeypatch.setitem(sys.modules, "nhk_radio.gui", None)
+
+    spec.loader.exec_module(module)
+
+    assert module.browse_programs is None
+    assert cli.browse_programs is original_browse_programs
 
 
 def test_interactive_mode_without_gui_uses_cli_fallback(tmp_path: Path) -> None:
