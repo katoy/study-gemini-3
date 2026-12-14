@@ -353,11 +353,11 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         import platform
         
         if platform.system() == "Windows":
-            # Windows: ウィンドウハンドルを取得して前面に表示
+            # Windows: Tkinterアプリのウィンドウハンドルを取得して前面に表示
             try:
                 import ctypes
                 self.root.update()
-                hwnd = ctypes.windll.kernel32.GetForegroundWindow()
+                hwnd = self.root.winfo_id()  # Tkinterウィンドウ自身のハンドルID
                 ctypes.windll.user32.SetForegroundWindow(hwnd)
             except Exception:
                 pass  # pragma: no cover
