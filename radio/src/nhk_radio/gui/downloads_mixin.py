@@ -1,11 +1,7 @@
-"""Fetch and download helpers for EpisodeGuiBrowser, delegating logic to DownloadManager."""
+"""ダウンロードの開始・中断と、進み具合をアクティビティ欄に出す処理。実際のダウンロードは DownloadManager が行う。"""
 
 import queue
-import threading
-import webbrowser
 
-from ..cache import clear_all_cache
-from ..constants import NHK_ONDEMAND_URL
 from ..downloads import episode_key as _episode_key
 from ..downloads import program_output_dir
 from ..types import Episode, Program
@@ -18,8 +14,6 @@ DOWNLOAD_POLL_INTERVAL_MS = 100
 DOWNLOAD_POLL_FAST_INTERVAL_MS = 50
 # ポーリング間隔を短くする、同時ダウンロード数の下限
 DOWNLOAD_POLL_FAST_THRESHOLD = 3
-# エピソード一覧の取得結果を待つポーリング間隔 (ms)
-FETCH_POLL_INTERVAL_MS = 50
 
 
 class GuiDownloadsMixin(MixinBase):
@@ -35,36 +29,12 @@ class GuiDownloadsMixin(MixinBase):
     ):
         self.activity_view.update_progress(episode_key, percent=percent, eta=eta, status_text=status_text)
 
-    def _update_fetch_button_state(self):
-        if not hasattr(self, "fetch_button"):
-            return
-        if self.loading or self._selected_program() is None:
-            self.fetch_button.state(["disabled"])
-        else:
-            self.fetch_button.state(["!disabled"])
-
-    def _set_loading(self, loading: bool):
-        self.loading = loading
-        self._update_fetch_button_state()
-        if loading:
-            self.fetch_button_var.set("取得中...")
-        else:
-            self._refresh_fetch_button_label()
-
-    def _refresh_fetch_button_label(self):
-        """選択中の番組を取得済みなら「再取得」、未取得なら「一覧を取得」と表示する (L5)。"""
-        if self.loading:
-            return
-        program = self._selected_program()
-        fetched = program is not None and program_key(program) in self.episodes_cache
-        self.fetch_button_var.set("再取得" if fetched else "一覧を取得")
-
     def _start_download_selected(self, _event=None):
         """UI event handler for Download button."""
         # マウスのダブルクリックが「保存」列 (saved: #1) で発生した場合はダウンロード処理を行わず終了 (G9)
         # キー操作 (<Return> 等) の場合はマウス座標に影響されないようスキップする
         is_mouse_click = _event is not None and (getattr(_event, "num", None) == 1 or not getattr(_event, "keysym", None))
-        if is_mouse_click and hasattr(self, "episode_tree") and hasattr(self, "_tree_cell_from_event"):
+        if is_mouse_click:
             cell = self._tree_cell_from_event(self.episode_tree, _event)
             if cell and cell[1] == "#1":
                 return "break"
@@ -79,7 +49,7 @@ class GuiDownloadsMixin(MixinBase):
             self.status_var.set("ダウンロードするエピソードを選択してください。")
             return "break"
 
-        selected = [self.displayed_episode_map[iid] for iid in selected_items if iid in self.displayed_episode_map]
+        selected = [self.episode_view.episodes_by_item[iid] for iid in selected_items if iid in self.episode_view.episodes_by_item]
         if not selected:
             return "break"
 
@@ -175,112 +145,6 @@ class GuiDownloadsMixin(MixinBase):
         else:
             self.download_polling = False
 
-    def _start_fetch_selected(self, _event=None, silent: bool = False):
-        if self.loading:
-            return "break"
-
-        program = self._selected_program()
-        if program is None:
-            return "break"
-
-        if not silent:
-            title = program.display_title or program.title
-            self.status_var.set(f"「{title}」のエピソード一覧を取得中...")
-            self.episode_message_var.set("取得中...")
-            self._update_program_overview(program, None, "取得中")
-
-        self._set_loading(True)
-        self.data_manager.start_fetch_episodes(program)
-        self.root.after(FETCH_POLL_INTERVAL_MS, self._poll_fetch_result)
-        return "break"
-
-    def _poll_fetch_result(self):
-        if self.fetch_result_queue is None:
-            return
-
-        try:
-            program, episodes, source, error = self.fetch_result_queue.get_nowait()
-        except queue.Empty:
-            if self.loading:
-                self.root.after(FETCH_POLL_INTERVAL_MS, self._poll_fetch_result)
-            return
-
-        self._finish_fetch(program, episodes, source, error)
-
-    def _finish_fetch(self, program: Program, episodes: list[Episode], source: str, error: str | None):
-        self._set_loading(False)
-        title = program.display_title or program.title
-        if self.selected_program_key != self._program_key(program):
-            # 取得中に別番組へ切り替えた場合は、選択中の番組の表示を上書きしない (H1)
-            if error is None:
-                self.data_manager.store_episodes(program, episodes)
-                self.status_var.set(f"「{title}」の一覧取得が完了しました (表示は選択中の番組のまま)。")
-            else:
-                self.status_var.set(f"「{title}」の取得失敗: {error}")
-        elif error is not None:
-            # エラー時はキャッシュに空リストを書き込まない
-            # （期限切れキャッシュが再利用できるようにするため）
-            self.status_var.set(f"取得失敗: {error}")
-            self._show_error_banner(f"取得に失敗しました: {error}")
-            fallback = self._cached_episodes_for(program)
-            if fallback:
-                self._update_program_overview(program, fallback, "キャッシュ表示")
-                self._show_episodes(
-                    program, fallback, message=f"最新取得に失敗したためキャッシュを表示中 ({len(fallback)} 件)"
-                )
-            else:
-                self._update_program_overview(program, None, "取得失敗")
-                self._show_episodes(program, [], message="一覧は未取得です。取得に失敗しました。")
-        else:
-            self.data_manager.store_episodes(program, episodes)
-            source_label = {"stale-cache": "期限切れキャッシュ"}.get(source, "最新取得")
-            # 直前の操作結果を空文字で消さず、取得結果を表示する (M7)
-            self.status_var.set(f"「{title}」のエピソード一覧を表示しました ({len(episodes)} 件)。")
-            self._hide_error_banner()
-            self._update_program_overview(program, episodes, source_label)
-            self._show_episodes(program, episodes, message=f"{source_label}で {len(episodes)} 件を表示中")
-            if episodes:
-                self.episode_tree.focus_set()
-
-        self._refresh_fetch_button_label()
-
-    def _clear_cache(self):
-        if self.loading:
-            return
-        parent = self._settings_dialog_parent() if hasattr(self, "_settings_dialog_parent") else self.root
-        if not messagebox.askyesno(
-            "キャッシュを全削除",
-            "番組一覧とエピソード一覧のキャッシュをすべて削除しますか？\n(保存済みの音声ファイルは削除されません)",
-            parent=parent,
-        ):
-            return
-        self.status_var.set("キャッシュを削除中...")
-        self._set_loading(True)
-
-        def _worker():
-            try:
-                # メモリ上の状態は UI スレッドの _on_cache_cleared_success で消す (G16)
-                clear_all_cache()
-                self.root.after(0, self._on_cache_cleared_success)
-            except Exception as e:
-                message = str(e)
-                self.root.after(0, lambda: self._on_cache_cleared_error(message))
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _on_cache_cleared_success(self):
-        self._set_loading(False)
-        self.status_var.set("キャッシュを削除しました。")
-        self._reset_ui_state_after_cache_clear()
-
-    def _on_cache_cleared_error(self, error: str):
-        self._set_loading(False)
-        self.status_var.set(f"キャッシュ削除失敗: {error}")
-
-    def _open_ondemand_site(self, _event=None):
-        webbrowser.open(NHK_ONDEMAND_URL)
-        return "break"
-
     def _add_download_row(self, program: Program, episode: Episode):
         self.activity_view.add(episode)
 
@@ -329,12 +193,5 @@ class GuiDownloadsMixin(MixinBase):
 
     def _reset_download_row(self, episode_key: str):
         self.activity_view.reset(episode_key)
-
-    def _show_error_banner(self, message: str) -> None:
-        self.episode_view.show_error(message)
-
-    def _hide_error_banner(self) -> None:
-        self.episode_view.hide_error()
-
 
 __all__ = ["GuiDownloadsMixin"]

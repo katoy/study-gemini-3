@@ -7,6 +7,7 @@ from contextlib import suppress
 from urllib.parse import urlparse
 
 from ...config import SEARCH_HISTORY_LIMIT
+from ...constants import NHK_ONDEMAND_URL
 from ...text import _program_genre_text
 from ...types import Program
 from ..list_queries import (
@@ -28,20 +29,17 @@ class GuiProgramsMixin(MixinBase):
     def _is_favorite_program(self, program: Program | None) -> bool:
         """指定番組がお気に入り登録されているか返す。"""
         key = self._program_key(program)
-        return key is not None and key in getattr(self, "favorite_programs", ())
+        return key is not None and key in self.favorite_programs
 
     def _refresh_favorite_button_label(self) -> None:
         """選択中/表示中番組に合わせてお気に入りボタンの表示を更新する。"""
-        if not hasattr(self, "favorite_button_var"):
-            return
         program = self._selected_program() or self.displayed_program
         is_fav = self._is_favorite_program(program)
         self.favorite_button_var.set("★ お気に入り済み" if is_fav else "☆ お気に入り")
-        if hasattr(self, "favorite_button"):
-            if program is None:
-                self.favorite_button.state(["disabled"])
-            else:
-                self.favorite_button.state(["!disabled"])
+        if program is None:
+            self.episode_view.favorite_button.state(["disabled"])
+        else:
+            self.episode_view.favorite_button.state(["!disabled"])
 
     def _toggle_favorite_selected(self, _event=None):
         """選択中または表示中の番組のお気に入り登録を切り替える。"""
@@ -50,7 +48,7 @@ class GuiProgramsMixin(MixinBase):
         if program is None or key is None:
             return "break"
         title = program.display_title or program.title
-        favorites = list(getattr(self, "favorite_programs", []))
+        favorites = list(self.favorite_programs)
         if key in favorites:
             favorites = [item for item in favorites if item != key]
             self.status_var.set(f"「{title}」をお気に入りから外しました。")
@@ -70,24 +68,21 @@ class GuiProgramsMixin(MixinBase):
         from ...cache import clear_program_cache
 
         clear_program_cache()
-        self._start_fetch_programs(getattr(self, "genre", None))
+        self._start_fetch_programs(self.genre)
         return "break"
 
     def _on_program_filter_change(self, *_args):
-        if not hasattr(self, "program_tree"):
-            return
         self._apply_program_filters()
 
     def _update_program_genre_filter_values(self):
-        if hasattr(self, "program_view"):
-            self.program_view.set_genres(self._program_genre_filter_values())
+        self.program_view.set_genres(self._program_genre_filter_values())
 
     def _apply_program_filters(self):
         self.filtered_programs = filter_programs(
             self.programs,
             search_text=self.program_search_var.get(),
             genre_label=self.program_genre_filter_var.get(),
-            favorite_keys=getattr(self, "favorite_programs", ()),
+            favorite_keys=self.favorite_programs,
         )
         self._update_program_search_history_values()
         self._update_program_genre_filter_values()
@@ -120,8 +115,7 @@ class GuiProgramsMixin(MixinBase):
         return genre_filter_values(self.programs)
 
     def _update_program_search_history_values(self):
-        if hasattr(self, "program_view"):
-            self.program_view.set_search_history(self.program_search_history)
+        self.program_view.set_search_history(self.program_search_history)
 
     def _remember_program_search(self, term: str):
         term = (term or "").strip()
@@ -151,12 +145,12 @@ class GuiProgramsMixin(MixinBase):
         selection = self.program_tree.selection()
         if not selection:
             return None
-        return self.program_tree_programs.get(selection[0])
+        return self.program_view.programs_by_item.get(selection[0])
 
     def _on_program_select(self, _event=None):
         program = self._selected_program()
         self._refresh_favorite_button_label()
-        self._sync_selected_tree_cell(self.program_tree)
+        self.cell_selection.sync(self.program_tree)
         if program:
             self.selected_program_key = self._program_key(program)
             self._refresh_fetch_button_label()
@@ -203,33 +197,27 @@ class GuiProgramsMixin(MixinBase):
         if episodes is None:
             self.selected_program_stats_var.set(message)
             return
-        from ...downloads import episode_key as _episode_key
-
-        if self.saved_keys_program_key == self._program_key(program):
-            saved = str(sum(_episode_key(e) in self.displayed_saved_keys for e in episodes))
-        else:
-            # 判定が終わるまでは件数を出さない (結果が届いたら _apply_saved_keys が描き直す)
-            saved = "確認中"
+        # 判定が終わるまでは件数を出さない (結果が届いたら _on_saved_keys_ready が描き直す)
+        saved = str(self.saved_episodes.count(episodes)) if self.saved_episodes.is_ready_for(program) else "確認中"
         stats = f"{len(episodes)} エピソード (保存済み {saved})"
         if message:
             stats += f" | {message}"
         self.selected_program_stats_var.set(stats)
 
     def _on_program_search_change(self, *_args):
-        if getattr(self, "_search_timer", None):
+        if self._search_timer:
             with suppress(tk.TclError, ValueError):
                 self.root.after_cancel(self._search_timer)
         self._search_timer = self.root.after(250, self._apply_program_filters)
 
     def _clear_program_search(self, _event=None):
         self.program_search_var.set("")
-        if getattr(self, "_search_timer", None):
+        if self._search_timer:
             with suppress(tk.TclError, ValueError):
                 self.root.after_cancel(self._search_timer)
             self._search_timer = None
         self._apply_program_filters()
-        if hasattr(self, "program_search_entry"):
-            self.program_search_entry.focus_set()
+        self.program_view.search_entry.focus_set()
         return "break"
 
     def _focus_program_tree_from_search(self, _event=None):
@@ -271,7 +259,7 @@ class GuiProgramsMixin(MixinBase):
             item_id, col, _value = cell
             # col は "#3" 形式の列 ID で返る (F1)
             if col == "#3":
-                self._set_selected_tree_cell(self.program_tree, col, _value)
+                self.cell_selection.select(self.program_tree, col, _value)
 
     def _on_program_double_click(self, event):
         if self.loading:
@@ -289,20 +277,18 @@ class GuiProgramsMixin(MixinBase):
     def _select_program_item(self, item_id: str):
         self.program_tree.selection_set(item_id)
         self.program_tree.see(item_id)
-        self.selected_program_key = self._program_key(self.program_tree_programs.get(item_id))
+        self.selected_program_key = self._program_key(self.program_view.programs_by_item.get(item_id))
 
     def _focus_program_search(self, _event=None):
-        help_popup = getattr(self, "help_popup", None)
-        help_search_entry = getattr(self, "help_search_entry", None)
-        if help_popup is not None and help_search_entry is not None:
-            with suppress(tk.TclError):
-                if help_popup.winfo_exists():
-                    help_search_entry.focus_set()
-                    with suppress(AttributeError, tk.TclError):
-                        help_search_entry.selection_range(0, "end")
-                    return "break"
-        if hasattr(self, "program_search_entry"):
-            self.program_search_entry.focus_set()
+        # ヘルプを開いていれば、説明書の検索欄へフォーカスする
+        if self.help_dialog.focus_search():
+            return "break"
+        self.program_view.search_entry.focus_set()
+        return "break"
+
+    def _open_ondemand_site(self, _event=None):
+        """らじる★らじるの聞き逃し検索のページをブラウザで開く。"""
+        webbrowser.open(NHK_ONDEMAND_URL)
         return "break"
 
     def _open_nhk_program_page(self):

@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from nhk_radio.gui.browser import EpisodeGuiBrowser
 from nhk_radio.gui.episode_view import SAVED_CELL_TEXT
+from nhk_radio.gui.ui_settings import UiSettingsModel
 
 
 class GuiConsistencyTest(unittest.TestCase):
@@ -22,8 +23,7 @@ class GuiConsistencyTest(unittest.TestCase):
 
         # 2) 依存マネージャーをモックし、必要な属性値を設定
         self.tm_mock = MagicMock()
-        self.tm_mock.current_theme = "light"
-        self.tm_mock.current_font_size = 11
+        self.tm_mock.ui_settings = UiSettingsModel(theme="light", font_size=11)
         self.tm_mock.settings = {"program_search_history": []}
         # 実行時に期待される全パレットキー
         self.tm_mock.palette = {
@@ -66,10 +66,7 @@ class GuiConsistencyTest(unittest.TestCase):
             self.fail(f"Browser failed to initialize in setUp: {self._setup_error}")
         browser = self.browser
         self.assertIs(browser.program_view.tree, browser.program_tree)
-        self.assertIs(browser.program_view.programs_by_item, browser.program_tree_programs)
         self.assertIs(browser.episode_view.tree, browser.episode_tree)
-        self.assertIs(browser.episode_view.episodes_by_item, browser.displayed_episode_map)
-        self.assertIs(browser.activity_view.rows, browser.active_download_rows)
         self.assertIs(browser.settings_view.settings_screen, browser.shell.settings_view.settings_screen)
 
     def test_shell_layout_and_screen_switching(self):
@@ -93,8 +90,8 @@ class GuiConsistencyTest(unittest.TestCase):
         browser._show_screen("browser")
         self.assertEqual(browser.shell.settings_dialog.state(), "withdrawn")
         self.assertTrue(browser.shell.browser_screen.grid_info())
-        browser.current_theme = "dark"
-        browser.current_font_size = 18
+        browser.ui_settings.set_theme("dark")
+        browser.ui_settings.set_font_size(18)
         browser._apply_current_theme()
         self.assertEqual(browser.settings_view.theme_var.get(), "dark")
         self.assertEqual(browser.settings_view.font_size_var.get(), 18)
@@ -201,8 +198,8 @@ class GuiConsistencyTest(unittest.TestCase):
             browser.displayed_program = program
             browser.displayed_episodes = [episode]
             browser._render_episode_rows(program, [episode])
-            self.assertEqual(len(browser.displayed_episode_map), 1)
-            iid = list(browser.displayed_episode_map.keys())[0]
+            self.assertEqual(len(browser.episode_view.episodes_by_item), 1)
+            iid = list(browser.episode_view.episodes_by_item.keys())[0]
 
             # 1) _refresh_downloaded_column を呼び出し、バックグラウンドの判定結果が届くまで待つ (G13)
             browser._refresh_downloaded_column()
@@ -212,9 +209,9 @@ class GuiConsistencyTest(unittest.TestCase):
             self.assertTrue(values and SAVED_CELL_TEXT in values[0])
 
             # 2) _refresh_saved_only_button_state で saved_only_check が有効になること
-            browser.episode_saved_only_check = MagicMock()
+            browser.episode_view.saved_only_check = MagicMock()
             browser._refresh_saved_only_button_state()
-            browser.episode_saved_only_check.state.assert_called_with(["!disabled"])
+            browser.episode_view.saved_only_check.state.assert_called_with(["!disabled"])
 
             # 3) _sorted_episodes で saved_only=True の時に .mp4 ファイルを持つエピソードが残ること
             browser.episode_saved_only_var.set(True)
@@ -240,7 +237,7 @@ class GuiConsistencyTest(unittest.TestCase):
             browser._copy_episode_filename(iid)
             browser.root.clipboard_append.assert_called_with(mp4_file.name)
 
-            # 8) download_panel: 上書き確認で既存 .mp4 が検知されること
+            # 8) downloads_mixin: 上書き確認で既存 .mp4 が検知されること
             browser.episode_tree.selection = MagicMock(return_value=[iid])
             with patch("tkinter.messagebox.askyesno", return_value=False) as mock_ask:
                 res = browser._start_download_selected()
@@ -277,9 +274,9 @@ class GuiConsistencyTest(unittest.TestCase):
         import time
 
         deadline = time.monotonic() + timeout
-        while browser.saved_keys_queue.empty() and time.monotonic() < deadline:
+        while browser.saved_episodes.queue.empty() and time.monotonic() < deadline:
             time.sleep(0.01)
-        browser._poll_saved_keys()
+        browser.saved_episodes.poll()
 
     def test_async_download_check_queue_and_poll(self):
         """保存状態はワーカースレッドで判定してキューで渡し、UI スレッドがポーリングで反映すること (G3, G13)"""
@@ -293,14 +290,14 @@ class GuiConsistencyTest(unittest.TestCase):
         browser._render_episode_rows(program, [ep])
 
         # ワーカーを直接動かし、キューに結果を入れる
-        browser.saved_keys_generation = 1
+        browser.saved_episodes.generation = 1
         with patch("nhk_radio.gui.listing.episodes.get_downloaded_episode_keys", return_value={"1"}):
-            browser._saved_keys_worker(program, [ep], generation=1)
+            browser.saved_episodes._work(program, [ep], 1)
 
         # キューからポーリングで反映
-        browser._poll_saved_keys()
-        self.assertEqual(browser.displayed_saved_keys, {"1"})
-        self.assertEqual(browser.saved_keys_program_key, browser._program_key(program))
+        browser.saved_episodes.poll()
+        self.assertEqual(browser.saved_episodes.keys, {"1"})
+        self.assertEqual(browser.saved_episodes.program_key, browser._program_key(program))
 
     def test_poll_saved_keys_ignores_stale_generation(self):
         """古い判定の結果は反映せず、最新の結果を待ち続ける (G13)"""
@@ -311,14 +308,14 @@ class GuiConsistencyTest(unittest.TestCase):
         browser = EpisodeGuiBrowser([program], Path("/dummy"), audio_only=True, root=self.root)
         browser.displayed_program = program
         browser.displayed_episodes = [ep]
-        browser.saved_keys_generation = 2
-        browser.saved_keys_queue.put((program, 1, {"1"}))
+        browser.saved_episodes.generation = 2
+        browser.saved_episodes.queue.put((program, 1, {"1"}))
 
-        with patch.object(browser.root, "after", return_value="after#1") as after_mock:
-            browser._poll_saved_keys()
+        browser.saved_episodes.poll()
 
-        self.assertEqual(browser.displayed_saved_keys, set())
-        after_mock.assert_called_once()
+        # 古い結果は捨て、最新の結果を待つポーリングを続ける
+        self.assertEqual(browser.saved_episodes.keys, set())
+        self.assertIsNotNone(browser.saved_episodes.poll_id)
 
     def test_saved_keys_worker_reports_failure_as_none(self):
         """判定に失敗したら警告を出し、None を渡して反映しない (G13)"""
@@ -328,13 +325,13 @@ class GuiConsistencyTest(unittest.TestCase):
         ep = Episode(id="1", title="E1", display_title="E1", date="20240401", display_date="D", broadcast_time="", duration_str="", url="U")
         browser = EpisodeGuiBrowser([program], Path("/dummy"), audio_only=True, root=self.root)
         browser.displayed_program = program
-        browser.saved_keys_generation = 1
+        browser.saved_episodes.generation = 1
         with patch("nhk_radio.gui.listing.episodes.get_downloaded_episode_keys", side_effect=OSError("nas down")):
-            browser._saved_keys_worker(program, [ep], generation=1)
-        browser._poll_saved_keys()
+            browser.saved_episodes._work(program, [ep], 1)
+        browser.saved_episodes.poll()
 
-        self.assertEqual(browser.displayed_saved_keys, set())
-        self.assertIsNone(browser.saved_keys_program_key)
+        self.assertEqual(browser.saved_episodes.keys, set())
+        self.assertIsNone(browser.saved_episodes.program_key)
 
 if __name__ == "__main__":
     unittest.main()

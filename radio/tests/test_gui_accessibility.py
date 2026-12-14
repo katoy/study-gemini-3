@@ -90,11 +90,17 @@ class ThemeStyleTest(unittest.TestCase):
         with suppress(Exception):
             self.root.destroy()
 
+    def _apply(self, theme: str, font_size: int) -> None:
+        """テーマと文字サイズを変えて適用する。"""
+        self.tm.ui_settings.set_theme(theme)
+        self.tm.ui_settings.set_font_size(font_size)
+        self.tm.apply_theme()
+
     def test_focus_colors_follow_theme(self) -> None:
         """フォーカス枠・入力欄の枠・無効ボタンの文字色がテーマの色になる。"""
         for theme in UI_THEMES:
             with self.subTest(theme=theme):
-                self.tm.apply_theme(theme, 11)
+                self._apply(theme, 11)
                 p = self.tm.palette
                 style = self.tm.style
                 self.assertEqual(style.lookup("TButton", "focuscolor"), p["text"])
@@ -106,13 +112,13 @@ class ThemeStyleTest(unittest.TestCase):
 
     def test_high_contrast_buttons_have_white_border(self) -> None:
         """ハイコントラストでは、背景と同じ色のボタンにも白い枠を描く (C6)。"""
-        self.tm.apply_theme("high_contrast", 11)
+        self._apply("high_contrast", 11)
         self.assertEqual(self.tm.style.lookup("Quiet.TButton", "bordercolor"), "#FFFFFF")
         self.assertEqual(self.tm.style.lookup("Quiet.TButton", "relief"), "solid")
 
     def test_job_meta_label_follows_font_size(self) -> None:
         """ジョブ行の進捗・状態の文字は、文字サイズの設定に従う (B4)。"""
-        self.tm.apply_theme("light", UI_FONT_SIZE_MAX_PT)
+        self._apply("light", UI_FONT_SIZE_MAX_PT)
         font = self.tm.style.lookup("JobMeta.TLabel", "font")
         self.assertIn(str(UI_FONT_SIZE_MAX_PT), str(font))
 
@@ -453,19 +459,19 @@ class AccessibilityBrowserTest(unittest.TestCase):
         ):
             with self.subTest(key=key):
                 # 別の一覧やボタンでは効かない
-                self.assertIsNone(b._handle_browser_shortcut(self._key(key, other)))
-                self.assertIsNone(b._handle_browser_shortcut(self._key(key, b.download_button)))
+                self.assertIsNone(b.key_router.handle_shortcut(self._key(key, other)))
+                self.assertIsNone(b.key_router.handle_shortcut(self._key(key, b.episode_view.download_button)))
                 mocks[key].assert_not_called()
-                self.assertEqual(b._handle_browser_shortcut(self._key(key, own)), "break")
+                self.assertEqual(b.key_router.handle_shortcut(self._key(key, own)), "break")
                 mocks[key].assert_called_once()
 
     def test_question_mark_opens_help_only_from_lists(self) -> None:
         """? は一覧にフォーカスがあるときだけヘルプを開く。F1 は bind_all のまま。"""
         b = self.browser
-        with patch.object(b, "_show_help_dialog", return_value="break") as show_help:
-            self.assertIsNone(b._handle_browser_shortcut(self._key("question", b.download_button, state=0x1)))
+        with patch.object(b.help_dialog, "show", return_value="break") as show_help:
+            self.assertIsNone(b.key_router.handle_shortcut(self._key("question", b.episode_view.download_button, state=0x1)))
             show_help.assert_not_called()
-            b._handle_browser_shortcut(self._key("question", b.episode_tree, state=0x1))
+            b.key_router.handle_shortcut(self._key("question", b.episode_tree, state=0x1))
             show_help.assert_called_once()
         self.assertTrue(self.root.bind_all("<F1>"))
 
@@ -526,20 +532,20 @@ class AccessibilityBrowserTest(unittest.TestCase):
         tree = self._show_episodes()
         tree.focus("episode-0")
 
-        self.assertEqual(b._move_selected_tree_cell(tree, 1), "break")
-        self.assertEqual(b.selected_tree_cell, (str(tree), 0))
-        self.assertEqual(b.selected_cell_meta_var.get(), "エピソード一覧 / 保存")
+        self.assertEqual(b.cell_selection.move(tree, 1), "break")
+        self.assertEqual(b.cell_selection.current, (str(tree), 0))
+        self.assertEqual(b.cell_selection.meta_var.get(), "エピソード一覧 / 保存")
         for _ in range(4):
-            b._move_selected_tree_cell(tree, 1)
-        self.assertEqual(b.selected_tree_cell, (str(tree), 3))
-        self.assertEqual(b.selected_cell_value_var.get(), "E1")
+            b.cell_selection.move(tree, 1)
+        self.assertEqual(b.cell_selection.current, (str(tree), 3))
+        self.assertEqual(b.cell_selection.value_var.get(), "E1")
 
         tree.focus("episode-1")
         b._on_episode_selection_change()
-        self.assertEqual(b.selected_cell_value_var.get(), "E2")
+        self.assertEqual(b.cell_selection.value_var.get(), "E2")
 
-        b._move_selected_tree_cell(tree, -1)
-        self.assertEqual(b.selected_tree_cell, (str(tree), 2))
+        b.cell_selection.move(tree, -1)
+        self.assertEqual(b.cell_selection.current, (str(tree), 2))
 
     def test_arrow_keys_without_focus_row_do_nothing(self) -> None:
         """フォーカス行が無ければ選択セルを変えない。"""
@@ -547,52 +553,52 @@ class AccessibilityBrowserTest(unittest.TestCase):
         tree = self._show_episodes()
         tree.focus("")
 
-        self.assertEqual(b._move_selected_tree_cell(tree, 1), "break")
-        self.assertIsNone(b.selected_tree_cell)
+        self.assertEqual(b.cell_selection.move(tree, 1), "break")
+        self.assertIsNone(b.cell_selection.current)
 
     def test_selected_cell_switches_between_lists(self) -> None:
         """別の一覧で ←→ を押すと、その一覧の先頭列から始める。行を移っても他方の一覧には影響しない。"""
         b = self.browser
         tree = self._show_episodes()
         tree.focus("episode-0")
-        b._move_selected_tree_cell(tree, 1)
-        b._move_selected_tree_cell(tree, 1)
+        b.cell_selection.move(tree, 1)
+        b.cell_selection.move(tree, 1)
 
         b.program_tree.focus(b.program_tree.get_children()[0])
-        b._move_selected_tree_cell(b.program_tree, 1)
-        self.assertEqual(b.selected_tree_cell, (str(b.program_tree), 0))
-        b._sync_selected_tree_cell(tree)
-        self.assertEqual(b.selected_tree_cell, (str(b.program_tree), 0))
+        b.cell_selection.move(b.program_tree, 1)
+        self.assertEqual(b.cell_selection.current, (str(b.program_tree), 0))
+        b.cell_selection.sync(tree)
+        self.assertEqual(b.cell_selection.current, (str(b.program_tree), 0))
 
     def test_hiding_selected_cell_area_stops_following_rows(self) -> None:
         """選択セル欄を閉じたら、行を移っても選択セル欄を出さない。"""
         b = self.browser
         tree = self._show_episodes()
         tree.focus("episode-0")
-        b._move_selected_tree_cell(tree, 1)
+        b.cell_selection.move(tree, 1)
 
-        b._hide_selected_cell_area()
+        b.cell_selection.hide()
         tree.focus("episode-1")
         b._on_episode_selection_change()
 
-        self.assertIsNone(b.selected_tree_cell)
-        self.assertEqual(b.selected_cell_value_var.get(), "")
+        self.assertIsNone(b.cell_selection.current)
+        self.assertEqual(b.cell_selection.value_var.get(), "")
 
     def test_s_key_sorts_by_selected_cell_column(self) -> None:
         """S は選択セルの列で並べ替える。選択セルが無ければ先頭の列で並べ替える。"""
         b = self.browser
         tree = self._show_episodes()
         tree.focus("episode-0")
-        b._move_selected_tree_cell(tree, 1)
-        b._move_selected_tree_cell(tree, 1)
+        b.cell_selection.move(tree, 1)
+        b.cell_selection.move(tree, 1)
 
         with patch.object(b, "_toggle_episode_sort") as toggle:
-            self.assertEqual(b._handle_browser_shortcut(self._key("s", tree)), "break")
+            self.assertEqual(b.key_router.handle_shortcut(self._key("s", tree)), "break")
         toggle.assert_called_once_with("date")
         self.assertIn("エピソード一覧を「", b.status_var.get())
 
         with patch.object(b, "_toggle_program_sort") as toggle:
-            b._handle_browser_shortcut(self._key("s", b.program_tree))
+            b.key_router.handle_shortcut(self._key("s", b.program_tree))
         toggle.assert_called_once_with("no")
 
     # --- C2: ツールチップ ---
@@ -604,18 +610,18 @@ class AccessibilityBrowserTest(unittest.TestCase):
         self.assertTrue(button.bind("<FocusIn>"))
         self.assertTrue(button.bind("<FocusOut>"))
 
-        b._show_tooltip_below(button, "聞き逃し検索の公式サイト")
-        self.assertIsNotNone(b.tooltip_window)
-        self.assertEqual(b._handle_escape(), "break")
-        self.assertIsNone(b.tooltip_window)
+        b.tooltip.show_below(button, "聞き逃し検索の公式サイト")
+        self.assertIsNotNone(b.tooltip.window)
+        self.assertEqual(b.key_router.handle_escape(), "break")
+        self.assertIsNone(b.tooltip.window)
 
     # --- A3: ヘルプ本文 ---
 
     def test_help_body_is_reachable_by_tab(self) -> None:
         """ヘルプ本文は編集できないまま、Tab で移れてフォーカス枠が見える。"""
         b = self.browser
-        b._show_help_dialog()
-        help_text = b.help_text
+        b.help_dialog.show()
+        help_text = b.help_dialog.text
         assert help_text is not None
 
         self.assertEqual(str(help_text.cget("takefocus")), "1")
@@ -626,7 +632,7 @@ class AccessibilityBrowserTest(unittest.TestCase):
 
     def test_program_search_fields_have_visible_labels(self) -> None:
         """ジャンル欄と番組検索欄の左に、見えるラベルがある。"""
-        frame = self.browser.program_genre_filter_combo.master
+        frame = self.browser.program_view.genre_combo.master
         labels = [str(w.cget("text")) for w in frame.winfo_children() if w.winfo_class() == "TLabel"]
         self.assertIn("ジャンル", labels)
         self.assertIn("番組検索", labels)
@@ -670,7 +676,7 @@ class AccessibilityBrowserTest(unittest.TestCase):
         """文字サイズは上限 22pt に丸め、ハイコントラストへの切り替えを知らせる。"""
         b = self.browser
         b._set_font_size_value(UI_FONT_SIZE_MAX_PT + 10)
-        self.assertEqual(b.current_font_size, UI_FONT_SIZE_MAX_PT)
+        self.assertEqual(b.ui_settings.font_size, UI_FONT_SIZE_MAX_PT)
 
         b._apply_theme("high_contrast")
         self.assertEqual(b.status_var.get(), "ハイコントラストテーマに切り替えました。")

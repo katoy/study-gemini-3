@@ -252,8 +252,16 @@ radio/
 │           ├── settings_view.py    # 表示設定ダイアログ
 │           ├── data_manager.py     # データ取得・キャッシュ管理
 │           ├── download_manager.py # 並行ダウンロードワーカー管理
-│           ├── download_panel.py   # 取得・保存イベントの調停
+│           ├── fetching.py         # 番組一覧・エピソード一覧の取得
+│           ├── downloads_mixin.py  # ダウンロードの開始・中断と進捗表示
 │           ├── theme_manager.py    # テーマ・フォント設定
+│           ├── ui_settings.py      # テーマ・文字サイズの状態 (保存済みか)
+│           ├── help_dialog.py      # 説明書 (ヘルプ) 画面
+│           ├── keyboard.py         # キーボードショートカットの振り分け
+│           ├── wiring.py           # 画面部品へ渡すコールバックの組み立て
+│           ├── list_queries.py     # 一覧の絞り込み・並べ替え (純粋関数)
+│           ├── saved_keys.py       # 保存済みエピソードの非同期判定
+│           ├── tooltip.py / cell_selection.py # ツールチップ・選択セル欄
 │           └── listing/            # 番組・エピソード一覧ツリー・操作
 ├── scripts/         # デモ動画生成スクリプト等
 ├── tests/           # pytest ベースの回帰テスト
@@ -292,17 +300,25 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `gui/__init__.py` | 2 | 100% |
 | `gui/accessibility.py` | 33 | 100% |
 | `gui/activity_view.py` | 169 | 100% |
-| `gui/build.py` | 170 | 100% |
-| `gui/episode_view.py` | 178 | 100% |
+| `gui/build.py` | 160 | 100% |
+| `gui/cell_selection.py` | 84 | 100% |
+| `gui/episode_view.py` | 197 | 100% |
+| `gui/fetching.py` | 135 | 100% |
+| `gui/help_dialog.py` | 221 | 100% |
 | `gui/help_markdown.py` | 190 | 100% |
+| `gui/keyboard.py` | 96 | 100% |
 | `gui/list_queries.py` | 72 | 100% |
 | `gui/listing/__init__.py` | 5 | 100% |
-| `gui/program_view.py` | 121 | 100% |
-| `gui/settings_view.py` | 103 | 100% |
+| `gui/program_view.py` | 139 | 100% |
+| `gui/saved_keys.py` | 71 | 100% |
+| `gui/settings_view.py` | 118 | 100% |
 | `gui/shortcuts.py` | 14 | 100% |
+| `gui/tooltip.py` | 51 | 100% |
+| `gui/ui_settings.py` | 44 | 100% |
+| `gui/wiring.py` | 11 | 100% |
 | `text.py` | 150 | 100% |
 | `types.py` | 32 | 100% |
-| **合計** | **2676** | **100%** |
+| **合計** | **3431** | **100%** |
 <!-- COVERAGE-END -->
 ## ライセンス
 

@@ -7,6 +7,7 @@ from typing import Any
 
 from .. import config
 from .toolkit import tk, ttk
+from .ui_settings import UiSettingsModel
 
 logger = logging.getLogger(__name__)
 
@@ -18,18 +19,16 @@ class ThemeManager:
         self.root = root
         self.style = ttk.Style(root)
         self.settings = config.load_ui_settings()
-        self.current_theme = str(self.settings.get("theme", config.DEFAULT_UI_THEME))
-        self.current_font_size = self._coerce_font_size(
-            self.settings.get("font_size_pt", config.DEFAULT_UI_FONT_SIZE_PT)
-        )
+        # テーマと文字サイズの状態はここだけで持つ (G9)
+        self.ui_settings = UiSettingsModel.from_settings(self.settings)
 
-        self.palette = self._get_palette(self.current_theme)
-        self.font_profile = self._get_font_profile(self.current_font_size)
+        self.palette = self._get_palette(self.ui_settings.theme)
+        self.font_profile = self._get_font_profile(self.ui_settings.font_size)
 
-    def save_settings(self, theme: str, font_size: int, search_history: list[str]):
-        """Persists UI settings to disk."""
-        self.current_theme = theme
-        self.current_font_size = font_size
+    def save_settings(self, search_history: list[str]):
+        """表示中のテーマと文字サイズを、検索履歴と一緒に保存する。"""
+        theme = self.ui_settings.theme
+        font_size = self.ui_settings.font_size
         self.palette = self._get_palette(theme)
 
         config.save_ui_settings(theme, font_size, search_history)
@@ -39,12 +38,11 @@ class ThemeManager:
             "font_size_pt": font_size,
             "program_search_history": search_history,
         }
+        self.ui_settings.mark_saved()
 
     def save_search_history(self, search_history: list[str]):
-        """Persists search history without overwriting current theme settings (G8)."""
-        theme = str(self.settings.get("theme", self.current_theme))
-        raw_font_size = self.settings.get("font_size_pt", self.current_font_size)
-        font_size = int(raw_font_size) if isinstance(raw_font_size, (int, str)) else self.current_font_size
+        """検索履歴を保存する。保存していない表示設定は書き込まない (G8)。"""
+        theme, font_size = self.ui_settings.persisted_values()
         config.save_ui_settings(theme, font_size, search_history)
         self.settings["program_search_history"] = list(search_history)
 
@@ -53,14 +51,10 @@ class ThemeManager:
         config.save_favorite_programs(favorites)
         self.settings["favorite_programs"] = list(favorites)
 
-    def apply_theme(self, theme_name: str | None = None, font_size: int | None = None):
-        """Applies current palette and fonts to the ttk.Style and root window."""
-        if theme_name:
-            self.current_theme = theme_name
-            self.palette = self._get_palette(theme_name)
-        if font_size is not None:
-            self.current_font_size = font_size
-            self.font_profile = self._get_font_profile(font_size)
+    def apply_theme(self):
+        """表示中のテーマと文字サイズの配色と文字を、ttk.Style とメインウィンドウに適用する。"""
+        self.palette = self._get_palette(self.ui_settings.theme)
+        self.font_profile = self._get_font_profile(self.ui_settings.font_size)
 
         p = self.palette
         f = self.font_profile
@@ -78,14 +72,6 @@ class ThemeManager:
         self._configure_inputs(p, f)
         self._configure_labels(p, f)
         self._configure_progressbars(p, f)
-
-    @staticmethod
-    def _coerce_font_size(value: object) -> int:
-        if isinstance(value, bool):
-            value = int(value)
-        if isinstance(value, int | str):
-            return int(value)
-        return config.DEFAULT_UI_FONT_SIZE_PT
 
     def _get_palette(self, theme_name: str) -> dict[str, str]:
         # 選択行は行の背景と 3:1 以上の差を付け、矢印キーで動いた位置が見えるようにする (アクセシビリティレビュー A2)
@@ -198,13 +184,14 @@ class ThemeManager:
             background=[("active", p["accent_dark"]), ("disabled", p["head_bg"])],
             foreground=[("disabled", p["text_sub"])],
         )
-        sec_bg = p["accent_soft"] if self.current_theme == "light" else p["surface_alt"]
-        sec_fg = p["accent_dark"] if self.current_theme == "light" else p["text"]
+        theme = self.ui_settings.theme
+        sec_bg = p["accent_soft"] if theme == "light" else p["surface_alt"]
+        sec_fg = p["accent_dark"] if theme == "light" else p["text"]
         # 背景と同じ色のボタンでも形が分かるよう、ダーク以外は枠を描く (ハイコントラストは白い枠: C6)
-        relief = "flat" if self.current_theme == "dark" else "solid"
+        relief = "flat" if theme == "dark" else "solid"
         for name in ["Quiet.TButton", "RajiruLink.TButton", "Toggle.TButton", "FontStep.TButton", "DownloadJobAction.TButton"]:
             self.style.configure(name, background=sec_bg, foreground=sec_fg, relief=relief)
-            if self.current_theme == "high_contrast":
+            if theme == "high_contrast":
                 self.style.configure(name, bordercolor=p["border"])
         # アクティビティのジョブ行・見出しは行を低く保つため余白を詰める (L7)
         self.style.configure("DownloadJobAction.TButton", padding=(10, 2))

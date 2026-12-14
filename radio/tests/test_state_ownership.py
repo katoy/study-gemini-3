@@ -152,8 +152,8 @@ class BrowserStateOwnershipTest(unittest.TestCase):
         """キャッシュ全削除のワーカーは、メモリ上の状態を書き換えない。"""
         self.browser.data_manager.store_episodes(self.programs[0], [_episode("e1")])
         with (
-            patch("nhk_radio.gui.download_panel.clear_all_cache"),
-            patch("nhk_radio.gui.download_panel.threading.Thread", _ImmediateThread),
+            patch("nhk_radio.gui.fetching.clear_all_cache"),
+            patch("nhk_radio.gui.fetching.threading.Thread", _ImmediateThread),
             patch("tkinter.messagebox.askyesno", return_value=True),
             patch.object(self.browser.root, "after") as after_mock,
         ):

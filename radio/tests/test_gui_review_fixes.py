@@ -75,7 +75,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         self._select_program(1)
         self.assertEqual(self.browser.displayed_program, self.programs[1])
         self.assertEqual(self.browser.episode_tree.get_children(), ())
-        self.assertTrue(self.browser.download_button.instate(["disabled"]))
+        self.assertTrue(self.browser.episode_view.download_button.instate(["disabled"]))
         self.assertIn("一覧を取得", self.browser.episode_message_var.get())
         self.assertNotIn("読み込み中", self.browser.selected_program_stats_var.get())
 
@@ -168,7 +168,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         """確認で「いいえ」を選ぶとキャッシュを削除しない。"""
         with (
             patch("tkinter.messagebox.askyesno", return_value=False),
-            patch("nhk_radio.gui.download_panel.threading.Thread") as thread,
+            patch("nhk_radio.gui.fetching.threading.Thread") as thread,
         ):
             self.browser._clear_cache()
         thread.assert_not_called()
@@ -186,8 +186,8 @@ class GuiReviewFixesTest(unittest.TestCase):
             patch.object(tree, "identify_column", return_value="#3"),
         ):
             self.browser._on_program_tree_click(event)
-        self.assertEqual(self.browser.selected_cell_value_var.get(), "番組A")
-        self.assertIn("番組一覧", self.browser.selected_cell_meta_var.get())
+        self.assertEqual(self.browser.cell_selection.value_var.get(), "番組A")
+        self.assertIn("番組一覧", self.browser.cell_selection.meta_var.get())
 
     def test_program_tree_click_other_column_is_ignored(self):
         """タイトル以外の列のクリックでは選択セル欄を変えない。"""
@@ -199,13 +199,13 @@ class GuiReviewFixesTest(unittest.TestCase):
             patch.object(tree, "identify_column", return_value="#2"),
         ):
             self.browser._on_program_tree_click(event)
-        self.assertEqual(self.browser.selected_cell_value_var.get(), "")
+        self.assertEqual(self.browser.cell_selection.value_var.get(), "")
 
     # --- M1: 未保存の表示設定 ---
 
     def _make_settings_dirty(self) -> None:
         self.browser._show_screen("settings")
-        self.browser.settings_dirty = True
+        self.browser.ui_settings.dirty = True
 
     def test_leave_settings_cancel_stays_on_settings(self):
         """未保存の変更があり、確認でキャンセルすると設定画面に留まる。"""
@@ -213,14 +213,14 @@ class GuiReviewFixesTest(unittest.TestCase):
         with patch("nhk_radio.gui.browser.messagebox.askyesnocancel", return_value=None):
             self.browser._toggle_settings_screen()
         self.assertEqual(self.browser.current_screen, "settings")
-        self.assertTrue(self.browser.settings_dirty)
+        self.assertTrue(self.browser.ui_settings.dirty)
 
     def test_leave_settings_save(self):
         """確認で「はい」を選ぶと保存してからブラウザ画面に戻る。"""
         self._make_settings_dirty()
         self.browser._save_ui_settings_from_screen = MagicMock()
         with patch("nhk_radio.gui.browser.messagebox.askyesnocancel", return_value=True):
-            self.browser._handle_escape()
+            self.browser.key_router.handle_escape()
         self.browser._save_ui_settings_from_screen.assert_called_once()
         self.assertEqual(self.browser.current_screen, "browser")
 
@@ -243,7 +243,7 @@ class GuiReviewFixesTest(unittest.TestCase):
 
     def test_cancel_asks_for_dirty_settings_on_browser_screen(self):
         """ブラウザ画面にいても、未保存の表示設定があれば終了時に確認する。"""
-        self.browser.settings_dirty = True
+        self.browser.ui_settings.dirty = True
         with (
             patch("nhk_radio.gui.browser.messagebox.askyesno", return_value=False) as ask,
             patch.object(self.browser, "_destroy_root") as destroy,
@@ -254,14 +254,14 @@ class GuiReviewFixesTest(unittest.TestCase):
 
     def test_save_updates_discard_target(self):
         """保存後に破棄すると、最後に保存した値に戻る。"""
-        self.browser.theme_manager = MagicMock()
-        self.browser.saved_theme = "light"
-        self.browser.current_theme = "dark"
-        self.browser._save_ui_settings_from_screen()
-        self.browser.current_theme = "light"
+        self.browser.ui_settings.set_theme("dark")
+        with patch("nhk_radio.gui.theme_manager.config.save_ui_settings"):
+            self.browser._save_ui_settings_from_screen()
+        self.browser.ui_settings.set_theme("light")
         self.browser._apply_current_theme = MagicMock()
         self.browser._discard_unsaved_settings()
-        self.assertEqual(self.browser.current_theme, "dark")
+        self.assertEqual(self.browser.ui_settings.theme, "dark")
+        self.assertFalse(self.browser.ui_settings.dirty)
 
     # --- M3 / M4: 終了フロー ---
 
@@ -269,7 +269,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         """ヘルプを開いたままでも 1 回の操作で終了する。"""
         popup = MagicMock()
         popup.winfo_exists.return_value = True
-        self.browser.help_popup = popup
+        self.browser.help_dialog.popup = popup
         with patch.object(self.browser, "_destroy_root") as destroy:
             self.browser._cancel()
         popup.destroy.assert_called_once()
@@ -277,8 +277,8 @@ class GuiReviewFixesTest(unittest.TestCase):
 
     def test_cancel_with_running_download_declined_keeps_app(self):
         """DL 中に「いいえ」を選ぶと終了しない。"""
-        self.browser.active_download_rows["k"] = {"state": "running"}
         with (
+            patch.object(self.browser.activity_view, "has_running", return_value=True),
             patch("nhk_radio.gui.browser.messagebox.askyesno", return_value=False),
             patch.object(self.browser, "_destroy_root") as destroy,
         ):
@@ -288,9 +288,9 @@ class GuiReviewFixesTest(unittest.TestCase):
 
     def test_cancel_with_running_download_cancels_all_and_quits(self):
         """DL 中に「はい」を選ぶと、すべて中止してから終了する。"""
-        self.browser.active_download_rows["k"] = {"state": "running"}
         self.browser.download_manager.is_active.return_value = False
         with (
+            patch.object(self.browser.activity_view, "has_running", return_value=True),
             patch("nhk_radio.gui.browser.messagebox.askyesno", return_value=True),
             patch.object(self.browser, "_destroy_root") as destroy,
         ):
@@ -345,7 +345,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         container = tk.Toplevel(self.root)
         SettingsView(
             container,
-            self.browser,
+            self.browser.shell.callbacks.settings,
             lambda parent, _style, padding=0: (None, None, ttk.Frame(parent), None),
             theme_var=tk.StringVar(master=self.root),
             font_size_var=tk.IntVar(master=self.root),
@@ -394,7 +394,7 @@ class GuiReviewFixesTest(unittest.TestCase):
             self.browser._reset_ui_state_after_cache_clear()
         self.assertIsNone(self.browser.displayed_program)
         self.assertEqual(self.browser.episode_tree.get_children(), ())
-        self.assertTrue(self.browser.download_button.instate(["disabled"]))
+        self.assertTrue(self.browser.episode_view.download_button.instate(["disabled"]))
         self.assertEqual(self.browser.episode_view.episode_title_var.get(), "エピソード一覧")
 
     # --- M7 / L5: 取得完了時の表示 ---
@@ -539,28 +539,28 @@ class GuiReviewFixesTest(unittest.TestCase):
 
     def test_genre_combo_focus_counts_as_text_input(self):
         """ジャンル選択にフォーカスがあるときは単キーショートカットを無効にする。"""
-        with patch.object(self.browser.root, "focus_get", return_value=self.browser.program_genre_filter_combo):
-            self.assertTrue(self.browser._is_text_input_focus())
+        with patch.object(self.browser.root, "focus_get", return_value=self.browser.program_view.genre_combo):
+            self.assertTrue(self.browser.key_router.is_text_input_focus())
 
     # --- L2: 選択セル欄 ---
 
     def test_selected_cell_area_hidden_until_cell_click(self):
         """選択セル欄は普段は隠れ、セルをクリックしたときだけ表示される (L2)。"""
-        area = self.browser.selected_cell_area
+        area = self.browser.cell_selection.area
         self.assertFalse(area.grid_info())
         self.browser._show_episodes(self.programs[0], self.episodes, "loaded")
-        self.browser._set_selected_tree_cell(self.browser.episode_tree, "#4", "E1")
+        self.browser.cell_selection.select(self.browser.episode_tree, "#4", "E1")
         self.assertTrue(area.grid_info())
-        self.assertEqual(self.browser.selected_cell_value_var.get(), "E1")
-        self.assertTrue(self.browser.copy_cell_button.instate(["!disabled"]))
+        self.assertEqual(self.browser.cell_selection.value_var.get(), "E1")
+        self.assertTrue(self.browser.cell_selection.copy_button.instate(["!disabled"]))
 
     def test_hide_selected_cell_area_clears_value(self):
         """✕ で閉じると値を消して欄を隠し、コピーも無効になる。"""
-        self.browser._update_selected_cell_ui("エピソード一覧 / タイトル", "E1")
-        self.browser._hide_selected_cell_area()
-        self.assertFalse(self.browser.selected_cell_area.grid_info())
-        self.assertEqual(self.browser.selected_cell_value_var.get(), "")
-        self.assertTrue(self.browser.copy_cell_button.instate(["disabled"]))
+        self.browser.cell_selection._show("エピソード一覧 / タイトル", "E1")
+        self.browser.cell_selection.hide()
+        self.assertFalse(self.browser.cell_selection.area.grid_info())
+        self.assertEqual(self.browser.cell_selection.value_var.get(), "")
+        self.assertTrue(self.browser.cell_selection.copy_button.instate(["disabled"]))
 
     # --- L4: 最小幅と列幅 ---
 
@@ -634,7 +634,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         file2.write_text("x", encoding="utf-8")
 
         self.browser._show_episodes(prog, self.episodes, "loaded")
-        self.browser._apply_saved_keys(prog, {"ep1", "ep2"})
+        self.browser.saved_episodes.apply(prog, {"ep1", "ep2"})
         self.browser.episode_saved_only_var.set(True)
         self.browser._apply_episode_filter()
         self.assertEqual(len(self.browser.episode_tree.get_children()), 2)
@@ -646,20 +646,20 @@ class GuiReviewFixesTest(unittest.TestCase):
             # 2 件のうち 1 件を削除 → フィルタ中のツリーから即座に消える
             self.browser._delete_episode_file("episode-0")
             self.assertEqual(len(self.browser.episode_tree.get_children()), 1)
-            self.assertEqual(self.browser.displayed_saved_keys, {"ep2"})
+            self.assertEqual(self.browser.saved_episodes.keys, {"ep2"})
             self.assertTrue(self.browser.episode_saved_only_var.get())
 
             # 最後の 1 件を削除 → saved_only フィルタが解除され、「保存済」無しで全行表示に戻る
             self.browser._delete_episode_file("episode-0")
             self.assertFalse(self.browser.episode_saved_only_var.get())
-            self.assertEqual(self.browser.displayed_saved_keys, set())
+            self.assertEqual(self.browser.saved_episodes.keys, set())
             self.assertEqual(len(self.browser.episode_tree.get_children()), 2)
             for iid in self.browser.episode_tree.get_children():
                 self.assertNotIn(SAVED_CELL_TEXT, self.browser.episode_tree.item(iid, "values")[0])
 
         # 後続の非同期判定で空セットが返っても正しく整合する
         self.browser.episode_saved_only_var.set(True)
-        self.browser._apply_saved_keys(prog, set())
+        self.browser.saved_episodes.apply(prog, set())
         self.assertFalse(self.browser.episode_saved_only_var.get())
 
     # --- B2: 放送日時ソート ---
@@ -736,7 +736,7 @@ class GuiReviewFixesTest(unittest.TestCase):
             self.browser._reset_ui_settings()
         self.assertIs(ask_no.call_args.kwargs["parent"], dialog)
 
-        self.browser.settings_dirty = True
+        self.browser.ui_settings.dirty = True
         with patch("nhk_radio.gui.browser.messagebox.askyesnocancel", return_value=None) as ask_cancel:
             self.browser._toggle_settings_screen()
         self.assertIs(ask_cancel.call_args.kwargs["parent"], dialog)
@@ -844,7 +844,7 @@ class GuiReviewFixesTest(unittest.TestCase):
             self.browser._apply_program_filters()
             self.assertEqual([p.site_id for p in self.browser.filtered_programs], ["S1"])
 
-            self.browser._handle_browser_shortcut(MagicMock(keysym="b", state=0, widget=self.browser.program_tree))
+            self.browser.key_router.handle_shortcut(MagicMock(keysym="b", state=0, widget=self.browser.program_tree))
             self.assertEqual(self.browser.favorite_programs, [])
             self.assertEqual(self.browser.filtered_programs, [])
             self.assertEqual(self.browser.favorite_button_var.get(), "☆ お気に入り")
@@ -859,13 +859,13 @@ class GuiReviewFixesTest(unittest.TestCase):
         from nhk_radio.downloads import program_output_dir
 
         self.browser._show_episodes(self.programs[0], self.episodes, "loaded")
-        self.browser._apply_saved_keys(self.programs[0], {"ep1"})
+        self.browser.saved_episodes.apply(self.programs[0], {"ep1"})
 
-        self.browser._handle_browser_shortcut(MagicMock(keysym="u", state=0, widget=self.browser.episode_tree))
+        self.browser.key_router.handle_shortcut(MagicMock(keysym="u", state=0, widget=self.browser.episode_tree))
         self.assertEqual(self.browser._selected_episode_keys(), ("ep2",))
         self.assertIn("1 件を選択", self.browser.status_var.get())
 
-        self.browser._apply_saved_keys(self.programs[0], {"ep1", "ep2"})
+        self.browser.saved_episodes.apply(self.programs[0], {"ep1", "ep2"})
         self.browser._select_unsaved_episodes()
         self.assertEqual(self.browser.episode_tree.selection(), ())
         self.assertIn("すべて保存済み", self.browser.status_var.get())
@@ -894,84 +894,84 @@ class GuiReviewFixesTest(unittest.TestCase):
 
     def test_help_dialog_toc_navigation_and_search(self):
         """ヘルプダイアログで目次選択ジャンプとキーワード検索（前後移動・クリア・Esc）が動作する。"""
-        self.browser._show_help_dialog()
-        popup = self.browser.help_popup
+        self.browser.help_dialog.show()
+        popup = self.browser.help_dialog.popup
         self.assertIsNotNone(popup)
         self.assertTrue(popup.winfo_exists())
-        self.assertIsNotNone(self.browser.help_toc_tree)
-        self.assertIsNotNone(self.browser.help_text)
-        self.assertIsNotNone(self.browser.help_search_entry)
-        self.assertIsNotNone(self.browser.help_search_var)
-        self.assertIsNotNone(self.browser.help_search_count_var)
+        self.assertIsNotNone(self.browser.help_dialog.toc_tree)
+        self.assertIsNotNone(self.browser.help_dialog.text)
+        self.assertIsNotNone(self.browser.help_dialog.search_entry)
+        self.assertIsNotNone(self.browser.help_dialog.search_var)
+        self.assertIsNotNone(self.browser.help_dialog.search_count_var)
 
-        toc_items = self.browser.help_toc_tree.get_children()
+        toc_items = self.browser.help_dialog.toc_tree.get_children()
         self.assertGreater(len(toc_items), 5)
 
         # 目次の後半セクションを選択すると該当行へスクロールする
         target_item = toc_items[-2]
-        target_index = self.browser.help_toc_section_map[target_item]
+        target_index = self.browser.help_dialog.toc_section_map[target_item]
         with (
-            patch.object(self.browser.help_text, "see", wraps=self.browser.help_text.see) as see_mock,
-            patch.object(self.browser.help_text, "yview", wraps=self.browser.help_text.yview) as yview_mock,
+            patch.object(self.browser.help_dialog.text, "see", wraps=self.browser.help_dialog.text.see) as see_mock,
+            patch.object(self.browser.help_dialog.text, "yview", wraps=self.browser.help_dialog.text.yview) as yview_mock,
         ):
-            self.browser.help_toc_tree.selection_set(target_item)
-            self.browser._on_help_toc_select()
+            self.browser.help_dialog.toc_tree.selection_set(target_item)
+            self.browser.help_dialog.on_toc_select()
         see_mock.assert_called_with(target_index)
         yview_mock.assert_called_with(target_index)
 
         # 検索語を入力すると一致件数・ハイライトが更新され、次へ/前へで移動できる
-        self.browser.help_search_var.set("ダウンロード")
-        matches = list(self.browser.help_search_matches)
+        self.browser.help_dialog.search_var.set("ダウンロード")
+        matches = list(self.browser.help_dialog.search_matches)
         self.assertGreater(len(matches), 1)
-        self.assertEqual(self.browser.help_search_index, 0)
-        self.assertEqual(self.browser.help_search_count_var.get(), f"1 / {len(matches)} 件")
-        self.assertTrue(self.browser.help_text.tag_ranges("search_match"))
+        self.assertEqual(self.browser.help_dialog.search_index, 0)
+        self.assertEqual(self.browser.help_dialog.search_count_var.get(), f"1 / {len(matches)} 件")
+        self.assertTrue(self.browser.help_dialog.text.tag_ranges("search_match"))
         self.assertEqual(
-            tuple(str(idx) for idx in self.browser.help_text.tag_ranges("search_current")),
+            tuple(str(idx) for idx in self.browser.help_dialog.text.tag_ranges("search_current")),
             matches[0],
         )
 
-        self.browser._help_search_next()
-        self.assertEqual(self.browser.help_search_index, 1)
-        self.assertEqual(self.browser.help_search_count_var.get(), f"2 / {len(matches)} 件")
+        self.browser.help_dialog.search_next()
+        self.assertEqual(self.browser.help_dialog.search_index, 1)
+        self.assertEqual(self.browser.help_dialog.search_count_var.get(), f"2 / {len(matches)} 件")
 
-        self.browser._help_search_prev()
-        self.assertEqual(self.browser.help_search_index, 0)
-        self.browser._help_search_prev()
-        self.assertEqual(self.browser.help_search_index, len(matches) - 1)
+        self.browser.help_dialog.search_prev()
+        self.assertEqual(self.browser.help_dialog.search_index, 0)
+        self.browser.help_dialog.search_prev()
+        self.assertEqual(self.browser.help_dialog.search_index, len(matches) - 1)
 
         # 一致しない検索語では 0 件表示になる
-        self.browser.help_search_var.set("存在しないキーワードXYZ")
-        self.assertEqual(self.browser.help_search_matches, [])
-        self.assertEqual(self.browser.help_search_count_var.get(), "0 件")
+        self.browser.help_dialog.search_var.set("存在しないキーワードXYZ")
+        self.assertEqual(self.browser.help_dialog.search_matches, [])
+        self.assertEqual(self.browser.help_dialog.search_count_var.get(), "0 件")
 
         # ヘルプ表示中の Ctrl/Cmd + F は説明書検索欄へフォーカスする
         with (
-            patch.object(self.browser.help_search_entry, "focus_set") as focus_mock,
-            patch.object(self.browser.program_search_entry, "focus_set") as prog_focus_mock,
+            patch.object(self.browser.help_dialog.search_entry, "focus_set") as focus_mock,
+            patch.object(self.browser.program_view.search_entry, "focus_set") as prog_focus_mock,
         ):
             res = self.browser._focus_program_search()
         self.assertEqual(res, "break")
         focus_mock.assert_called_once()
         prog_focus_mock.assert_not_called()
 
-        # すでに開いている状態で再度 _show_help_dialog を呼ぶと前面化して検索欄へフォーカス
-        with patch.object(self.browser.help_popup, "lift") as lift_mock:
-            self.browser._show_help_dialog()
+        # すでに開いている状態で再度開くと前面化して検索欄へフォーカス
+        with patch.object(self.browser.help_dialog.popup, "lift") as lift_mock:
+            self.browser.help_dialog.show()
         lift_mock.assert_called_once()
 
         # 検索語がある状態で Esc を押すと検索語だけクリアし、ダイアログは開いたまま
-        self.browser._handle_escape()
-        self.assertEqual(self.browser.help_search_var.get(), "")
-        self.assertEqual(self.browser.help_search_count_var.get(), "")
-        self.assertIsNotNone(self.browser.help_popup)
-        self.assertTrue(self.browser.help_popup.winfo_exists())
+        self.browser.key_router.handle_escape()
+        self.assertEqual(self.browser.help_dialog.search_var.get(), "")
+        self.assertEqual(self.browser.help_dialog.search_count_var.get(), "")
+        self.assertIsNotNone(self.browser.help_dialog.popup)
+        self.assertTrue(self.browser.help_dialog.popup.winfo_exists())
 
         # 検索語が空の状態で Esc を押すとダイアログを閉じる
-        self.browser._handle_escape()
-        self.assertIsNone(self.browser.help_popup)
-        self.assertIsNone(self.browser.help_toc_tree)
-        self.assertEqual(self.browser.help_sections, [])
+        self.browser.key_router.handle_escape()
+        self.assertIsNone(self.browser.help_dialog.popup)
+        self.assertIsNone(self.browser.help_dialog.toc_tree)
+        self.assertEqual(self.browser.help_dialog.sections, [])
 
 
 if __name__ == "__main__":

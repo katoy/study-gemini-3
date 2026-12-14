@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Protocol
+from dataclasses import dataclass
+from typing import Any
 
 from ..types import Program
 from .accessibility import column_width_scale, set_accessible_name
@@ -17,23 +18,26 @@ PROGRAM_FIXED_COLUMN_WIDTHS = {"no": 60, "date": 140}
 _INSERT_CHUNK = 50
 
 
-class ProgramListActions(Protocol):
-    def _open_ondemand_site(self, event=None): ...
-    def _refresh_program_list(self, event=None): ...
-    def _bind_tooltip(self, widget, text: str): ...
-    def _on_program_filter_change(self, *args): ...
-    def _clear_program_search(self, event=None): ...
-    def _focus_program_tree_from_search(self, event=None): ...
-    def _commit_program_search(self, event=None): ...
-    def _on_program_search_focus_in(self, event=None): ...
-    def _on_program_search_focus_out(self, event=None): ...
-    def _toggle_program_sort(self, column: str): ...
-    def _on_program_select(self, event=None): ...
-    def _on_program_tree_click(self, event): ...
-    def _on_program_double_click(self, event): ...
-    def _start_fetch_selected(self, event=None): ...
-    def _copy_selected_cell_to_clipboard(self, event=None): ...
-    def _move_selected_tree_cell(self, tree: ttk.Treeview, step: int): ...
+@dataclass(frozen=True)
+class ProgramListCallbacks:
+    """番組一覧のビューから呼ぶ処理。ボタンからは引数なし、キーやマウスからはイベントを渡して呼ぶ。"""
+
+    open_ondemand_site: Callable[..., Any]
+    refresh_program_list: Callable[..., Any]
+    bind_tooltip: Callable[[Any, str], None]
+    on_genre_change: Callable[..., Any]
+    clear_search: Callable[..., Any]
+    focus_tree_from_search: Callable[..., Any]
+    commit_search: Callable[..., Any]
+    on_search_focus_in: Callable[..., Any]
+    on_search_focus_out: Callable[..., Any]
+    toggle_sort: Callable[[str], Any]
+    on_select: Callable[..., Any]
+    on_tree_click: Callable[[Any], Any]
+    on_double_click: Callable[[Any], Any]
+    start_fetch: Callable[..., Any]
+    copy_selected_cell: Callable[..., Any]
+    move_selected_cell: Callable[[Any, int], Any]
 
 
 class ProgramListView:
@@ -41,7 +45,7 @@ class ProgramListView:
         self,
         root: tk.Tk,
         parent: ttk.Panedwindow,
-        actions: ProgramListActions,
+        callbacks: ProgramListCallbacks,
         search_var: tk.StringVar,
         genre_var: tk.StringVar,
         summary_var: tk.StringVar,
@@ -63,21 +67,21 @@ class ProgramListView:
         self.refresh_programs_button = ttk.Button(
             header,
             text="↻ 更新",
-            command=actions._refresh_program_list,
+            command=callbacks.refresh_program_list,
             style="Quiet.TButton",
         )
         self.refresh_programs_button.grid(row=0, column=1, sticky="e", padx=(0, 6))
         set_accessible_name(self.refresh_programs_button, "番組一覧を更新")
-        actions._bind_tooltip(self.refresh_programs_button, "番組一覧キャッシュを破棄して再取得")
+        callbacks.bind_tooltip(self.refresh_programs_button, "番組一覧キャッシュを破棄して再取得")
         self.ondemand_link_button = ttk.Button(
             header,
             text="らじる★らじる",
-            command=actions._open_ondemand_site,
+            command=callbacks.open_ondemand_site,
             style="RajiruLink.TButton",
             cursor="hand2",
         )
         self.ondemand_link_button.grid(row=0, column=2, sticky="e")
-        actions._bind_tooltip(self.ondemand_link_button, "聞き逃し検索の公式サイト")
+        callbacks.bind_tooltip(self.ondemand_link_button, "聞き逃し検索の公式サイト")
 
         search = ttk.Frame(sidebar, style="SidebarInner.TFrame")
         search.grid(row=1, column=0, sticky="ew", pady=(4, 12))
@@ -90,24 +94,24 @@ class ProgramListView:
         )
         self.genre_combo = ttk.Combobox(search, textvariable=genre_var, values=genre_values(), state="readonly")
         self.genre_combo.grid(row=0, column=1, columnspan=2, sticky="ew", pady=(0, 10))
-        self.genre_combo.bind("<<ComboboxSelected>>", actions._on_program_filter_change)
+        self.genre_combo.bind("<<ComboboxSelected>>", callbacks.on_genre_change)
         set_accessible_name(self.genre_combo, "ジャンル")
         ttk.Label(search, text="番組検索", style="CardMetaAlt.TLabel").grid(row=1, column=0, sticky="w", padx=(0, 8))
         self.search_entry = ttk.Combobox(search, textvariable=search_var, values=search_history)
         self.search_entry.grid(row=1, column=1, sticky="ew")
         set_accessible_name(self.search_entry, "番組を検索")
         search_bindings: tuple[tuple[str, Callable[..., Any]], ...] = (
-            ("<Escape>", actions._clear_program_search),
-            ("<Down>", actions._focus_program_tree_from_search),
-            ("<Return>", actions._commit_program_search),
-            ("<<ComboboxSelected>>", actions._commit_program_search),
-            ("<FocusIn>", actions._on_program_search_focus_in),
-            ("<FocusOut>", actions._on_program_search_focus_out),
+            ("<Escape>", callbacks.clear_search),
+            ("<Down>", callbacks.focus_tree_from_search),
+            ("<Return>", callbacks.commit_search),
+            ("<<ComboboxSelected>>", callbacks.commit_search),
+            ("<FocusIn>", callbacks.on_search_focus_in),
+            ("<FocusOut>", callbacks.on_search_focus_out),
         )
         for sequence, callback in search_bindings:
             self.search_entry.bind(sequence, callback)
         self.clear_search_button = ttk.Button(
-            search, text="クリア", command=actions._clear_program_search, style="Quiet.TButton"
+            search, text="クリア", command=callbacks.clear_search, style="Quiet.TButton"
         )
         self.clear_search_button.grid(row=1, column=2, padx=(6, 0))
         ttk.Label(search, textvariable=summary_var, style="CardMetaAlt.TLabel").grid(
@@ -116,7 +120,7 @@ class ProgramListView:
 
         self.tree = ttk.Treeview(sidebar, columns=("no", "date", "title"), show="headings", selectmode="browse")
         for column, text, anchor in (("no", "No.", "e"), ("date", "更新日", "w"), ("title", "番組", "w")):
-            self.tree.heading(column, text=text, anchor=anchor, command=lambda col=column: actions._toggle_program_sort(col))
+            self.tree.heading(column, text=text, anchor=anchor, command=lambda col=column: callbacks.toggle_sort(col))
         self.tree.column("no", width=PROGRAM_FIXED_COLUMN_WIDTHS["no"], anchor="e", stretch=False)
         self.tree.column("date", width=PROGRAM_FIXED_COLUMN_WIDTHS["date"], anchor="w", stretch=False)
         # 最小ウィンドウ幅でも列合計が一覧幅に収まるよう、伸縮するタイトル列の初期幅は小さくする (L4)
@@ -129,18 +133,18 @@ class ProgramListView:
         parent.add(sidebar, weight=11)
 
         tree_bindings: tuple[tuple[str, Callable[..., Any]], ...] = (
-            ("<<TreeviewSelect>>", actions._on_program_select),
-            ("<ButtonRelease-1>", actions._on_program_tree_click),
-            ("<Double-1>", actions._on_program_double_click),
-            ("<Return>", actions._start_fetch_selected),
-            ("<Control-c>", actions._copy_selected_cell_to_clipboard),
-            ("<Command-c>", actions._copy_selected_cell_to_clipboard),
+            ("<<TreeviewSelect>>", callbacks.on_select),
+            ("<ButtonRelease-1>", callbacks.on_tree_click),
+            ("<Double-1>", callbacks.on_double_click),
+            ("<Return>", callbacks.start_fetch),
+            ("<Control-c>", callbacks.copy_selected_cell),
+            ("<Command-c>", callbacks.copy_selected_cell),
         )
         for sequence, callback in tree_bindings:
             self.tree.bind(sequence, callback)
         # ←→ で選択セルの列を動かす。セル単位のコピーをキーボードでもできるようにする (アクセシビリティレビュー C1)
-        self.tree.bind("<Left>", lambda _event: actions._move_selected_tree_cell(self.tree, -1))
-        self.tree.bind("<Right>", lambda _event: actions._move_selected_tree_cell(self.tree, 1))
+        self.tree.bind("<Left>", lambda _event: callbacks.move_selected_cell(self.tree, -1))
+        self.tree.bind("<Right>", lambda _event: callbacks.move_selected_cell(self.tree, 1))
         self.frame = sidebar
 
     def set_genres(self, values: list[str]) -> None:

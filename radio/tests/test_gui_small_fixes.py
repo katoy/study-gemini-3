@@ -140,21 +140,21 @@ class GuiSmallFixesTest(unittest.TestCase):
     def test_show_tooltip_with_same_text_reuses_window(self):
         """同じ文言の tooltip を表示し直すときは、ウィンドウを作り直さず位置だけ動かす。"""
         event = MagicMock(x_root=10, y_root=20)
-        self.browser._show_tooltip(event, "ヒント")
-        first = self.browser.tooltip_window
+        self.browser.tooltip.show(event, "ヒント")
+        first = self.browser.tooltip.window
 
-        self.browser._show_tooltip(MagicMock(x_root=30, y_root=40), "ヒント")
+        self.browser.tooltip.show(MagicMock(x_root=30, y_root=40), "ヒント")
 
-        self.assertIs(self.browser.tooltip_window, first)
-        self.browser._hide_tooltip()
+        self.assertIs(self.browser.tooltip.window, first)
+        self.browser.tooltip.hide()
 
     def test_show_tooltip_with_new_text_updates_label(self):
         """文言が変わったときは、新しい文言を表示する。"""
         event = MagicMock(x_root=10, y_root=20)
-        self.browser._show_tooltip(event, "ヒント 1")
-        self.browser._show_tooltip(event, "ヒント 2")
+        self.browser.tooltip.show(event, "ヒント 1")
+        self.browser.tooltip.show(event, "ヒント 2")
 
-        label = self.browser.tooltip_label
+        label = self.browser.tooltip.label
         assert label is not None
         self.assertEqual(label.cget("text"), "ヒント 2")
-        self.browser._hide_tooltip()
+        self.browser.tooltip.hide()

@@ -7,18 +7,18 @@ from unittest.mock import MagicMock, patch
 
 from nhk_radio.gui.activity_view import ActivityView
 from nhk_radio.gui.download_manager import DownloadManager
-from nhk_radio.gui.download_panel import GuiDownloadsMixin
+from nhk_radio.gui.downloads_mixin import GuiDownloadsMixin
+from nhk_radio.gui.fetching import GuiFetchMixin
 from nhk_radio.types import Episode, Program
 from tests import _support  # noqa: F401
 
 
-class MockGui(GuiDownloadsMixin):
+class MockGui(GuiFetchMixin, GuiDownloadsMixin):
     def __init__(self):
         self.root = MagicMock()
         self.download_result_queue = queue.Queue()
         self.download_polling = False
         self.loading = False
-        self.displayed_episode_map = {}
         self.displayed_program = None
         self.episodes_cache = {}
         self.output_dir = Path("/tmp/radio")
@@ -37,7 +37,8 @@ class MockGui(GuiDownloadsMixin):
         self.progress_text_var = MagicMock()
 
         # UI widgets
-        self.fetch_button = MagicMock()
+        self.episode_view = MagicMock()
+        self.episode_view.episodes_by_item = {}
         self.download_jobs_canvas = MagicMock()
         self.download_jobs_inner = MagicMock()
         self.episode_tree = MagicMock()
@@ -49,14 +50,6 @@ class MockGui(GuiDownloadsMixin):
         self.activity_view.inner = self.download_jobs_inner
         self.activity_view.on_cancel_one = self._on_cancel_one
         self.activity_view.clear_finished_button = MagicMock()
-
-    @property
-    def active_download_rows(self):
-        return self.activity_view.rows
-
-    @active_download_rows.setter
-    def active_download_rows(self, rows):
-        self.activity_view.rows = rows
 
     def _selected_program(self):
         return self.displayed_program
@@ -73,6 +66,9 @@ class MockGui(GuiDownloadsMixin):
     def _reset_ui_state_after_cache_clear(self):
         pass
 
+    def _settings_dialog_parent(self):
+        return self.root
+
     def _cached_episodes_for(self, program):
         return []
 
@@ -87,7 +83,7 @@ class GuiDownloadsTest(unittest.TestCase):
             "state": "running", "percent_var": MagicMock(), "status_var": MagicMock(),
             "progress": MagicMock(), "progress_meta_var": MagicMock(),
         }
-        self.gui.active_download_rows[episode_key] = row
+        self.gui.activity_view.rows[episode_key] = row
         self.gui._update_download_row_progress(episode_key, percent=50.5, eta="00:10", status_text="Downloading")
         update_func = self.gui.root.after.call_args[0][1]
         update_func()
@@ -108,14 +104,14 @@ class GuiDownloadsTest(unittest.TestCase):
                 "action_button": MagicMock(),
             }
             self.gui._add_download_row(program, episode)
-            self.assertIn("E1", self.gui.active_download_rows)
+            self.assertIn("E1", self.gui.activity_view.rows)
 
     def test_finish_download_row(self):
         episode_key = "test_ep"
         row = {"state": "running", "progress": MagicMock(), "percent_var": MagicMock(),
                "progress_meta_var": MagicMock(), "status_var": MagicMock(), "action_button": MagicMock(),
                "title": "Ep"}
-        self.gui.active_download_rows[episode_key] = row
+        self.gui.activity_view.rows[episode_key] = row
         self.gui._finish_download_row(episode_key, "完了")
         self.assertEqual(row["state"], "done")
 
@@ -127,7 +123,7 @@ class GuiDownloadsTest(unittest.TestCase):
         episode_key = "test_ep"
         row = {"state": "running", "percent_var": MagicMock(), "progress": MagicMock(),
                "progress_meta_var": MagicMock(), "status_var": MagicMock()}
-        self.gui.active_download_rows[episode_key] = row
+        self.gui.activity_view.rows[episode_key] = row
         self.gui.download_polling = True
         # 新しい形式: (kind, key, program, episode, data)
         self.gui.download_result_queue.put(("progress", episode_key, None, None, (50.0, "00:10", "Working")))
@@ -140,7 +136,7 @@ class GuiDownloadsTest(unittest.TestCase):
         row = {"state": "running", "progress": MagicMock(), "percent_var": MagicMock(),
                "progress_meta_var": MagicMock(), "status_var": MagicMock(), "action_button": MagicMock(),
                "title": "Ep"}
-        self.gui.active_download_rows[episode_key] = row
+        self.gui.activity_view.rows[episode_key] = row
         self.gui.download_polling = True
         program = Program(site_id="S1", corner_id="01", title="P", display_title="P", display_date="----", url="U")
         episode = Episode(id="E1", title="Ep", display_title="Ep", date="2024", display_date="2024", broadcast_time="", duration_str="", url="")

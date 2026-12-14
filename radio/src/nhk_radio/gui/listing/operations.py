@@ -71,37 +71,9 @@ class GuiOperationsMixin(MixinBase):
         self._show_episode_context_menu(position, item_id)
         return "break"
 
-    def _move_selected_tree_cell(self, tree: ttk.Treeview, step: int):
-        """←→ キーで選択セルの列を動かし、選択セル欄に出す (アクセシビリティレビュー C1)。"""
-        columns = tree["columns"]
-        if not tree.focus() or not columns:
-            return "break"
-        current = self.selected_tree_cell
-        # まだこの一覧のセルを選んでいなければ先頭列から始める
-        index = 0
-        if current is not None and current[0] == str(tree):
-            index = min(max(current[1] + step, 0), len(columns) - 1)
-        self._show_tree_cell(tree, index)
-        return "break"
-
-    def _sync_selected_tree_cell(self, tree: ttk.Treeview):
-        """行を移ったら、選択セル欄を新しい行の同じ列の値にする (C1)。"""
-        current = self.selected_tree_cell
-        if current is None or current[0] != str(tree) or not tree.focus():
-            return
-        self._show_tree_cell(tree, current[1])
-
-    def _show_tree_cell(self, tree: ttk.Treeview, index: int):
-        """フォーカス行の index 列の値を選択セル欄に出す。"""
-        values = tree.item(tree.focus(), "values")
-        value = str(values[index]) if index < len(values) else ""
-        self._set_selected_tree_cell(tree, f"#{index + 1}", value)
-
     def _sort_tree_by_selected_cell(self, tree: ttk.Treeview):
         """S キーで、選択セルの列 (未選択なら先頭列) で並べ替える。もう一度押すと逆順にする (C1)。"""
-        current = self.selected_tree_cell
-        index = current[1] if current is not None and current[0] == str(tree) else 0
-        column = tree["columns"][index]
+        column = tree["columns"][self.cell_selection.column_index(tree)]
         if tree is self.program_tree:
             self._toggle_program_sort(column)
         else:
@@ -180,7 +152,7 @@ class GuiOperationsMixin(MixinBase):
         # テストが nhk_radio.downloads 側を差し替えられるよう、呼ぶときに読み込む
         from ...downloads import find_episode_downloaded_path
 
-        episode = self.displayed_episode_map.get(item_id)
+        episode = self.episode_view.episodes_by_item.get(item_id)
         program = self.displayed_program
         if episode is None or program is None:
             return None
@@ -272,7 +244,7 @@ class GuiOperationsMixin(MixinBase):
         """保存済みエピソードの保存先フォルダを開く。"""
         from ...downloads import is_dir_within_output_dir, open_downloaded_folder, program_output_dir
 
-        if self.displayed_program is not None and item_id not in self.displayed_episode_map:
+        if self.displayed_program is not None and item_id not in self.episode_view.episodes_by_item:
             self.status_var.set("エピソード情報が見つかりません。")
             return
         found = self._find_displayed_episode_file(item_id)
@@ -319,7 +291,6 @@ class GuiOperationsMixin(MixinBase):
 
     def _delete_episode_file(self, item_id: str):
         """ファイルを削除（確認ダイアログ付き）。"""
-        from ...downloads import episode_key as _episode_key
         from ...downloads import is_within_output_dir, remove_episode_from_manifest
 
         resolved = self._resolve_episode_file(item_id)
@@ -343,7 +314,7 @@ class GuiOperationsMixin(MixinBase):
             remove_episode_from_manifest(self.output_dir, program, episode)
             self.status_var.set(f"削除しました: {path.name}")
             was_saved_only = self.episode_saved_only_var.get()
-            self.displayed_saved_keys.discard(_episode_key(episode))
+            self.saved_episodes.discard(episode)
             self.episode_view.set_saved(item_id, False)
             self._refresh_saved_only_button_state()
             self._refresh_program_overview_stats()

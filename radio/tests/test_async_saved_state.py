@@ -62,9 +62,9 @@ class AsyncSavedStateTest(unittest.TestCase):
     def _wait_saved_keys(self, timeout: float = 5.0) -> None:
         """保存状態の判定結果がキューに届くまで待ち、UI に反映する。"""
         deadline = time.monotonic() + timeout
-        while self.browser.saved_keys_queue.empty() and time.monotonic() < deadline:
+        while self.browser.saved_episodes.queue.empty() and time.monotonic() < deadline:
             time.sleep(0.01)
-        self.browser._poll_saved_keys()
+        self.browser.saved_episodes.poll()
 
     def _show_with_saved(self, program: Program, saved: set[str]) -> None:
         """番組の一覧を表示し、バックグラウンドの判定結果 (saved) を反映するまで進める。"""
@@ -94,7 +94,7 @@ class AsyncSavedStateTest(unittest.TestCase):
         self.browser.episode_saved_only_var.set(True)
         self.browser._apply_episode_filter()
 
-        self.assertEqual(list(self.browser.displayed_episode_map.values()), [EPISODES[0]])
+        self.assertEqual(list(self.browser.episode_view.episodes_by_item.values()), [EPISODES[0]])
 
     def test_overview_shows_pending_until_result_arrives(self):
         """判定が終わるまで概要の保存済み件数は「確認中」とし、結果が届いたら件数を出す。"""
@@ -109,17 +109,17 @@ class AsyncSavedStateTest(unittest.TestCase):
         self._show_with_saved(PROGRAM_A, {"e1"})
         with patch("nhk_radio.gui.listing.episodes.get_downloaded_episode_keys", return_value=set()):
             self.browser._show_episodes(PROGRAM_B, EPISODES, "loaded")
-            self.assertEqual(self.browser.displayed_saved_keys, set())
-            self.assertIsNone(self.browser.saved_keys_program_key)
+            self.assertEqual(self.browser.saved_episodes.keys, set())
+            self.assertIsNone(self.browser.saved_episodes.program_key)
             self._wait_saved_keys()
 
     def test_result_for_previous_program_is_ignored(self):
         """切り替える前の番組の判定結果が後から届いても反映しない。"""
         self.browser._show_episodes(PROGRAM_B, EPISODES, "loaded")
-        self.browser.saved_keys_queue.put((PROGRAM_A, self.browser.saved_keys_generation, {"e1"}))
-        self.browser._poll_saved_keys()
+        self.browser.saved_episodes.queue.put((PROGRAM_A, self.browser.saved_episodes.generation, {"e1"}))
+        self.browser.saved_episodes.poll()
 
-        self.assertEqual(self.browser.displayed_saved_keys, set())
+        self.assertEqual(self.browser.saved_episodes.keys, set())
 
     def test_refresh_downloaded_column_runs_in_background(self):
         """ダウンロード完了や削除の後の更新は、バックグラウンドで判定し直す。"""
@@ -128,14 +128,14 @@ class AsyncSavedStateTest(unittest.TestCase):
             self.browser._refresh_downloaded_column()
             self._wait_saved_keys()
 
-        self.assertEqual(self.browser.displayed_saved_keys, {"e2"})
-        self.assertTrue(any(self.browser._is_saved_item(iid) for iid in self.browser.displayed_episode_map))
+        self.assertEqual(self.browser.saved_episodes.keys, {"e2"})
+        self.assertTrue(any(self.browser._is_saved_item(iid) for iid in self.browser.episode_view.episodes_by_item))
 
     def test_refresh_without_displayed_program_does_nothing(self):
         """一覧を表示していなければ、判定を始めない。"""
         self.browser.displayed_program = None
-        generation = self.browser.saved_keys_generation
+        generation = self.browser.saved_episodes.generation
         self.browser._refresh_downloaded_column()
         self.browser._start_saved_keys_refresh()
 
-        self.assertEqual(self.browser.saved_keys_generation, generation)
+        self.assertEqual(self.browser.saved_episodes.generation, generation)

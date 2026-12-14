@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from nhk_radio.gui.browser import EpisodeGuiBrowser
 from nhk_radio.gui.episode_view import SAVED_CELL_TEXT
+from nhk_radio.gui.ui_settings import UiSettingsModel
 from nhk_radio.types import Episode, Program
 
 
@@ -33,8 +34,7 @@ class TestGuiComprehensive(unittest.TestCase):
 
             # 生成後に差し替える ThemeManager の代役
             tm_instance = MagicMock()
-            tm_instance.current_theme = "light"
-            tm_instance.current_font_size = 11
+            tm_instance.ui_settings = UiSettingsModel(theme="light", font_size=11)
             tm_instance.settings = {}
             tm_instance.palette = {
                 "bg": "white", "text": "black", "surface": "white",
@@ -44,8 +44,10 @@ class TestGuiComprehensive(unittest.TestCase):
             tm_instance.font_profile = {"ui_base": ("sans-serif", 12), "rowheight": 30}
 
             browser = EpisodeGuiBrowser(self.programs, self.output_dir)
-            browser.program_tree = MagicMock()
-            browser.episode_tree = MagicMock()
+            # _build_widgets を差し替えているため、ビューも代役にする
+            browser.program_view = MagicMock()
+            browser.episode_view = MagicMock()
+            browser.settings_view = MagicMock()
             browser.root = MagicMock()
             browser.theme_manager = tm_instance
             return browser
@@ -77,7 +79,7 @@ class TestGuiComprehensive(unittest.TestCase):
         """「保存済」セルのクリックで再生する機能をテスト。"""
         browser = self._create_mock_browser()
         episode = Episode(id="ep1", title="E", display_title="E", date="2024", display_date="2024", broadcast_time="", duration_str="", url="")
-        browser.displayed_episode_map = {"iid1": episode}
+        browser.episode_view.episodes_by_item = {"iid1": episode}
         browser.displayed_program = self.programs[0]
 
         with (
@@ -177,7 +179,7 @@ class TestGuiComprehensive(unittest.TestCase):
         browser._update_program_overview = MagicMock()
         browser._show_episodes = MagicMock()
         browser.episodes_cache = OrderedDict()
-        browser.episode_tree = MagicMock()
+        browser.episode_view.tree = MagicMock()
 
         program = self.programs[0]
         episodes = [
