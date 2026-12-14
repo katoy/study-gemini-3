@@ -3,8 +3,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests import _support  # noqa: F401
-
 
 class EntrypointTest(unittest.TestCase):
     def test_package_main_invokes_cli_main(self):
