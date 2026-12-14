@@ -273,6 +273,11 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         self.root.minsize(*_ROOT_WINDOW_MIN_SIZE)
         self.root.protocol("WM_DELETE_WINDOW", self._cancel)
 
+        # 起動時にウィンドウを前面に表示する
+        self.root.lift()
+        self.root.attributes('-topmost', True)
+        self.root.after_idle(lambda: self.root.attributes('-topmost', False))
+
     def _initialize_ui_state(self, programs: list[Program]) -> None:
         # ThemeManager が読み込んだ実際の値と同期 (StylingMixin で既に行われているが念のため一貫性を維持)
         tm = self.theme_manager
