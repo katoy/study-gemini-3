@@ -210,10 +210,10 @@ def resolve_program_from_url(url: str, genre: str | None = None) -> Program | No
         cached_programs = load_program_cache(genre, ttl_seconds=CACHE_TTL_INFINITE)
 
     for candidate in cached_programs or []:
-        if candidate.site_id == program.site_id and candidate.corner_id == program.corner_id:  # pragma: no cover
+        if candidate.site_id == program.site_id and candidate.corner_id == program.corner_id:
             # キャッシュ内の URL が改ざんされていても正規化済み URL を使う (S6)
             return replace(candidate, url=program.url)
-    if genre:  # pragma: no cover
+    if genre:
         program = _merge_program_genres(program, genre=genre)
     return program
 
@@ -265,7 +265,7 @@ async def _fetch_all_with_status_async() -> tuple[list[Program], bool]:
                 for s_raw in data.get("corners", []):
                     s = cast(ApiProgramRaw, s_raw)
                     key = (str(s.get("series_site_id", "")), str(s.get("corner_site_id", "")))
-                    if key not in seen:  # pragma: no cover
+                    if key not in seen:
                         seen.add(key)
                         entry = _make_entry(s)
                         programs.append(entry)
@@ -304,9 +304,9 @@ async def _fetch_all_with_status_async() -> tuple[list[Program], bool]:
                     entry = _make_entry(s, genre=g)
                     programs.append(entry)
                     program_map[key] = entry
-                else:  # pragma: no cover
+                else:
                     existing = program_map.get(key)
-                    if existing is not None:  # pragma: no cover
+                    if existing is not None:  # pragma: no branch - seen と program_map は常に一緒に更新される
                         new_entry = _merge_program_genres(
                             existing,
                             genre=g,

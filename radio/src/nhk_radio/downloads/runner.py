@@ -45,7 +45,7 @@ def _yt_dlp_command(
     cmd += ["-o", output_template]
     if max_items:
         cmd += ["--playlist-end", str(max_items)]
-    elif no_playlist:  # pragma: no cover
+    elif no_playlist:
         cmd.append("--no-playlist")
     # `-` で始まる URL をオプションと解釈させないよう、`--` の後に置く (L4)
     cmd += ["--", url]
@@ -216,9 +216,9 @@ def run_yt_dlp_subprocess(
                         on_output_path(candidate_p)
 
                 # 進捗コールバックを実行
-                if on_progress:  # pragma: no cover - 環境依存: モック stdout でのコールバック検証
+                if on_progress:
                     percent, eta, status = _parse_yt_dlp_progress(line)
-                    if percent is not None or eta is not None or status is not None:  # pragma: no cover
+                    if percent is not None or eta is not None or status is not None:
                         on_progress(percent, eta, status)
 
         # タイムアウト 120 秒で wait

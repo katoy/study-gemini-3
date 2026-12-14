@@ -26,15 +26,13 @@ class TestGuiComprehensive(unittest.TestCase):
              patch("nhk_radio.gui.browser.tk.IntVar", return_value=MagicMock()), \
              patch("nhk_radio.gui.browser.ttk.Style"), \
              patch("nhk_radio.gui.browser._load_ui_settings", return_value={}), \
-             patch("nhk_radio.gui.data_manager.DataManager"), \
-             patch("nhk_radio.gui.download_manager.DownloadManager"), \
-             patch("nhk_radio.gui.theme_manager.ThemeManager") as theme_mock, \
              patch("nhk_radio.gui.browser.EpisodeGuiBrowser._apply_current_theme"), \
              patch("nhk_radio.gui.browser.EpisodeGuiBrowser._build_widgets"), \
              patch("nhk_radio.gui.browser.EpisodeGuiBrowser._populate_programs"), \
              patch("nhk_radio.gui.browser.EpisodeGuiBrowser._start_fetch_programs"):
 
-            tm_instance = theme_mock.return_value
+            # 生成後に差し替える ThemeManager の代役
+            tm_instance = MagicMock()
             tm_instance.current_theme = "light"
             tm_instance.current_font_size = 11
             tm_instance.settings = {}
@@ -116,9 +114,6 @@ class TestGuiComprehensive(unittest.TestCase):
             patch("nhk_radio.gui.build.tk.Text"),
             patch("nhk_radio.gui.build.create_brand_logo"),
             patch("nhk_radio.gui.browser._load_ui_settings", return_value={}),
-            patch("nhk_radio.gui.data_manager.DataManager"),
-            patch("nhk_radio.gui.download_manager.DownloadManager"),
-            patch("nhk_radio.gui.theme_manager.ThemeManager"),
             patch("nhk_radio.gui.browser.EpisodeGuiBrowser._apply_current_theme"),
             patch("nhk_radio.gui.browser.EpisodeGuiBrowser._refresh_treeview_theme"),
             patch("nhk_radio.gui.browser.EpisodeGuiBrowser._populate_programs"),
@@ -129,26 +124,7 @@ class TestGuiComprehensive(unittest.TestCase):
         from contextlib import ExitStack
         with ExitStack() as stack:
             for p in patches:
-                context = stack.enter_context(p)
-                if hasattr(p, "target") and p.target == "nhk_radio.gui.theme_manager.ThemeManager":
-                    tm_instance = context.return_value
-                    tm_instance.current_theme = "light"
-                    tm_instance.current_font_size = 11
-                    tm_instance.settings = {}
-                    tm_instance.palette = {
-                        "bg": "white", "text": "black", "surface": "white",
-                        "row_odd": "gray", "dl_even": "blue", "dl_odd": "lightblue",
-                        "accent": "orange", "accent_soft": "lightorange", "border": "gray"
-                    }
-                    tm_instance.font_family = "sans-serif"
-                    tm_instance.mono_family = "monospace"
-                    tm_instance.font_profile = {
-                        "ui_base": ("sans-serif", 12), "ui_bold": ("sans-serif", 12, "bold"),
-                        "ui_small": ("sans-serif", 10), "mono": ("monospace", 12),
-                        "app_title": ("sans-serif", 20), "heading": ("sans-serif", 16),
-                        "card_title": ("sans-serif", 14), "hero_title": ("sans-serif", 18),
-                        "popup_title": ("sans-serif", 14), "rowheight": 30
-                    }
+                stack.enter_context(p)
 
             browser = EpisodeGuiBrowser(self.programs, self.output_dir)
             self.assertIsNotNone(browser.root)

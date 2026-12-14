@@ -62,19 +62,21 @@ EPISODE = Episode(id="ep1", title="t", display_title="t", date="20240415", displ
                   broadcast_time="", duration_str="", url="https://example.com/ep1")
 
 
-def test_download_episode_reports_output_path() -> None:
+def test_download_episode_reports_output_path(tmp_path: Path) -> None:
     """CLI の download_episode は、yt-dlp が出力した保存先を on_output_path に渡す。"""
     reported: list[Path] = []
+    output_dir = tmp_path / "out"
+    saved = output_dir / "20240415_番組A_t.mp3"
 
     def fake_run(cmd, *, on_progress=None, on_output_path=None, **_kwargs):
         if on_output_path:
-            on_output_path(Path("/tmp/out/20240415_番組A_t.mp3"))
+            on_output_path(saved)
         return True
 
     with patch.object(cli, "run_yt_dlp_subprocess", side_effect=fake_run):
-        assert cli.download_episode("u", Path("/tmp/out"), "tmpl", on_output_path=reported.append)
+        assert cli.download_episode("u", output_dir, "tmpl", on_output_path=reported.append)
 
-    assert reported == [Path("/tmp/out/20240415_番組A_t.mp3")]
+    assert reported == [saved]
 
 
 def test_download_selected_episodes_marks_reported_path(tmp_path: Path) -> None:

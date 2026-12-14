@@ -279,29 +279,29 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `__init__.py` | 0 | 100% |
 | `__main__.py` | 1 | 100% |
 | `_io.py` | 52 | 100% |
-| `cache.py` | 101 | 100% |
-| `cli.py` | 219 | 100% |
-| `config.py` | 143 | 100% |
+| `cache.py` | 107 | 100% |
+| `cli.py` | 234 | 100% |
+| `config.py` | 149 | 100% |
 | `constants.py` | 17 | 100% |
-| `core.py` | 261 | 100% |
+| `core.py` | 277 | 100% |
 | `downloads/__init__.py` | 5 | 100% |
-| `downloads/cleanup.py` | 84 | 100% |
-| `downloads/filesystem.py` | 175 | 100% |
-| `downloads/manifest.py` | 128 | 100% |
-| `downloads/runner.py` | 125 | 100% |
+| `downloads/cleanup.py` | 104 | 100% |
+| `downloads/filesystem.py` | 182 | 100% |
+| `downloads/manifest.py` | 161 | 100% |
+| `downloads/runner.py` | 141 | 100% |
 | `gui/__init__.py` | 2 | 100% |
 | `gui/accessibility.py` | 33 | 100% |
 | `gui/activity_view.py` | 163 | 100% |
 | `gui/build.py` | 171 | 100% |
 | `gui/episode_view.py` | 178 | 100% |
-| `gui/help_markdown.py` | 188 | 100% |
+| `gui/help_markdown.py` | 190 | 100% |
 | `gui/listing/__init__.py` | 5 | 100% |
 | `gui/program_view.py` | 121 | 100% |
 | `gui/settings_view.py` | 103 | 100% |
 | `gui/shortcuts.py` | 14 | 100% |
 | `text.py` | 157 | 100% |
-| `types.py` | 29 | 100% |
-| **合計** | **2475** | **100%** |
+| `types.py` | 32 | 100% |
+| **合計** | **2599** | **100%** |
 <!-- COVERAGE-END -->
 ## ライセンス
 

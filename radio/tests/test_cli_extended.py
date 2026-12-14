@@ -1,5 +1,6 @@
 import argparse
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -178,8 +179,9 @@ class CliExtendedTest(unittest.TestCase):
     def test_download_url_direct_failure(self):
         program = Program(site_id="S", corner_id="01", title="P", display_title="D", display_date="----", url="U")
         with (
+            tempfile.TemporaryDirectory() as tmp,
             patch.object(cli, "resolve_program_from_url", return_value=program),
-            patch.object(cli, "program_output_dir", return_value=Path("/tmp/out")),
+            patch.object(cli, "program_output_dir", return_value=Path(tmp) / "out"),
             patch.object(cli, "program_filename_template", return_value="t"),
             patch.object(cli, "_yt_dlp_command", return_value=["ls"]),
             patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=1)),

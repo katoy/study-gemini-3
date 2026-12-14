@@ -376,6 +376,24 @@ class ConfigRootDirTest(unittest.TestCase):
                 result = config._resolve_config_root_dir()
                 self.assertEqual(result, project_root / ".config")
 
+    def test_resolve_cache_root_dir_with_project_root(self):
+        """環境変数が空で project_root が見つかった場合は、その下の .cache を使う。"""
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            project_root = Path(tmp) / "project"
+            project_root.mkdir()
+            with patch("nhk_radio.config._find_project_root", return_value=project_root), \
+                 patch.dict(os.environ, {"NHK_RADIO_CACHE_DIR": ""}):
+                self.assertEqual(config._resolve_cache_root_dir(), project_root / ".cache")
+
+    def test_find_project_root_returns_dir_with_pyproject(self):
+        """config.py の親をたどり、pyproject.toml のあるフォルダを返す。"""
+        root = config._find_project_root()
+        self.assertIsNotNone(root)
+        assert root is not None
+        self.assertTrue((root / "pyproject.toml").exists())
+        self.assertTrue(Path(config.__file__).resolve().is_relative_to(root))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,13 +3,18 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import httpx
 import yt_dlp  # type: ignore[import-untyped]
 
 from nhk_radio import cache, cli, config, core, downloads, text
 from nhk_radio.types import Program
+
+# スレッド間の同期で待つ上限 (秒)。通常はすぐに通り、異常時だけテストを失敗させる
+_THREAD_SYNC_TIMEOUT_SECONDS = 5.0
+# テスト中の退避ファイルのハートビート間隔 (秒)
+_HEARTBEAT_INTERVAL_SECONDS = 0.01
 
 
 class BackendCoverageCompletionTest(unittest.TestCase):
@@ -75,8 +80,9 @@ class BackendCoverageCompletionTest(unittest.TestCase):
     def test_migrate_legacy_ui_settings_oserror(self):
         # config.py: OSError が発生しても握りつぶされること
         with (
-            patch("nhk_radio.config._resolve_cache_root_dir", return_value=Path("/tmp/cache")),
-            patch("nhk_radio.config._ui_settings_path", return_value=Path("/tmp/config/ui.json")),
+            tempfile.TemporaryDirectory() as tmp,
+            patch("nhk_radio.config._resolve_cache_root_dir", return_value=Path(tmp) / "cache"),
+            patch("nhk_radio.config._ui_settings_path", return_value=Path(tmp) / "config" / "ui.json"),
             patch.object(config.Path, "exists", side_effect=[True, False]),
             patch.object(config.Path, "replace", side_effect=OSError("rename fail")),
         ):
@@ -134,11 +140,12 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         # cli.py: 212 (sys.exit on failure)
         program = Program(title="P", display_title="P", display_date="D", site_id="S", corner_id="C", url="U")
         with (
+            tempfile.TemporaryDirectory() as tmp,
             patch.object(cli, "resolve_program_from_url", return_value=program),
             patch("subprocess.run", return_value=MagicMock(returncode=1)),
             patch.object(sys, "exit") as exit_mock
         ):
-            cli.download_url_direct("url", Path("/tmp"), None, True)
+            cli.download_url_direct("url", Path(tmp), None, True)
             exit_mock.assert_called_once_with(1)
 
     # --- core.py ---
@@ -146,6 +153,11 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         # core.py: 50-54, 64-69, 78-80 (HTTP errors)
         import asyncio
         client = MagicMock(spec=httpx.AsyncClient)
+        # 再試行の待機は実際には行わない (いずれも 2 回待ってから例外になる)
+        sleep_patcher = patch("nhk_radio.core.asyncio.sleep", new_callable=AsyncMock)
+        sleep_mock = sleep_patcher.start()
+        self.addCleanup(sleep_patcher.stop)
+        expected_delays = [call(core.HTTP_RETRY_BASE_DELAY), call(core.HTTP_RETRY_BASE_DELAY * 2)]
 
         # 1) HTTPStatusError
         resp = MagicMock(spec=httpx.Response)
@@ -155,16 +167,21 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         client.get = AsyncMock(return_value=resp)
         with self.assertRaises(httpx.HTTPStatusError):
             asyncio.run(core.http_get_json_async(client, "url"))
+        self.assertEqual(sleep_mock.await_args_list, expected_delays)
 
         # 2) ConnectError
+        sleep_mock.reset_mock()
         client.get = AsyncMock(side_effect=httpx.ConnectError("fail"))
         with self.assertRaises(httpx.ConnectError):
             asyncio.run(core.http_get_json_async(client, "url"))
+        self.assertEqual(sleep_mock.await_args_list, expected_delays)
 
         # 3) RequestError
+        sleep_mock.reset_mock()
         client.get = AsyncMock(side_effect=httpx.RequestError("fail"))
         with self.assertRaises(httpx.RequestError):
             asyncio.run(core.http_get_json_async(client, "url"))
+        self.assertEqual(sleep_mock.await_args_list, expected_delays)
 
     def test_fetch_episodes_yt_dlp_error_classification(self):
         # core.py: 312-320 (yt-dlp error msg classification)
@@ -206,6 +223,12 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         from nhk_radio.types import _normalize_string_tuple
         result = _normalize_string_tuple(["a"], fallback="a")
         self.assertEqual(result, ("a",))
+
+    def test_normalize_string_tuple_ignores_non_iterable(self):
+        # types.py: 18 (文字列でも反復可能でもない値は無視し、fallback だけを使う)
+        from nhk_radio.types import _normalize_string_tuple
+        self.assertEqual(_normalize_string_tuple(None), ())
+        self.assertEqual(_normalize_string_tuple(42, fallback="既定"), ("既定",))
 
     # --- cleanup.py ---
     def test_cleanup_partial_episode_files_no_pattern_match(self):
@@ -322,21 +345,23 @@ class BackendCoverageCompletionTest(unittest.TestCase):
     def test_download_url_direct_timeout(self):
         program = Program(title="P", display_title="P", display_date="D", site_id="S", corner_id="C", url="U")
         with (
+            tempfile.TemporaryDirectory() as tmp,
             patch.object(cli, "resolve_program_from_url", return_value=program),
             patch("subprocess.run", side_effect=subprocess.TimeoutExpired("cmd", 3600)),
             patch.object(sys, "exit") as exit_mock,
         ):
-            cli.download_url_direct("url", Path("/tmp"), None, True)
+            cli.download_url_direct("url", Path(tmp), None, True)
             exit_mock.assert_called_once_with(1)
 
     def test_download_url_direct_file_not_found(self):
         program = Program(title="P", display_title="P", display_date="D", site_id="S", corner_id="C", url="U")
         with (
+            tempfile.TemporaryDirectory() as tmp,
             patch.object(cli, "resolve_program_from_url", return_value=program),
             patch("subprocess.run", side_effect=FileNotFoundError),
             patch.object(sys, "exit") as exit_mock,
         ):
-            cli.download_url_direct("url", Path("/tmp"), None, True)
+            cli.download_url_direct("url", Path(tmp), None, True)
             exit_mock.assert_called_once_with(1)
 
     # --- core.py: M1, M8, M9 ---
@@ -503,10 +528,15 @@ class BackendCoverageCompletionTest(unittest.TestCase):
         import importlib
 
         from nhk_radio.downloads import filesystem
+        # reload はキャッシュとロックを作り直す。downloads パッケージなどが持つ参照とずれないよう元に戻す
+        original_cache = filesystem._FILE_SCAN_CACHE
+        original_lock = filesystem._FILE_SCAN_CACHE_LOCK
         with patch.dict("os.environ", {"NHK_RADIO_FILE_SCAN_CACHE_SIZE": "invalid"}):
             importlib.reload(filesystem)
             self.assertEqual(filesystem._FILE_SCAN_CACHE_MAX_SIZE, 100)
         importlib.reload(filesystem)
+        filesystem._FILE_SCAN_CACHE = original_cache
+        filesystem._FILE_SCAN_CACHE_LOCK = original_lock
 
     def test_episode_output_patterns_yt_dlp_sanitize_exception(self):
         from nhk_radio.downloads import filesystem
@@ -537,47 +567,69 @@ class BackendCoverageCompletionTest(unittest.TestCase):
 
     # --- downloads/runner.py: M10, G5 ---
     def test_run_yt_dlp_subprocess_cancel_watcher(self):
+        """キャンセル済みなら、監視スレッドがプロセスを止める。"""
         import threading
-        import time
 
         from nhk_radio.downloads import runner
         cancel_event = threading.Event()
+        terminated = threading.Event()
         mock_proc = MagicMock()
-        mock_proc.poll.side_effect = [None, None, 0]
-        mock_proc.wait.return_value = 0
+        mock_proc.poll.return_value = None
         mock_proc.stdout = []
+        mock_proc.terminate.side_effect = terminated.set
+
+        def _wait_until_terminated(timeout=None):
+            # 監視スレッドが terminate するまで本体の wait を止め、監視スレッドの処理を必ず通す
+            self.assertTrue(terminated.wait(_THREAD_SYNC_TIMEOUT_SECONDS))
+            return 0
+
+        mock_proc.wait.side_effect = _wait_until_terminated
         with patch("subprocess.Popen", return_value=mock_proc):
             cancel_event.set()
             res = runner.run_yt_dlp_subprocess(["test"], cancel_event=cancel_event)
-            time.sleep(0.15)
-            self.assertFalse(res)
+        self.assertFalse(res)
+        mock_proc.terminate.assert_called_once_with()
 
     def test_run_yt_dlp_subprocess_on_process_and_watcher_timeout(self):
         """on_process にプロセスを渡し、未キャンセル時は監視スレッドが待機を繰り返す。"""
         import threading
-        import time
 
         from nhk_radio.downloads import runner
 
-        polls = iter([None, None, None])
+        class _TimeoutEvent(threading.Event):
+            """wait() を、待たずにタイムアウトしたものとして扱う Event。"""
+
+            def wait(self, timeout: float | None = None) -> bool:
+                return False
+
+        watcher_saw_exit = threading.Event()
+        polls = iter([None, None])
+
+        def _poll():
+            # 2 回は実行中、3 回目で終了を返す。終了を返したら監視スレッドは抜ける
+            result = next(polls, 0)
+            if result is not None:
+                watcher_saw_exit.set()
+            return result
+
         mock_proc = MagicMock()
-        mock_proc.poll.side_effect = lambda: next(polls, 0)
+        mock_proc.poll.side_effect = _poll
         mock_proc.wait.return_value = 0
 
-        def _slow_stdout():
-            # 監視スレッドが wait のタイムアウトを複数回経験できるだけ出力を遅らせる
-            time.sleep(0.35)
+        def _stdout_after_watcher():
+            # 監視スレッドが待機のタイムアウトを 2 回経てプロセスの終了を見るまで、出力を終えない
+            self.assertTrue(watcher_saw_exit.wait(_THREAD_SYNC_TIMEOUT_SECONDS))
             yield from ()
 
-        mock_proc.stdout = _slow_stdout()
+        mock_proc.stdout = _stdout_after_watcher()
         received = []
         with patch("subprocess.Popen", return_value=mock_proc):
             res = runner.run_yt_dlp_subprocess(
-                ["test"], cancel_event=threading.Event(), on_process=received.append
+                ["test"], cancel_event=_TimeoutEvent(), on_process=received.append
             )
         self.assertTrue(res)
         self.assertEqual(received, [mock_proc])
-        self.assertGreaterEqual(mock_proc.poll.call_count, 2)
+        self.assertEqual(mock_proc.poll.call_count, 3)
 
     def test_run_yt_dlp_subprocess_on_output_path(self):
         from nhk_radio.downloads import runner
@@ -590,6 +642,66 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             runner.run_yt_dlp_subprocess(["test"], on_output_path=captured.append)
             self.assertEqual(len(captured), 1)
             self.assertEqual(captured[0], Path("/path/to/downloaded.mp3"))
+
+    def test_run_yt_dlp_subprocess_reports_only_paths_and_parsed_progress(self):
+        """保存先はフォルダを含むパスの行だけ、進捗は解釈できた行だけを伝える。"""
+        from nhk_radio.downloads import runner
+        captured = []
+        progress = []
+        mock_proc = MagicMock()
+        mock_proc.wait.return_value = 0
+        mock_proc.stdout = [
+            "downloaded.mp3\n",  # ファイル名だけの行は保存先として扱わない
+            "[info] 情報\n",  # 進捗ではない行
+            "[download]  50.0% of 1.00MiB ETA 00:10\n",
+            "/path/to/downloaded.mp3\n",
+        ]
+        with patch("subprocess.Popen", return_value=mock_proc):
+            res = runner.run_yt_dlp_subprocess(
+                ["test"],
+                on_progress=lambda *args: progress.append(args),
+                on_output_path=captured.append,
+            )
+        self.assertTrue(res)
+        self.assertEqual(captured, [Path("/path/to/downloaded.mp3")])
+        self.assertEqual(progress, [(50.0, "00:10", "ダウンロード中...")])
+
+    def test_terminate_process_on_windows_does_not_use_process_group(self):
+        """Windows ではプロセスグループを使わず、terminate だけを呼ぶ。"""
+        from types import SimpleNamespace
+
+        from nhk_radio.downloads import runner
+        process = MagicMock()
+        with (
+            patch.object(runner, "sys", SimpleNamespace(platform="win32")),
+            patch("os.killpg") as killpg_mock,
+        ):
+            runner._terminate_process(process)
+        killpg_mock.assert_not_called()
+        process.terminate.assert_called_once_with()
+
+    def test_run_yt_dlp_subprocess_on_windows_does_not_start_new_session(self):
+        """Windows では start_new_session を渡さずに yt-dlp を起動する。"""
+        from types import SimpleNamespace
+
+        from nhk_radio.downloads import runner
+        mock_proc = MagicMock()
+        mock_proc.wait.return_value = 0
+        mock_proc.stdout = []
+        with (
+            patch.object(runner, "sys", SimpleNamespace(platform="win32")),
+            patch("subprocess.Popen", return_value=mock_proc) as popen_mock,
+        ):
+            self.assertTrue(runner.run_yt_dlp_subprocess(["test"]))
+        self.assertNotIn("start_new_session", popen_mock.call_args.kwargs)
+
+    def test_yt_dlp_command_without_playlist_options(self):
+        """件数も単一指定も無いときは、プレイリストの指定を付けない。"""
+        from nhk_radio.downloads import runner
+        cmd = runner._yt_dlp_command("https://e", "out.%(ext)s", audio_only=False, no_playlist=False)
+        self.assertNotIn("--no-playlist", cmd)
+        self.assertNotIn("--playlist-end", cmd)
+        self.assertEqual(cmd[-4:], ["-o", "out.%(ext)s", "--", "https://e"])
 
     def test_run_yt_dlp_subprocess_error_logging(self):
         from nhk_radio.downloads import runner
@@ -724,6 +836,55 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             self.assertFalse(bak_file.exists())
             # 別のエピソードのバックアップはそのまま残っていること
             self.assertTrue(other_bak.exists())
+
+    def test_cleanup_partial_episode_files_logs_backup_restore_error(self):
+        """退避ファイルを元に戻せなくても、記録だけして処理を続ける。"""
+        from nhk_radio.downloads import cleanup
+        from nhk_radio.types import Episode
+        program = Program(title="テスト番組", display_title="テスト番組", display_date="D", site_id="S", corner_id="C", url="U")
+        episode = Episode(id="ep1", title="回1", display_title="回1", date="2024-04-15", display_date="2024-04-15", broadcast_time="", duration_str="", url="")
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = Path(td)
+            p_dir = tmp_path / "S_C"
+            p_dir.mkdir()
+            bak_file = p_dir / ("2024-04-15_テスト番組_回1.m4a" + cleanup.BACKUP_SUFFIX)
+            bak_file.write_text("backup-content", encoding="utf-8")
+
+            with (
+                patch.object(Path, "replace", side_effect=OSError("busy")),
+                patch("nhk_radio.downloads.cleanup.logger") as log_mock,
+            ):
+                cleanup.cleanup_partial_episode_files(tmp_path, program, episode)
+
+            self.assertTrue(bak_file.exists())
+            log_mock.debug.assert_called_once()
+            self.assertIn("バックアップファイルの整理に失敗", log_mock.debug.call_args.args[0])
+
+    def test_cleanup_residual_backup_files_skips_unreadable_program_dir(self):
+        """読めない番組フォルダは飛ばし、ほかのフォルダの退避ファイルは整理する。"""
+        from nhk_radio.downloads import cleanup
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = Path(td)
+            readable_dir = tmp_path / "prog1"
+            unreadable_dir = tmp_path / "prog2"
+            readable_dir.mkdir()
+            unreadable_dir.mkdir()
+            (readable_dir / ("file1.m4a" + cleanup.BACKUP_SUFFIX)).write_text("c1", encoding="utf-8")
+            skipped_bak = unreadable_dir / ("file2.m4a" + cleanup.BACKUP_SUFFIX)
+            skipped_bak.write_text("c2", encoding="utf-8")
+            real_iterdir = Path.iterdir
+
+            def _iterdir(path: Path):
+                if path == unreadable_dir:
+                    raise PermissionError("denied")
+                return real_iterdir(path)
+
+            with patch.object(Path, "iterdir", _iterdir):
+                cleaned = cleanup.cleanup_residual_backup_files(tmp_path)
+
+            self.assertEqual(cleaned, 1)
+            self.assertTrue((readable_dir / "file1.m4a").exists())
+            self.assertTrue(skipped_bak.exists())
 
     def test_cleanup_residual_backup_files(self):
         from nhk_radio.downloads import cleanup
@@ -991,8 +1152,9 @@ class BackendCoverageCompletionTest(unittest.TestCase):
     def test_download_worker_backup_heartbeat_during_long_download(self):
         import os
         import threading
-        import time
+        from types import SimpleNamespace
 
+        from nhk_radio.gui import download_manager
         from nhk_radio.gui.download_manager import DownloadManager
         from nhk_radio.types import Episode
         program = Program(title="番組", display_title="番組", display_date="D", site_id="S", corner_id="C", url="U")
@@ -1005,17 +1167,28 @@ class BackendCoverageCompletionTest(unittest.TestCase):
             original_file.write_text("original content")
             backup_file = p_dir / ("20240401_番組_第1回.mp3" + downloads.BACKUP_SUFFIX)
             observed: dict[str, int] = {}
+            worker_thread = threading.current_thread()
+            heartbeat_touched = threading.Event()
+
+            def _utime_and_notify(path, *args, **kwargs):
+                # download_manager の os.utime だけを差し替え、ハートビートのスレッドからの更新を知らせる
+                os.utime(path, *args, **kwargs)
+                if threading.current_thread() is not worker_thread:
+                    heartbeat_touched.set()
 
             def fake_run(*_args, **_kwargs):
                 # 長時間 DL を模擬: 退避ファイルの mtime を古くした後、ハートビートで更新されること
                 os.utime(backup_file, (1_000_000_000, 1_000_000_000))
-                time.sleep(0.3)
+                # 古くした後のハートビートによる更新を待つ (時間待ちに頼らない)
+                heartbeat_touched.clear()
+                self.assertTrue(heartbeat_touched.wait(_THREAD_SYNC_TIMEOUT_SECONDS))
                 observed["cleaned"] = downloads.cleanup_residual_backup_files(out, min_age_seconds=1.0)
                 return False
 
             dm = DownloadManager(out, True, MagicMock())
             with (
-                patch("nhk_radio.gui.download_manager.BACKUP_HEARTBEAT_INTERVAL_SECONDS", 0.05),
+                patch.object(download_manager, "os", SimpleNamespace(utime=_utime_and_notify)),
+                patch("nhk_radio.gui.download_manager.BACKUP_HEARTBEAT_INTERVAL_SECONDS", _HEARTBEAT_INTERVAL_SECONDS),
                 patch("nhk_radio.gui.download_manager.run_yt_dlp_subprocess", side_effect=fake_run),
             ):
                 dm._download_worker(program, episode, "ep_key", threading.Event())

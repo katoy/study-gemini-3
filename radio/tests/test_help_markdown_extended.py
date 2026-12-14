@@ -150,5 +150,15 @@ Normal paragraph with **strong** and `code`.
         # "Line 1 Line 2" で段落が終了し、見出しで break されることを確認
         text_widget.insert.assert_any_call("end", "Line 1 Line 2", ("body",))
 
+    def test_render_help_markdown_unclosed_code_block(self):
+        """閉じる ``` が無いコードブロックは、文末までをコードとして描画する。"""
+        text_widget = MagicMock()
+
+        markdown = "```\nprint(1)\nprint(2)"
+        sections = help_markdown.render_help_markdown(text_widget, markdown, MagicMock(), MagicMock())
+
+        text_widget.insert.assert_any_call("end", "print(1)\nprint(2)\n\n", ("codeblock",))
+        self.assertEqual(sections, [])
+
 if __name__ == "__main__":
     unittest.main()

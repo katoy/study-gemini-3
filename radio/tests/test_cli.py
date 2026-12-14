@@ -1,8 +1,9 @@
 import argparse
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from nhk_radio import cli
 from nhk_radio.types import Episode, Program
@@ -84,6 +85,28 @@ class CliHelpersTest(unittest.TestCase):
         write_mock.assert_any_call("\n")
         self.assertGreaterEqual(flush_mock.call_count, 2)
 
+    def test_download_episode_skips_small_progress_changes(self):
+        """進捗の値が無いときや、前回から 1% 未満しか進んでいないときは表示を更新しない。"""
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(cli, "download_episode_command", return_value=["ls"]),
+            patch("nhk_radio.cli.run_yt_dlp_subprocess") as run_mock,
+            patch.object(cli.sys.stdout, "write") as write_mock,
+            patch.object(cli.sys.stdout, "flush"),
+        ):
+            def simulate_progress(cmd, on_progress, on_output_path=None):
+                on_progress(None, None, "変換中...")
+                on_progress(10.0, None, "downloading")
+                on_progress(10.5, None, "downloading")
+                on_progress(11.0, None, "downloading")
+                return True
+            run_mock.side_effect = simulate_progress
+            self.assertTrue(cli.download_episode("http://url", Path(tmp), "tmpl"))
+        self.assertEqual(
+            write_mock.call_args_list,
+            [call("\r  進捗:  10.0%"), call("\r  進捗:  11.0%"), call("\n")],
+        )
+
     def test_download_episode_cleans_up_process_on_unexpected_error(self):
         with (
             patch.object(cli, "download_episode_command", return_value=["ls"]),
@@ -97,8 +120,9 @@ class CliHelpersTest(unittest.TestCase):
     def test_download_url_direct_success(self):
         program = Program(site_id="S", corner_id="01", title="P", display_title="D", display_date="----", url="U")
         with (
+            tempfile.TemporaryDirectory() as tmp,
             patch.object(cli, "resolve_program_from_url", return_value=program),
-            patch.object(cli, "program_output_dir", return_value=Path("/tmp/out")),
+            patch.object(cli, "program_output_dir", return_value=Path(tmp) / "out"),
             patch.object(cli, "program_filename_template", return_value="t"),
             patch.object(cli, "_yt_dlp_command", return_value=["ls"]),
             patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess(args=[], returncode=0)) as run_mock,
@@ -140,6 +164,23 @@ class CliHelpersTest(unittest.TestCase):
             result = cli._download_selected_episodes(program, episodes, Path("/tmp"), audio_only=True)
         self.assertEqual(result, (1, 0))
         logger_mock.warning.assert_called_with("ダウンロード履歴の記録に失敗: E1")
+
+    def test_download_selected_episodes_cleans_up_on_keyboard_interrupt(self):
+        """ダウンロード中に中断されたら、途中のファイルを片付けてから中断を伝える。"""
+        program = Program(site_id="S", corner_id="01", title="P", display_title="P", display_date="----", url="U")
+        episodes = [Episode(id="ep1", title="E1", display_title="E1", date="20240415", display_date="2024-04-15(月)", broadcast_time="", duration_str="", url="U")]
+        with tempfile.TemporaryDirectory() as tmp:
+            output_dir = Path(tmp)
+            with (
+                patch.object(cli, "is_episode_downloaded", return_value=False),
+                patch.object(cli, "download_episode", side_effect=KeyboardInterrupt),
+                patch.object(cli, "cleanup_partial_episode_files") as cleanup_mock,
+                patch("nhk_radio.cli.logger") as logger_mock,
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                cli._download_selected_episodes(program, episodes, output_dir, audio_only=True)
+        cleanup_mock.assert_called_once_with(output_dir, program, episodes[0])
+        logger_mock.info.assert_called_with("ダウンロードが中断されました。")
 
     def test_interactive_cli_fallback_flow(self):
         program = Program(site_id="S", corner_id="01", title="P", display_title="P", display_date="----", url="U")

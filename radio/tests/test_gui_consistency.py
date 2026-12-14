@@ -1,3 +1,4 @@
+import tempfile
 import tkinter as tk
 import unittest
 from contextlib import suppress
@@ -20,7 +21,6 @@ class GuiConsistencyTest(unittest.TestCase):
             self.root = MagicMock(spec=tk.Tk)
 
         # 2) 依存マネージャーをモックし、必要な属性値を設定
-        self.dm_mock = MagicMock()
         self.tm_mock = MagicMock()
         self.tm_mock.current_theme = "light"
         self.tm_mock.current_font_size = 11
@@ -39,17 +39,19 @@ class GuiConsistencyTest(unittest.TestCase):
 
         self.patchers = [
             patch("nhk_radio.gui.browser.tk.Tk", return_value=self.root),
-            patch("nhk_radio.gui.data_manager.DataManager", return_value=self.dm_mock),
             patch("nhk_radio.gui.styling.ThemeManager", return_value=self.tm_mock),
-            patch("nhk_radio.gui.download_manager.DownloadManager"),
+            # 起動時の後片付けスレッドが出力先を走査しないよう止める
+            patch("nhk_radio.gui.browser.EpisodeGuiBrowser._start_residual_backup_cleanup"),
             patch("nhk_radio.gui.toolkit.ttk.Style"),
         ]
         for p in self.patchers:
             p.start()
 
         # 3) EpisodeGuiBrowser を作成 (初期化時のクラッシュをこの時点で検知)
+        output_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(output_tmp.cleanup)
         try:
-            self.browser = EpisodeGuiBrowser([], Path("/tmp"))
+            self.browser = EpisodeGuiBrowser([], Path(output_tmp.name))
         except Exception as e:
             # setUpでの失敗を分かりやすく表示
             self.browser = None
