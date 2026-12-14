@@ -272,7 +272,7 @@ radio/
 GUI フォルダを除く全モジュールで 100% のステートメント・ブランチカバレッジを達成しました。
 
 <!-- COVERAGE-BEGIN -->
-最終計測: 2026-11-18
+最終計測: 2026-12-14
 
 | モジュール | ステートメント数 | カバレッジ |
 |:----------|----------------:|----------:|
@@ -290,17 +290,17 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `downloads/manifest.py` | 128 | 100% |
 | `downloads/runner.py` | 125 | 100% |
 | `gui/__init__.py` | 2 | 100% |
-| `gui/activity_view.py` | 143 | 92% |
-| `gui/build.py` | 164 | 95% |
-| `gui/episode_view.py` | 153 | 95% |
+| `gui/activity_view.py` | 143 | 100% |
+| `gui/build.py` | 164 | 100% |
+| `gui/episode_view.py` | 153 | 100% |
 | `gui/help_markdown.py` | 188 | 100% |
 | `gui/listing/__init__.py` | 5 | 100% |
-| `gui/program_view.py` | 106 | 96% |
+| `gui/program_view.py` | 106 | 100% |
 | `gui/settings_view.py` | 101 | 100% |
 | `gui/shortcuts.py` | 14 | 100% |
 | `text.py` | 157 | 100% |
 | `types.py` | 29 | 100% |
-| **合計** | **2370** | **99%** |
+| **合計** | **2370** | **100%** |
 <!-- COVERAGE-END -->
 ## ライセンス
 
