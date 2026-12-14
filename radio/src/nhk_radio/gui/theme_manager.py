@@ -69,7 +69,8 @@ class ThemeManager:
 
         self.root.configure(background=p["bg"])
         self.style.theme_use("clam")
-        self.style.configure(".", background=p["bg"], foreground=p["text"], font=f["ui_base"])
+        # フォーカス枠は既定の黒だと暗いテーマで見えないため、本文色で描く (アクセシビリティレビュー B6)
+        self.style.configure(".", background=p["bg"], foreground=p["text"], font=f["ui_base"], focuscolor=p["text"])
         self.style.configure("TFrame", background=p["bg"])
         self.style.configure("TLabel", background=p["bg"], foreground=p["text"], font=f["ui_base"])
 
@@ -89,15 +90,29 @@ class ThemeManager:
         return int(config.DEFAULT_UI_FONT_SIZE_PT)
 
     def _get_palette(self, theme_name: str) -> dict[str, str]:
+        # 選択行は行の背景と 3:1 以上の差を付け、矢印キーで動いた位置が見えるようにする (アクセシビリティレビュー A2)
+        # input_border は入力欄の枠。背景と 3:1 以上の差を付ける (C4)
+        if theme_name == "high_contrast":
+            # 黒地に白文字。選択は Windows のハイコントラストに近い水色、操作部品は黄色 (C6)
+            return {
+                "bg": "#000000", "surface": "#000000", "surface_alt": "#000000",
+                "text": "#FFFFFF", "text_sub": "#E6E6E6", "primary": "#FFFF00",
+                "accent": "#FFFF00", "accent_soft": "#000000", "accent_dark": "#FFD200",
+                "border": "#FFFFFF", "border_strong": "#FFFFFF", "head_bg": "#1A1A1A",
+                "selected_bg": "#1AEBFF", "selected_fg": "#000000",
+                "row_odd": "#000000", "dl_even": "#000000", "dl_odd": "#000000",
+                "input_bg": "#000000", "input_border": "#FFFFFF", "on_accent": "#000000",
+                "error_bg": "#000000", "error_fg": "#FFB3B3",
+            }
         if theme_name == "dark":
             return {
                 "bg": "#121212", "surface": "#1E1E1E", "surface_alt": "#242424",
                 "text": "#E0E0E0", "text_sub": "#AAAAAA", "primary": "#4dabf7",
                 "accent": "#ff922b", "accent_soft": "#2C2014", "accent_dark": "#D97706",
                 "border": "#333333", "border_strong": "#404040", "head_bg": "#252525",
-                "selected_bg": "#2B5A8C", "selected_fg": "#FFFFFF",
+                "selected_bg": "#4dabf7", "selected_fg": "#000000",
                 "row_odd": "#1A1A1A", "dl_even": "#121212", "dl_odd": "#1A1A1A",
-                "input_bg": "#2D2D2D", "on_accent": "#000000",
+                "input_bg": "#2D2D2D", "input_border": "#9E9A91", "on_accent": "#000000",
                 "error_bg": "#450A0A", "error_fg": "#FECACA",
             }
         return {
@@ -105,9 +120,9 @@ class ThemeManager:
             "text": "#212529", "text_sub": "#495057", "primary": "#1971C2",
             "accent": "#C44102", "accent_soft": "#FFF4E6", "accent_dark": "#A33702",
             "border": "#DEE2E6", "border_strong": "#CED4DA", "head_bg": "#E9ECEF",
-            "selected_bg": "#E7F5FF", "selected_fg": "#000000",
+            "selected_bg": "#1971C2", "selected_fg": "#FFFFFF",
             "row_odd": "#F1F3F5", "dl_even": "#F8F9FA", "dl_odd": "#F1F3F5",
-            "input_bg": "#FFFFFF", "on_accent": "#FFFFFF",
+            "input_bg": "#FFFFFF", "input_border": "#868E96", "on_accent": "#FFFFFF",
             "error_bg": "#FEE2E2", "error_fg": "#991B1B",
         }
 
@@ -162,9 +177,9 @@ class ThemeManager:
             fieldbackground=p["surface"],
             borderwidth=0,
             highlightthickness=0,
-            focuscolor="",
-            focusthickness=0
         )
+        # Tk 9 の一覧は、フォーカスのある行を Row スタイルの枠 (既定は黒) で示す。本文色にして暗いテーマでも見せる (A2)
+        self.style.configure("Row", focuscolor=p["text"])
         self.style.layout("Treeview.Item",
             [('Treeitem.padding', {'sticky': 'nswe', 'children': [
                 ('Treeitem.text', {'sticky': 'nswe'})
@@ -179,22 +194,51 @@ class ThemeManager:
     def _configure_buttons(self, p, f):
         self.style.configure("TButton", font=f["ui_base"], padding=(14, 8), relief="flat")
         self.style.configure("Accent.TButton", font=f["ui_bold"], padding=(16, 9), background=p["accent"], foreground=p["on_accent"])
-        self.style.map("Accent.TButton", background=[("active", p["accent_dark"]), ("disabled", p["head_bg"])])
+        # 無効時も何のボタンか読めるよう、文字色を補足の文字色にする (アクセシビリティレビュー C5)
+        self.style.map(
+            "Accent.TButton",
+            background=[("active", p["accent_dark"]), ("disabled", p["head_bg"])],
+            foreground=[("disabled", p["text_sub"])],
+        )
         sec_bg = p["accent_soft"] if self.current_theme == "light" else p["surface_alt"]
         sec_fg = p["accent_dark"] if self.current_theme == "light" else p["text"]
+        # 背景と同じ色のボタンでも形が分かるよう、ダーク以外は枠を描く (ハイコントラストは白い枠: C6)
+        relief = "flat" if self.current_theme == "dark" else "solid"
         for name in ["Quiet.TButton", "RajiruLink.TButton", "Toggle.TButton", "FontStep.TButton", "DownloadJobAction.TButton"]:
-            self.style.configure(name, background=sec_bg, foreground=sec_fg, relief="solid" if self.current_theme == "light" else "flat")
+            self.style.configure(name, background=sec_bg, foreground=sec_fg, relief=relief)
+            if self.current_theme == "high_contrast":
+                self.style.configure(name, bordercolor=p["border"])
         # アクティビティのジョブ行・見出しは行を低く保つため余白を詰める (L7)
         self.style.configure("DownloadJobAction.TButton", padding=(10, 2))
 
     def _configure_inputs(self, p, f):
-        self.style.configure("TEntry", fieldbackground=p["input_bg"], foreground=p["text"], insertcolor=p["text"])
+        # 入力欄の枠は背景と 3:1 以上の差を付け、フォーカス時は primary で示す (アクセシビリティレビュー B6, C4)
+        self.style.configure(
+            "TEntry",
+            fieldbackground=p["input_bg"],
+            foreground=p["text"],
+            insertcolor=p["text"],
+            bordercolor=p["input_border"],
+        )
         # 読み取り専用 (選択セル欄など) でも既定の明るい背景にせず、テーマの配色で読めるようにする
-        self.style.map("TEntry", fieldbackground=[("readonly", p["input_bg"])], foreground=[("readonly", p["text"])])
-        self.style.configure("TCombobox", fieldbackground=p["input_bg"], background=p["input_bg"], foreground=p["text"], arrowcolor=p["text"])
+        self.style.map(
+            "TEntry",
+            fieldbackground=[("readonly", p["input_bg"])],
+            foreground=[("readonly", p["text"])],
+            bordercolor=[("focus", p["primary"])],
+        )
+        self.style.configure(
+            "TCombobox",
+            fieldbackground=p["input_bg"],
+            background=p["input_bg"],
+            foreground=p["text"],
+            arrowcolor=p["text"],
+            bordercolor=p["input_border"],
+        )
         self.style.map("TCombobox",
             fieldbackground=[("readonly", p["input_bg"])],
-            foreground=[("readonly", p["text"])]
+            foreground=[("readonly", p["text"])],
+            bordercolor=[("focus", p["primary"])],
         )
         self.style.configure("Search.TCombobox", fieldbackground=p["input_bg"], background=p["input_bg"], foreground=p["text"], arrowcolor=p["text"])
 
@@ -219,4 +263,6 @@ class ThemeManager:
         self.style.configure("CardTitle.TLabel", font=f["card_title"], foreground=p["text"], background=p["surface"])
         self.style.configure("HeroTitle.TLabel", font=f["hero_title"], foreground=p["text"], background=p["accent_soft"])
         self.style.configure("Status.TLabel", font=f["ui_small"], foreground=p["text_sub"], background=p["bg"])
+        # ジョブ行の進捗・状態。文字サイズの設定に従わせる (アクセシビリティレビュー B4)
+        self.style.configure("JobMeta.TLabel", font=f["ui_small"])
         self.style.configure("ErrorBanner.TLabel", font=f["ui_base"], foreground=p["error_fg"], background=p["error_bg"])

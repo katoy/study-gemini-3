@@ -7,6 +7,7 @@ from typing import Any
 
 from ..downloads import _episode_key, _format_download_eta, _format_download_percent
 from ..types import Episode
+from .accessibility import set_accessible_description, set_accessible_name
 from .toolkit import tk, ttk
 
 # 失敗理由ラベルの折り返し幅 (px)
@@ -136,6 +137,7 @@ class ActivityView:
         row = self.rows.get(episode_key)
         if row is None:
             return
+        title = row["title"]
         row["state"] = "done"
         row["status_var"].set(status)
         row["progress"].stop()
@@ -148,8 +150,12 @@ class ActivityView:
         if on_retry is not None:
             # 失敗・中断した行はその場でやり直せるようにする (行の削除は「完了分をクリア」で行う)
             row["action_button"].configure(text="再試行", command=on_retry)
+            set_accessible_name(row["action_button"], f"{title} を再試行")
         else:
             row["action_button"].configure(text="削除", command=lambda: self.remove(episode_key))
+            set_accessible_name(row["action_button"], f"{title} を一覧から削除")
+        # 状態と失敗理由をボタンの説明にして、Tab で移ったときに読まれるようにする (アクセシビリティレビュー B5)
+        set_accessible_description(row["action_button"], f"{status} {reason}" if reason else status)
         self._update_summary()
 
     def remove(self, episode_key: str) -> None:
@@ -191,26 +197,42 @@ class ActivityView:
         if auto_scroll:
             self.canvas.yview_moveto(1.0)
 
+    def _scroll_into_view(self, frame: Any) -> None:
+        """Tab で移ったジョブ行が隠れていたら、見える位置までスクロールする (アクセシビリティレビュー B7)。"""
+        total = self.inner.winfo_height()
+        if total <= 0:
+            return
+        top = frame.winfo_y()
+        bottom = top + frame.winfo_height()
+        view_top, view_bottom = (fraction * total for fraction in self.canvas.yview())
+        if top < view_top:
+            self.canvas.yview_moveto(top / total)
+        elif bottom > view_bottom:
+            self.canvas.yview_moveto((bottom - (view_bottom - view_top)) / total)
+
     def _create_job_widgets(self, episode: Episode, episode_key: str) -> dict[str, Any]:
         # 初期高さでも 3 件程度見えるよう、1 ジョブを 1 行にまとめる (L7)
         frame = ttk.Frame(self.inner, style="Card.TFrame")
         frame.columnconfigure(0, weight=1)
+        title = episode.display_title or episode.title
         # 長いタイトルは右端で切れる。最低限の文字数分の幅は確保する
         ttk.Label(
-            frame, text=episode.display_title or episode.title, style="Bold.TLabel", width=JOB_TITLE_MIN_CHARS
+            frame, text=title, style="Bold.TLabel", width=JOB_TITLE_MIN_CHARS
         ).grid(
             row=0, column=0, sticky="ew", padx=(10, 6), pady=JOB_ROW_PAD_Y
         )
         progress = ttk.Progressbar(frame, mode="indeterminate", length=JOB_PROGRESS_LENGTH)
         progress.grid(row=0, column=1, sticky="ew", padx=6, pady=JOB_ROW_PAD_Y)
         progress.start(10)
+        set_accessible_name(progress, f"{title} の進捗")
         percent_var = tk.StringVar(value="--%")
         progress_meta_var = tk.StringVar(value="--% / 残り --:--")
-        ttk.Label(frame, textvariable=progress_meta_var, font=("", 9), width=18, anchor="e").grid(
+        # 文字サイズの設定に従うスタイルを使う (アクセシビリティレビュー B4)
+        ttk.Label(frame, textvariable=progress_meta_var, style="JobMeta.TLabel", width=18, anchor="e").grid(
             row=0, column=2, sticky="e", padx=6, pady=JOB_ROW_PAD_Y
         )
         status_var = tk.StringVar(value="準備中...")
-        ttk.Label(frame, textvariable=status_var, font=("", 9), width=10, anchor="e").grid(
+        ttk.Label(frame, textvariable=status_var, style="JobMeta.TLabel", width=10, anchor="e").grid(
             row=0, column=3, sticky="e", padx=6, pady=JOB_ROW_PAD_Y
         )
         action_button = ttk.Button(
@@ -221,6 +243,9 @@ class ActivityView:
             style="DownloadJobAction.TButton",
         )
         action_button.grid(row=0, column=4, padx=(6, 10), pady=JOB_ROW_PAD_Y)
+        # 全行で同じ「中止」にならないよう、読み上げ用の名前に回のタイトルを入れる (アクセシビリティレビュー B2)
+        set_accessible_name(action_button, f"{title} を中止")
+        action_button.bind("<FocusIn>", lambda _event: self._scroll_into_view(frame), add="+")
         # 失敗理由は失敗時だけ表示する (F4)
         reason_var = tk.StringVar(value="")
         reason_label = ttk.Label(
@@ -230,6 +255,7 @@ class ActivityView:
         reason_label.grid_remove()
         return {
             "frame": frame,
+            "title": title,
             "status_var": status_var,
             "progress": progress,
             "percent_var": percent_var,

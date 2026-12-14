@@ -4,12 +4,16 @@ import logging
 import tkinter as tk
 import tkinter.messagebox as mb
 from tkinter import ttk
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ..protocols import GuiBrowserProtocol
 
 logger = logging.getLogger(__name__)
+
+# キーボードで開くメニューを、行の左端からずらして出す量 (px)
+KEYBOARD_MENU_OFFSET_X = 24
 
 
 class GuiOperationsMixin:
@@ -60,6 +64,59 @@ class GuiOperationsMixin:
             return
         self.episode_tree.selection_set(item_id)
         self._show_episode_context_menu(event, item_id)
+
+    def _on_episode_tree_menu_key(self, _event=None):
+        """Shift+F10 やメニューキーで、フォーカス行の右クリックメニューを開く (アクセシビリティレビュー A1)。"""
+        tree = self.episode_tree
+        item_id = tree.focus() or next(iter(tree.selection()), "")
+        if not item_id:
+            return "break"
+        tree.selection_set(item_id)
+        tree.see(item_id)
+        tree.update_idletasks()
+        bbox = tree.bbox(item_id)
+        x, y = (bbox[0] + KEYBOARD_MENU_OFFSET_X, bbox[1] + bbox[3]) if bbox else (0, 0)
+        position = SimpleNamespace(x_root=tree.winfo_rootx() + x, y_root=tree.winfo_rooty() + y)
+        self._show_episode_context_menu(position, item_id)
+        return "break"
+
+    def _move_selected_tree_cell(self, tree: ttk.Treeview, step: int):
+        """←→ キーで選択セルの列を動かし、選択セル欄に出す (アクセシビリティレビュー C1)。"""
+        columns = tree["columns"]
+        if not tree.focus() or not columns:
+            return "break"
+        current = self.selected_tree_cell
+        # まだこの一覧のセルを選んでいなければ先頭列から始める
+        index = 0
+        if current is not None and current[0] == str(tree):
+            index = min(max(current[1] + step, 0), len(columns) - 1)
+        self._show_tree_cell(tree, index)
+        return "break"
+
+    def _sync_selected_tree_cell(self, tree: ttk.Treeview):
+        """行を移ったら、選択セル欄を新しい行の同じ列の値にする (C1)。"""
+        current = self.selected_tree_cell
+        if current is None or current[0] != str(tree) or not tree.focus():
+            return
+        self._show_tree_cell(tree, current[1])
+
+    def _show_tree_cell(self, tree: ttk.Treeview, index: int):
+        """フォーカス行の index 列の値を選択セル欄に出す。"""
+        values = tree.item(tree.focus(), "values")
+        value = str(values[index]) if index < len(values) else ""
+        self._set_selected_tree_cell(tree, f"#{index + 1}", value)
+
+    def _sort_tree_by_selected_cell(self, tree: ttk.Treeview):
+        """S キーで、選択セルの列 (未選択なら先頭列) で並べ替える。もう一度押すと逆順にする (C1)。"""
+        current = self.selected_tree_cell
+        index = current[1] if current is not None and current[0] == str(tree) else 0
+        column = tree["columns"][index]
+        if tree is self.program_tree:
+            self._toggle_program_sort(column)
+        else:
+            self._toggle_episode_sort(column)
+        self.status_var.set(f"{self._tree_label(tree)}を「{tree.heading(column, 'text')}」で並べ替えました。")
+        return "break"
 
     def _show_episode_context_menu(self, event, item_id: str):
         """エピソード右クリックコンテキストメニューを表示。"""

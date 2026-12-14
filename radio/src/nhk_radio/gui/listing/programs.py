@@ -190,6 +190,7 @@ class GuiProgramsMixin:
     def _on_program_select(self, _event=None):
         program = self._selected_program()
         self._refresh_favorite_button_label()
+        self._sync_selected_tree_cell(self.program_tree)
         if program:
             self.selected_program_key = self._program_key(program)
             self._refresh_fetch_button_label()

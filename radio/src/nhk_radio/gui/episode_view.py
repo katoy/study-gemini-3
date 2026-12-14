@@ -6,10 +6,17 @@ from typing import Protocol
 
 from ..downloads import _episode_key
 from ..types import Episode
+from .accessibility import column_width_scale, set_accessible_description, set_accessible_name
 from .toolkit import tk, ttk
 
 # タイトル列の初期幅 (px)。残り幅は stretch で埋まる
 EPISODE_TITLE_COLUMN_WIDTH = 160
+# 固定幅の列と、既定の文字サイズでの幅 (px)。文字サイズに比例して広げる
+EPISODE_FIXED_COLUMN_WIDTHS = {"saved": 60, "date": 190, "duration": 100}
+# 保存済みの回の「保存」列に出す文字。記号 (☑) だけでは読み上げで意味が伝わらないため文字にする (アクセシビリティレビュー C3)
+SAVED_CELL_TEXT = "保存済"
+# キーボードで右クリックメニューを開くキー。Shift+F10 と、Windows / Linux のメニューキー (アクセシビリティレビュー A1)
+KEYBOARD_MENU_SEQUENCES = ("<Shift-F10>", "<Key-App>", "<Key-Menu>")
 
 
 def context_menu_buttons(windowing_system: str) -> tuple[str, ...]:
@@ -45,6 +52,8 @@ class EpisodeActions(Protocol):
     def _on_episode_selection_change(self, event=None): ...
     def _copy_selected_cell_to_clipboard(self, event=None): ...
     def _on_episode_tree_right_click(self, event): ...
+    def _on_episode_tree_menu_key(self, event=None): ...
+    def _move_selected_tree_cell(self, tree: ttk.Treeview, step: int): ...
 
 
 class EpisodeDetailView:
@@ -124,6 +133,7 @@ class EpisodeDetailView:
         ttk.Label(tools, text="絞り込み", style="CardMeta.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 8))
         self.search_entry = ttk.Entry(tools, textvariable=search_var)
         self.search_entry.grid(row=0, column=1, sticky="ew")
+        set_accessible_name(self.search_entry, "エピソードを絞り込み")
         self.search_entry.bind("<Escape>", actions._clear_episode_search)
         ttk.Button(tools, text="クリア", command=actions._clear_episode_search, style="Quiet.TButton").grid(
             row=0, column=2, padx=(8, 0)
@@ -155,29 +165,33 @@ class EpisodeDetailView:
             self.error_banner_frame, text="↺ 再試行", style="Quiet.TButton", command=actions._start_fetch_selected
         )
         self.error_retry_button.grid(row=0, column=1, padx=(0, 4), pady=4)
-        ttk.Button(
+        set_accessible_name(self.error_retry_button, "一覧の取得を再試行")
+        close_error_button = ttk.Button(
             self.error_banner_frame, text="✕", style="Quiet.TButton", command=actions._hide_error_banner
-        ).grid(row=0, column=2, padx=(0, 8), pady=4)
+        )
+        close_error_button.grid(row=0, column=2, padx=(0, 8), pady=4)
+        set_accessible_name(close_error_button, "エラー表示を閉じる")
         self.error_banner_frame.grid_remove()
 
         self.tree = ttk.Treeview(
             detail, columns=("saved", "date", "duration", "title"), show="headings", selectmode="extended"
         )
         for column, text, anchor in (
-            ("saved", "DL", "center"),
+            ("saved", "保存", "center"),
             ("date", "放送日時", "w"),
             ("duration", "長さ", "e"),
             ("title", "タイトル", "w"),
         ):
             self.tree.heading(column, text=text, anchor=anchor, command=lambda col=column: actions._toggle_episode_sort(col))
-        self.tree.column("saved", width=60, anchor="center", stretch=False)
-        self.tree.column("date", width=190, anchor="w", stretch=False)
-        self.tree.column("duration", width=100, anchor="e", stretch=False)
+        self.tree.column("saved", width=EPISODE_FIXED_COLUMN_WIDTHS["saved"], anchor="center", stretch=False)
+        self.tree.column("date", width=EPISODE_FIXED_COLUMN_WIDTHS["date"], anchor="w", stretch=False)
+        self.tree.column("duration", width=EPISODE_FIXED_COLUMN_WIDTHS["duration"], anchor="e", stretch=False)
         # 最小ウィンドウ幅でも列合計が一覧幅に収まるよう、伸縮するタイトル列の初期幅は小さくする (L4)
         self.tree.column("title", width=EPISODE_TITLE_COLUMN_WIDTH, anchor="w")
         self.scrollbar = ttk.Scrollbar(detail, orient="vertical", command=self._on_scroll)
         self.tree.configure(yscrollcommand=self._on_yscroll)
         self.tree.grid(row=3, column=0, sticky="nsew", pady=(8, 0))
+        set_accessible_name(self.tree, "エピソード一覧")
         self.scrollbar.grid(row=3, column=1, sticky="ns", pady=(8, 0))
         parent.add(detail, weight=1)
         self.frame = detail
@@ -196,6 +210,11 @@ class EpisodeDetailView:
             self.tree.bind(sequence, callback)
         for sequence in context_menu_buttons(str(self.tree.tk.call("tk", "windowingsystem"))):
             self.tree.bind(sequence, actions._on_episode_tree_right_click)
+        for sequence in KEYBOARD_MENU_SEQUENCES:
+            self.tree.bind(sequence, actions._on_episode_tree_menu_key)
+        # ←→ で選択セルの列を動かす。セル単位のコピーをキーボードでもできるようにする (アクセシビリティレビュー C1)
+        self.tree.bind("<Left>", lambda _event: actions._move_selected_tree_cell(self.tree, -1))
+        self.tree.bind("<Right>", lambda _event: actions._move_selected_tree_cell(self.tree, 1))
 
     def clear(self) -> None:
         """一覧を空にして、番組未表示の状態に戻す。"""
@@ -209,6 +228,9 @@ class EpisodeDetailView:
     def show_error(self, message: str) -> None:
         self.error_banner_label.config(text=message)
         self.error_banner_frame.grid()
+        # 表示が変わるだけでは読み上げられないため、再試行ボタンへフォーカスを移してエラー文を説明として読ませる (B5)
+        set_accessible_description(self.error_retry_button, message)
+        self.error_retry_button.focus_set()
 
     def hide_error(self) -> None:
         self.error_banner_frame.grid_remove()
@@ -287,11 +309,17 @@ class EpisodeDetailView:
         if not values:
             return
         updated = list(values)
-        updated[0] = "  ☑" if saved else ""
+        updated[0] = SAVED_CELL_TEXT if saved else ""
         self.tree.item(item_id, values=tuple(updated))
 
+    def scale_columns(self, font_size_pt: int) -> None:
+        """文字サイズに合わせて固定幅の列を広げ、大きな文字でも切れないようにする (アクセシビリティレビュー B4)。"""
+        scale = column_width_scale(font_size_pt)
+        for column, width in EPISODE_FIXED_COLUMN_WIDTHS.items():
+            self.tree.column(column, width=round(width * scale))
+
     def update_headings(self, sort_state: tuple[str, bool]) -> None:
-        for column, base in (("saved", "DL"), ("date", "放送日時"), ("duration", "長さ"), ("title", "タイトル")):
+        for column, base in (("saved", "保存"), ("date", "放送日時"), ("duration", "長さ"), ("title", "タイトル")):
             label = base
             if sort_state[0] == column:
                 label += " ▲" if sort_state[1] else " ▼"

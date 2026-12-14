@@ -37,7 +37,8 @@ class HelpMarkdownExtendedTest(unittest.TestCase):
         text_widget = MagicMock()
         palette = {
             "surface": "#111", "text": "#eee", "selected_bg": "#333", "selected_fg": "#fff",
-            "accent": "#00f", "accent_dark": "#008", "accent_soft": "#eef", "surface_alt": "#222"
+            "accent": "#00f", "accent_dark": "#008", "accent_soft": "#eef", "surface_alt": "#222",
+            "primary": "#0af",
         }
         fonts = {
             "body": ("sans", 10), "strong": ("sans", 10, "bold"), "mono": ("mono", 10),

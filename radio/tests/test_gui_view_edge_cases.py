@@ -71,6 +71,7 @@ def _activity_row(state: str = "running") -> dict[str, Any]:
         "progress": MagicMock(),
         "progress_meta_var": MagicMock(),
         "status_var": MagicMock(),
+        "title": "第1回",
     }
     row["percent_var"].get.return_value = "42%"
     return row
@@ -211,6 +212,7 @@ def _episode_view() -> Any:
     view.download_button = MagicMock()
     view.error_banner_label = MagicMock()
     view.error_banner_frame = MagicMock()
+    view.error_retry_button = MagicMock()
     view.episodes_by_item = {}
     view.update_filter_summary = MagicMock()
     view.update_selection_summary = MagicMock()
@@ -218,13 +220,16 @@ def _episode_view() -> Any:
 
 
 def test_show_error_displays_banner() -> None:
-    """エラーメッセージをバナーに設定して表示する。"""
+    """エラーメッセージをバナーに設定して表示し、読み上げのため再試行ボタンへフォーカスを移す。"""
     view = _episode_view()
 
-    view.show_error("取得に失敗しました")
+    with patch("nhk_radio.gui.episode_view.set_accessible_description") as describe:
+        view.show_error("取得に失敗しました")
 
     view.error_banner_label.config.assert_called_once_with(text="取得に失敗しました")
     view.error_banner_frame.grid.assert_called_once_with()
+    describe.assert_called_once_with(view.error_retry_button, "取得に失敗しました")
+    view.error_retry_button.focus_set.assert_called_once_with()
 
 
 def test_on_scroll_forwards_to_tree() -> None:

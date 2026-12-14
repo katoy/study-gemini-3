@@ -4,6 +4,8 @@
 
 import logging
 
+from ..config import UI_FONT_SIZE_MAX_PT, UI_FONT_SIZE_MIN_PT
+from .settings_view import THEME_LABELS
 from .theme_manager import ThemeManager
 
 logger = logging.getLogger(__name__)
@@ -57,6 +59,10 @@ class GuiStylingMixin:
         """Applies theme tags to treeview rows (Safety first version)."""
         # すべての装飾を ThemeManager 側に任せ、ここでは追加のタグ設定を行わない
         self._schedule_saved_button_refresh()
+        # 文字サイズに合わせて一覧の固定幅の列を広げ、大きな文字でも切れないようにする (アクセシビリティレビュー B4)
+        if hasattr(self, "episode_view"):
+            self.program_view.scale_columns(self.current_font_size)
+            self.episode_view.scale_columns(self.current_font_size)
 
 
     def _save_ui_settings_from_screen(self):
@@ -78,7 +84,7 @@ class GuiStylingMixin:
         self._apply_current_theme()
         self._mark_settings_dirty()
         if announce:
-            label = "ダーク" if theme_name == "dark" else "ライト"
+            label = THEME_LABELS.get(theme_name, THEME_LABELS["light"])
             self.status_var.set(f"{label}テーマに切り替えました。")
 
     def _apply_font_size(self, size_pt: int | str, announce: bool = True):
@@ -90,7 +96,7 @@ class GuiStylingMixin:
             self.status_var.set(f"文字サイズを {size_int}pt に変更しました。")
 
     def _set_font_size_value(self, size_pt: int, announce: bool = False):
-        normalized = min(max(size_pt, 9), 18)
+        normalized = min(max(size_pt, UI_FONT_SIZE_MIN_PT), UI_FONT_SIZE_MAX_PT)
         if normalized == self.current_font_size:
             return
         self._apply_font_size(normalized, announce=announce)
@@ -114,10 +120,10 @@ class GuiStylingMixin:
         self._increase_font_size()
 
     def _on_font_size_scale_home(self, _event):
-        self._set_font_size_value(9, announce=True)
+        self._set_font_size_value(UI_FONT_SIZE_MIN_PT, announce=True)
 
     def _on_font_size_scale_end(self, _event):
-        self._set_font_size_value(18, announce=True)
+        self._set_font_size_value(UI_FONT_SIZE_MAX_PT, announce=True)
 
     def _mark_settings_dirty(self):
         s = self.theme_manager.settings

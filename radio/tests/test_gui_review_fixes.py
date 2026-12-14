@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from nhk_radio.gui.browser import EpisodeGuiBrowser
+from nhk_radio.gui.episode_view import SAVED_CELL_TEXT
 from nhk_radio.types import Episode, Program
 
 
@@ -620,7 +621,7 @@ class GuiReviewFixesTest(unittest.TestCase):
     # --- B1: 「保存済みのみ」表示中の削除 ---
 
     def test_delete_episode_in_saved_only_removes_row_immediately_without_mock(self):
-        """「保存済みのみ」表示中に削除すると、非同期判定完了前でも行と ☑ が即座に更新される (B1)。"""
+        """「保存済みのみ」表示中に削除すると、非同期判定完了前でも行の「保存済」が即座に更新される (B1)。"""
         from nhk_radio.downloads import program_output_dir
 
         prog = self.programs[0]
@@ -647,13 +648,13 @@ class GuiReviewFixesTest(unittest.TestCase):
             self.assertEqual(self.browser.displayed_saved_keys, {"ep2"})
             self.assertTrue(self.browser.episode_saved_only_var.get())
 
-            # 最後の 1 件を削除 → saved_only フィルタが解除され、☑ 無しで全行表示に戻る
+            # 最後の 1 件を削除 → saved_only フィルタが解除され、「保存済」無しで全行表示に戻る
             self.browser._delete_episode_file("episode-0")
             self.assertFalse(self.browser.episode_saved_only_var.get())
             self.assertEqual(self.browser.displayed_saved_keys, set())
             self.assertEqual(len(self.browser.episode_tree.get_children()), 2)
             for iid in self.browser.episode_tree.get_children():
-                self.assertNotIn("☑", self.browser.episode_tree.item(iid, "values")[0])
+                self.assertNotIn(SAVED_CELL_TEXT, self.browser.episode_tree.item(iid, "values")[0])
 
         # 後続の非同期判定で空セットが返っても正しく整合する
         self.browser.episode_saved_only_var.set(True)
@@ -843,7 +844,7 @@ class GuiReviewFixesTest(unittest.TestCase):
             self.browser._apply_program_filters()
             self.assertEqual([p.site_id for p in self.browser.filtered_programs], ["S1"])
 
-            self.browser._handle_browser_shortcut(MagicMock(keysym="b", state=0, widget=self.root))
+            self.browser._handle_browser_shortcut(MagicMock(keysym="b", state=0, widget=self.browser.program_tree))
             self.assertEqual(self.browser.favorite_programs, [])
             self.assertEqual(self.browser.filtered_programs, [])
             self.assertEqual(self.browser.favorite_button_var.get(), "☆ お気に入り")
@@ -860,7 +861,7 @@ class GuiReviewFixesTest(unittest.TestCase):
         self.browser._show_episodes(self.programs[0], self.episodes, "loaded")
         self.browser._apply_saved_keys(self.programs[0], {"ep1"})
 
-        self.browser._handle_browser_shortcut(MagicMock(keysym="u", state=0, widget=self.root))
+        self.browser._handle_browser_shortcut(MagicMock(keysym="u", state=0, widget=self.browser.episode_tree))
         self.assertEqual(self.browser._selected_episode_keys(), ("ep2",))
         self.assertIn("1 件を選択", self.browser.status_var.get())
 

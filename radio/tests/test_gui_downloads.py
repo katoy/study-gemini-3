@@ -112,7 +112,8 @@ class GuiDownloadsTest(unittest.TestCase):
     def test_finish_download_row(self):
         episode_key = "test_ep"
         row = {"state": "running", "progress": MagicMock(), "percent_var": MagicMock(),
-               "progress_meta_var": MagicMock(), "status_var": MagicMock(), "action_button": MagicMock()}
+               "progress_meta_var": MagicMock(), "status_var": MagicMock(), "action_button": MagicMock(),
+               "title": "Ep"}
         self.gui.active_download_rows[episode_key] = row
         self.gui._finish_download_row(episode_key, "完了")
         self.assertEqual(row["state"], "done")
@@ -136,7 +137,8 @@ class GuiDownloadsTest(unittest.TestCase):
     def test_poll_download_result_done(self):
         episode_key = "test_ep"
         row = {"state": "running", "progress": MagicMock(), "percent_var": MagicMock(),
-               "progress_meta_var": MagicMock(), "status_var": MagicMock(), "action_button": MagicMock()}
+               "progress_meta_var": MagicMock(), "status_var": MagicMock(), "action_button": MagicMock(),
+               "title": "Ep"}
         self.gui.active_download_rows[episode_key] = row
         self.gui.download_polling = True
         program = Program(site_id="S1", corner_id="01", title="P", display_title="P", display_date="----", url="U")
