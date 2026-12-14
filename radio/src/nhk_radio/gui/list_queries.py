@@ -10,6 +10,8 @@ from typing import Any
 from ..constants import GENRE_LABELS, NHK_GENRES
 from ..downloads import episode_key
 from ..text import (
+    _parse_started_at,
+    _program_broadcast_sort_value,
     _program_genre_labels,
     _sortable_day_value,
     _sortable_duration_value,
@@ -88,7 +90,8 @@ def filter_programs(
     Returns:
         条件に合う番組の新しいリスト。元の順序を保つ。
     """
-    filtered = list(programs)
+    # 放送日時 (時刻まで) が読めない番組は一覧に出さない
+    filtered = [program for program in programs if _parse_started_at(program.started_at) is not None]
     if genre_label == FAVORITE_GENRE_LABEL:
         filtered = [program for program in filtered if program_key(program) in favorite_keys]
     elif genre_label and genre_label != ALL_GENRES_LABEL:
@@ -144,7 +147,7 @@ def sort_programs(
         return sorted(
             programs,
             key=lambda program: (
-                _sortable_day_value(program.display_date or program.onair_date or ""),
+                _program_broadcast_sort_value(program),
                 program.display_date or "",
             ),
             reverse=reverse,

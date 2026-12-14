@@ -300,7 +300,7 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `gui/__init__.py` | 2 | 100% |
 | `gui/accessibility.py` | 33 | 100% |
 | `gui/activity_view.py` | 169 | 100% |
-| `gui/build.py` | 196 | 86% |
+| `gui/build.py` | 160 | 100% |
 | `gui/cell_selection.py` | 84 | 100% |
 | `gui/episode_view.py` | 197 | 100% |
 | `gui/fetching.py` | 135 | 100% |
@@ -318,7 +318,7 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `gui/wiring.py` | 11 | 100% |
 | `text.py` | 167 | 100% |
 | `types.py` | 32 | 100% |
-| **合計** | **3487** | **99%** |
+| **合計** | **3451** | **100%** |
 <!-- COVERAGE-END -->
 ## ライセンス
 

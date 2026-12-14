@@ -296,3 +296,27 @@ def test_remember_program_search_persists_history(make_browser: Callable[..., Ep
         browser._remember_program_search("テスト検索")
     persist.assert_called_once()
     assert "テスト検索" in browser.program_search_history
+
+
+def test_program_list_shows_latest_broadcast_datetime(make_browser: Callable[..., EpisodeGuiBrowser]) -> None:
+    """番組一覧の日時の列は「放送日時」で、最新回の放送日時 (JST) を回一覧と同じ形式で表示する。"""
+    program = make_program(1, display_date="2026-12-14(月)", started_at="2026-12-15T04:00:03+09:00")
+    browser = make_browser([program, make_program(2, display_date="", started_at=None)])
+    tree = browser.program_tree
+
+    assert tree.heading("date", "text") == "放送日時"
+    assert [tree.item(item_id, "values")[1] for item_id in tree.get_children()] == ["2026-12-15(火) 04:00"]  # 時刻のない番組は出さない
+
+    browser.program_sort_state = ("date", True)
+    browser.program_view.update_headings(browser.program_sort_state)
+    assert tree.heading("date", "text") == "放送日時 ▲"
+
+
+def test_program_overview_shows_latest_broadcast_datetime(make_browser: Callable[..., EpisodeGuiBrowser]) -> None:
+    """番組概要にも最新回の放送日時を表示する。"""
+    program = make_program(1, genre="music", started_at="2026-12-15T06:00:03+09:00")
+    browser = make_browser([program])
+
+    browser._update_program_overview(program)
+
+    assert browser.selected_program_meta_var.get() == "音楽 / 放送 2026-12-15(火) 06:00 / ID S101"

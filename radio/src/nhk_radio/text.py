@@ -29,16 +29,32 @@ def _fixed_display_date(day: datetime) -> str:
     return day.strftime("%Y-%m-%d") + f"({JP_WEEKDAYS[day.weekday()]})"
 
 
+def _parse_started_at(started_at: str | None) -> datetime | None:
+    """API の started_at (ISO 8601) を datetime に変換する。
+
+    タイムゾーン付きなら JST に直す。UTC などで来ても JST の日時で表示するため (L1)。
+
+    Args:
+        started_at: 放送開始日時の文字列。None や空文字も受け付ける。
+
+    Returns:
+        変換した datetime。読めなければ None。
+    """
+    if not started_at:
+        return None
+    try:
+        day = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+    if day.tzinfo is not None:
+        day = day.astimezone(JST)
+    return day
+
+
 def _format_onair_date(onair_date: str, started_at: str | None = None) -> str:
-    if started_at:
-        try:
-            day = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
-            # UTC などで来ても JST の日付で表示する (L1)
-            if day.tzinfo is not None:
-                day = day.astimezone(JST)
-            return _fixed_display_date(day)
-        except (ValueError, TypeError):
-            pass
+    started_day = _parse_started_at(started_at)
+    if started_day:
+        return _fixed_display_date(started_day)
 
     parsed_day = _parse_date_str(onair_date)
     if parsed_day:
@@ -46,6 +62,21 @@ def _format_onair_date(onair_date: str, started_at: str | None = None) -> str:
 
     normalized = _normalize_text(onair_date).replace("放送", "")
     return normalized or "----------(-)"
+
+
+def _format_program_broadcast(program: Program) -> str:
+    """番組一覧に出す最新回の放送日時を、回一覧と同じ「YYYY-MM-DD(曜) HH:MM」(JST) で返す。
+
+    Args:
+        program: 対象の番組。
+
+    Returns:
+        放送日時の文字列。started_at が読めなければ display_date、それも無ければ "----"。
+    """
+    started_at = _parse_started_at(program.started_at)
+    if started_at:
+        return _fixed_display_date(started_at) + started_at.strftime(" %H:%M")
+    return program.display_date or "----"
 
 
 def _format_episode_date(date_text: str) -> str:
@@ -163,6 +194,28 @@ def _sortable_timestamp_value(value) -> tuple[int, float]:
             pass
 
     return (0, 0.0)
+
+
+def _program_broadcast_sort_value(program: Program) -> tuple[int, float]:
+    """番組を最新回の放送日時で並べるためのキーを返す。
+
+    started_at が読めればその日時、読めなければ display_date (無ければ onair_date) の日付 (JST の 0:00) を使う。
+    タイムゾーンの無い値は JST とみなす。
+
+    Args:
+        program: 対象の番組。
+
+    Returns:
+        (読めたら 1・読めなければ 0, Unix timestamp)。読めなければ (0, 0.0)。
+    """
+    broadcast_at = _parse_started_at(program.started_at) or _parse_date_str(
+        program.display_date or program.onair_date or ""
+    )
+    if broadcast_at is None:
+        return (0, 0.0)
+    if broadcast_at.tzinfo is None:
+        broadcast_at = broadcast_at.replace(tzinfo=JST)
+    return (1, broadcast_at.timestamp())
 
 
 def _sortable_duration_value(duration_text: str) -> tuple[int, int]:

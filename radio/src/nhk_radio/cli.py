@@ -28,6 +28,7 @@ from .downloads import (
     run_yt_dlp_subprocess,
     sync_episode_download_history,
 )
+from .text import _format_program_broadcast
 
 try:
     from .gui import browse_programs
@@ -87,7 +88,7 @@ def select_program(programs: list[Program]) -> Program | None:
     print(f"  NHK ラジオ 聞き逃し番組一覧  ({len(programs)} 番組)")
     print("=" * LIST_RULE_WIDTH)
     for i, p in enumerate(programs, 1):
-        date = p.display_date or "----"
+        date = _format_program_broadcast(p)
         title = p.display_title or p.title
         print(f"  {i:3}. [{date}] {title}")
     print("=" * LIST_RULE_WIDTH)

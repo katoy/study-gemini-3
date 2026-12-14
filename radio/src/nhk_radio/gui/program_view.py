@@ -6,14 +6,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from ..text import _format_program_broadcast
 from ..types import Program
 from .accessibility import column_width_scale, set_accessible_name
 from .toolkit import tk, ttk
 
-# タイトル列の初期幅 (px)。残り幅は stretch で埋まる
-PROGRAM_TITLE_COLUMN_WIDTH = 170
+# タイトル列の初期幅 (px)。残り幅は stretch で埋まる。最小幅でも列の合計が一覧幅 (約 370px) に収まる値にする (L4)
+PROGRAM_TITLE_COLUMN_WIDTH = 130
 # 固定幅の列と、既定の文字サイズでの幅 (px)。文字サイズに比例して広げる
-PROGRAM_FIXED_COLUMN_WIDTHS = {"no": 60, "date": 140}
+# date は「2026-12-15(火) 06:00」(既定の文字で約 165px) が収まる幅
+PROGRAM_FIXED_COLUMN_WIDTHS = {"no": 60, "date": 180}
+# 日時の列の見出し。値は最新回の放送日時 (回一覧の「放送日時」と同じ形式)
+PROGRAM_DATE_HEADING = "放送日時"
 
 _INSERT_CHUNK = 50
 
@@ -119,7 +123,7 @@ class ProgramListView:
         )
 
         self.tree = ttk.Treeview(sidebar, columns=("no", "date", "title"), show="headings", selectmode="browse")
-        for column, text, anchor in (("no", "No.", "e"), ("date", "更新日", "w"), ("title", "番組", "w")):
+        for column, text, anchor in (("no", "No.", "e"), ("date", PROGRAM_DATE_HEADING, "w"), ("title", "番組", "w")):
             self.tree.heading(column, text=text, anchor=anchor, command=lambda col=column: callbacks.toggle_sort(col))
         self.tree.column("no", width=PROGRAM_FIXED_COLUMN_WIDTHS["no"], anchor="e", stretch=False)
         self.tree.column("date", width=PROGRAM_FIXED_COLUMN_WIDTHS["date"], anchor="w", stretch=False)
@@ -162,7 +166,7 @@ class ProgramListView:
             self.tree.column(column, width=round(width * scale))
 
     def update_headings(self, sort_state: tuple[str, bool]) -> None:
-        for column, base in (("no", "No."), ("date", "更新日"), ("title", "番組")):
+        for column, base in (("no", "No."), ("date", PROGRAM_DATE_HEADING), ("title", "番組")):
             label = base
             if sort_state[0] == column:
                 label += " ▲" if sort_state[1] else " ▼"
@@ -214,7 +218,7 @@ class ProgramListView:
                     iid=item_id,
                     values=(
                         order_map.get(key_for(program), index + 1),
-                        program.display_date or "----",
+                        _format_program_broadcast(program),
                         display_title,
                     ),
                 )

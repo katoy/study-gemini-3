@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from ...config import SEARCH_HISTORY_LIMIT
 from ...constants import NHK_ONDEMAND_URL
-from ...text import _program_genre_text
+from ...text import _format_program_broadcast, _program_genre_text
 from ...types import Program
 from ..list_queries import (
     filter_programs,
@@ -180,7 +180,7 @@ class GuiProgramsMixin(MixinBase):
             return
 
         self.selected_program_title_var.set(program.display_title or program.title)
-        meta = f"{_program_genre_text(program)} / 更新 {program.display_date}"
+        meta = f"{_program_genre_text(program)} / 放送 {_format_program_broadcast(program)}"
         if program.corner_id:
             meta += f" / ID {program.site_id}{program.corner_id}"
         self.selected_program_meta_var.set(meta)

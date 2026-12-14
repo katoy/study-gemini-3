@@ -206,3 +206,79 @@ def test_safe_name_keeps_ordinary_names() -> None:
     assert text._safe_name("番組A") == "番組A"
     assert text._safe_name("番組/A:B") == "番組_A_B"
     assert text._safe_name("　番組A　") == "番組A"
+
+
+# ── 番組の放送日時 (番組一覧の「放送日時」列) ─────────────────
+
+
+def _broadcast_program(
+    started_at: str | None = None, display_date: str = "", onair_date: str | None = None
+) -> Program:
+    """放送日時のテスト用の番組を作る。"""
+    return Program(
+        title="P",
+        display_title="P",
+        display_date=display_date,
+        site_id="S",
+        corner_id="01",
+        url="U",
+        started_at=started_at,
+        onair_date=onair_date,
+    )
+
+
+def test_parse_started_at_converts_to_jst() -> None:
+    """UTC で来ても JST の日時にする。深夜の放送は JST の日付に繰り上がる。"""
+    parsed = text._parse_started_at("2026-12-14T19:00:00Z")
+    assert parsed == datetime(2026, 12, 15, 4, 0, tzinfo=text.JST)
+    assert parsed is not None and parsed.utcoffset() == text.JST.utcoffset(None)
+
+
+@pytest.mark.parametrize("started_at", [None, "", "invalid"])
+def test_parse_started_at_returns_none_for_missing_or_invalid(started_at: str | None) -> None:
+    assert text._parse_started_at(started_at) is None
+
+
+@pytest.mark.parametrize(
+    ("started_at", "expected"),
+    [
+        ("2026-12-15T06:00:03+09:00", "2026-12-15(火) 06:00"),
+        ("2026-12-14T19:00:00Z", "2026-12-15(火) 04:00"),
+        # タイムゾーンの無い値はそのままの日時で表示する
+        ("2026-12-15T04:00:00", "2026-12-15(火) 04:00"),
+    ],
+)
+def test_format_program_broadcast_uses_started_at(started_at: str, expected: str) -> None:
+    """display_date (NHK の放送日表記) より started_at の実際の日時を優先する。"""
+    program = _broadcast_program(started_at, display_date="2026-12-14(月)")
+    assert text._format_program_broadcast(program) == expected
+
+
+@pytest.mark.parametrize(
+    ("started_at", "display_date", "expected"),
+    [
+        ("invalid", "2026-12-14(月)", "2026-12-14(月)"),
+        (None, "2026-12-14(月)", "2026-12-14(月)"),
+        (None, "", "----"),
+    ],
+)
+def test_format_program_broadcast_falls_back_to_display_date(
+    started_at: str | None, display_date: str, expected: str
+) -> None:
+    program = _broadcast_program(started_at, display_date=display_date)
+    assert text._format_program_broadcast(program) == expected
+
+
+def test_program_broadcast_sort_value_prefers_started_at() -> None:
+    expected = (1, datetime(2026, 12, 15, 4, 0, tzinfo=text.JST).timestamp())
+    assert text._program_broadcast_sort_value(_broadcast_program("2026-12-15T04:00:00+09:00")) == expected
+    # タイムゾーンの無い started_at は JST とみなす
+    assert text._program_broadcast_sort_value(_broadcast_program("2026-12-15T04:00:00")) == expected
+
+
+def test_program_broadcast_sort_value_falls_back_to_dates() -> None:
+    """started_at が読めなければ display_date、無ければ onair_date の JST 0:00 を使う。"""
+    midnight = (1, datetime(2026, 12, 15, tzinfo=text.JST).timestamp())
+    assert text._program_broadcast_sort_value(_broadcast_program("invalid", display_date="2026-12-15(火)")) == midnight
+    assert text._program_broadcast_sort_value(_broadcast_program(onair_date="2026年12月15日(火)放送")) == midnight
+    assert text._program_broadcast_sort_value(_broadcast_program(display_date="----")) == (0, 0.0)

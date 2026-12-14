@@ -26,6 +26,7 @@ def _program(
     display_title: str = "",
     display_date: str = "",
     onair_date: str | None = None,
+    started_at: str | None = None,
     genre: str | None = None,
     genre_labels: tuple[str, ...] = (),
     corner_name: str | None = None,
@@ -42,6 +43,7 @@ def _program(
         genre_labels=genre_labels,
         corner_name=corner_name,
         onair_date=onair_date,
+        started_at=started_at,
     )
 
 
@@ -122,21 +124,38 @@ def test_program_search_target_without_corner_name() -> None:
 # --- filter_programs ---
 
 
+def _dated_program(site_id: str, **kwargs) -> Program:
+    return _program(
+        site_id,
+        display_date="2026-12-01(火)",
+        onair_date="20261201",
+        started_at="2026-12-01T05:00:00+09:00",
+        **kwargs,
+    )
+
+
+def test_filter_programs_excludes_programs_without_broadcast_date() -> None:
+    date_only = _program("S3", display_date="2026-12-01(火)", onair_date="20261201")
+    programs = [_dated_program("S1"), _program("S2"), date_only]
+    result = filter_programs(programs, search_text="", genre_label="", favorite_keys=())
+    assert _site_ids(result) == ["S1"]
+
+
 def test_filter_programs_without_conditions_returns_new_list() -> None:
-    programs = [_program("S1"), _program("S2")]
+    programs = [_dated_program("S1"), _dated_program("S2")]
     result = filter_programs(programs, search_text="", genre_label="", favorite_keys=())
     assert result == programs
     assert result is not programs
 
 
 def test_filter_programs_all_genres_label_does_not_filter() -> None:
-    programs = [_program("S1", genre_labels=("語学",)), _program("S2", genre_labels=("音楽",))]
+    programs = [_dated_program("S1", genre_labels=("語学",)), _dated_program("S2", genre_labels=("音楽",))]
     result = filter_programs(programs, search_text="", genre_label=ALL_GENRES_LABEL, favorite_keys=())
     assert _site_ids(result) == ["S1", "S2"]
 
 
 def test_filter_programs_by_favorites() -> None:
-    programs = [_program("S1"), _program("S2"), _program("S3")]
+    programs = [_dated_program("S1"), _dated_program("S2"), _dated_program("S3")]
     result = filter_programs(
         programs, search_text="", genre_label=FAVORITE_GENRE_LABEL, favorite_keys={"S3_01", "S1_01"}
     )
@@ -145,25 +164,25 @@ def test_filter_programs_by_favorites() -> None:
 
 def test_filter_programs_by_genre_label() -> None:
     programs = [
-        _program("S1", genre_labels=("語学",)),
-        _program("S2", genre_labels=("音楽", "語学")),
-        _program("S3", genre_labels=("音楽",)),
+        _dated_program("S1", genre_labels=("語学",)),
+        _dated_program("S2", genre_labels=("音楽", "語学")),
+        _dated_program("S3", genre_labels=("音楽",)),
     ]
     result = filter_programs(programs, search_text="", genre_label="語学", favorite_keys=())
     assert _site_ids(result) == ["S1", "S2"]
 
 
 def test_filter_programs_by_normalized_search_text() -> None:
-    programs = [_program("S1", title="English"), _program("S2", corner_name="ＥＮＧＬＩＳＨ 講座"), _program("S3")]
+    programs = [_dated_program("S1", title="English"), _dated_program("S2", corner_name="ＥＮＧＬＩＳＨ 講座"), _dated_program("S3")]
     result = filter_programs(programs, search_text="  english ", genre_label="", favorite_keys=())
     assert _site_ids(result) == ["S1", "S2"]
 
 
 def test_filter_programs_combines_genre_and_search() -> None:
     programs = [
-        _program("S1", title="English", genre_labels=("語学",)),
-        _program("S2", title="English", genre_labels=("音楽",)),
-        _program("S3", title="French", genre_labels=("語学",)),
+        _dated_program("S1", title="English", genre_labels=("語学",)),
+        _dated_program("S2", title="English", genre_labels=("音楽",)),
+        _dated_program("S3", title="French", genre_labels=("語学",)),
     ]
     result = filter_programs(programs, search_text="english", genre_label="語学", favorite_keys=())
     assert _site_ids(result) == ["S1"]
@@ -211,6 +230,18 @@ def test_sort_programs_by_date_falls_back_to_onair_date() -> None:
     ]
     assert _site_ids(sort_programs(programs, ("date", False), {})) == ["S3", "S2", "S1"]
     assert _site_ids(sort_programs(programs, ("date", True), {})) == ["S1", "S2", "S3"]
+
+
+def test_sort_programs_by_date_orders_same_day_by_time() -> None:
+    """同じ日の番組は放送時刻順に並ぶ。日付だけの番組はその日の 0:00 として扱う。"""
+    programs = [
+        _program("S1", display_date="2026-12-15(火)", started_at="2026-12-15T06:00:03+09:00"),
+        _program("S2", display_date="2026-12-14(月)", started_at="2026-12-15T04:00:03+09:00"),
+        _program("S3", display_date="2026-12-15(火)"),
+        _program("S4", display_date="2026-12-14(月)", started_at="2026-12-14T23:00:00+09:00"),
+    ]
+    assert _site_ids(sort_programs(programs, ("date", False), {})) == ["S4", "S3", "S2", "S1"]
+    assert _site_ids(sort_programs(programs, ("date", True), {})) == ["S1", "S2", "S3", "S4"]
 
 
 def test_sort_programs_by_title_prefers_display_title() -> None:

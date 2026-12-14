@@ -33,6 +33,7 @@ def make_program(index: int = 1, **overrides: Any) -> Program:
         "site_id": f"S{index}",
         "corner_id": "01",
         "url": f"U{index}",
+        "started_at": "2024-04-15T05:00:00+09:00",
     }
     fields.update(overrides)
     return Program(**fields)

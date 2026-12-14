@@ -53,6 +53,21 @@ class CliHelpersTest(unittest.TestCase):
         with patch("builtins.input", side_effect=["1"]):
             self.assertEqual(cli.select_program(programs), programs[0])
 
+    def test_select_program_lists_latest_broadcast_datetime(self):
+        """番組一覧には最新回の放送日時 (JST) を表示し、読めなければ表示日付に戻る。"""
+        programs = [
+            Program(
+                site_id="S1", corner_id="01", title="番組A", display_title="番組A", display_date="2026-12-14(月)",
+                url="U1", started_at="2026-12-15T04:00:03+09:00",
+            ),
+            Program(site_id="S2", corner_id="01", title="番組B", display_title="番組B", display_date="", url="U2"),
+        ]
+        with patch("builtins.input", side_effect=["0"]), patch("builtins.print") as print_mock:
+            cli.select_program(programs)
+        printed = [str(c.args[0]) for c in print_mock.call_args_list if c.args]
+        self.assertIn("    1. [2026-12-15(火) 04:00] 番組A", printed)
+        self.assertIn("    2. [----] 番組B", printed)
+
     def test_select_episodes_paths(self):
         episodes = [
             Episode(id="ep1", title="E1", display_title="E1", date="20240415", display_date="2024-04-15(月)", broadcast_time="", duration_str="", url="U"),
