@@ -82,6 +82,14 @@
 | T6 | テストファイルを、検査対象ごとの名前に並べ替える（`test_coverage_gap*.py`、`test_cli_l6.py` など、指摘の回の名前で分かれているものをなくす）。移すときに pytest 形式にする |
 | T7 | GUI のテストを `tests/gui/` に集め、CI の「Non-GUI Coverage」を、ファイルを列挙する形から `--ignore=tests/gui` に変える |
 
+実施時に計画から変えた点:
+
+- T6: 丸ごと移しただけのファイルと、別のファイルへ移しただけのメソッドは、`unittest.TestCase` のまま残した（約 500 件を書き換える差分を避けるため）。pytest 形式にしたのは、書き直したテスト（旧 `test_gui_smoke.py` の残すテスト、`test_types.py` など）だけ
+- T6: 配置は対象のモジュールに合わせて調整した。ブラウザ全体のテストは `tests/gui/test_browser_*.py`（programs・episodes・fetching・downloads・settings・lifecycle・keyboard・state・saved_state・consistency）に分け、`help_markdown`・`shortcuts`・`data_manager`・`operations`（一覧の操作の安全性）は別のファイルにした
+- T4: `wait_until` と `BrowserTestCase` は、TestCase からも使えるよう `tests/gui/helpers.py` に置いた。`tests/gui/conftest.py` のフィクスチャ（`tk_root`・`gui_patches`・`make_browser`）も、この関数を使う
+- T5: `tests/factories.py` には、3 ファイルで同じだった保存系の番組と回（`DOWNLOAD_PROGRAM`・`DOWNLOAD_EPISODE`）、マニフェストとシンボリックリンクの準備（`write_download_manifest`・`make_symlinked_output_dir`）も置いた。`tests/gui/test_list_queries.py` の `_program`・`_episode` は、表示用の値を空にして代わりの値を確かめる専用の作り方なので残した
+- T12: uv が `src/` を編集可能な形で入れるため、`pythonpath = ["src"]` は足さなかった
+
 ## 7. 今回は手を付けないもの（動作が変わる、または方針の判断が要る）
 
 - `save_program_cache` がキャッシュ保存時に表示日付を作り直し、`started_at` を捨てている。キャッシュから読むと、表示日付が新しく取得したときとずれるおそれがある（不具合の候補）

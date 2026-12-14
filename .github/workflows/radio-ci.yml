@@ -63,30 +63,10 @@ jobs:
           python-version: "3.15"
           enable-cache: true
       - run: uv sync --dev
+      # GUI のテスト (tests/gui) を除いて実行する。tkinter の無い Python でも動くテストだけが残る
       - run: >
           uv run pytest
-          tests/test_cache.py
-          tests/test_cli.py
-          tests/test_cli_extended.py
-          tests/test_cli_l6.py
-          tests/test_config.py
-          tests/test_config_l8.py
-          tests/test_core.py
-          tests/test_core_fetch_episodes.py
-          tests/test_coverage_gap.py
-          tests/test_coverage_gap_backend.py
-          tests/test_downloads.py
-          tests/test_entrypoints.py
-          tests/test_filename_jst_date.py
-          tests/test_filename_length.py
-          tests/test_safe_name.py
-          tests/test_manifest_loading.py
-          tests/test_manifest_process_lock.py
-          tests/test_security_hardening.py
-          tests/test_symlink_containment.py
-          tests/test_text.py
-          tests/test_timezone.py
-          tests/test_ui_io_cost.py
+          --ignore=tests/gui
           --cov=src/nhk_radio
           --cov-report=term-missing
           --cov-report=json

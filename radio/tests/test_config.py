@@ -1,10 +1,13 @@
 """Tests for configuration and settings."""
 
 import json
+import logging
 import tempfile
 import unittest
 from pathlib import Path, PureWindowsPath
-from unittest.mock import mock_open, patch
+from unittest.mock import MagicMock, mock_open, patch
+
+import pytest
 
 from nhk_radio import config
 from nhk_radio.text import _normalize_text
@@ -75,9 +78,15 @@ class ConfigHelpersTest(unittest.TestCase):
         ):
             self.assertIsNone(config._find_project_root())
 
-    def test_default_paths_exist(self):
-        self.assertIsInstance(config._default_user_cache_root(), Path)
-        self.assertIsInstance(config._default_user_config_root(), Path)
+    def test_default_roots_are_separate_nhk_radio_dirs(self):
+        """いまの OS の既定では、キャッシュと設定を nhk_radio という名前の別々のフォルダに置く。"""
+        cache_root = config._default_user_cache_root()
+        config_root = config._default_user_config_root()
+        self.assertEqual(cache_root.name, "nhk_radio")
+        self.assertEqual(config_root.name, "nhk_radio")
+        self.assertTrue(cache_root.is_absolute())
+        self.assertTrue(config_root.is_absolute())
+        self.assertNotEqual(cache_root, config_root)
 
     def test_resolve_cache_root_dir_respects_env(self):
         with patch.dict("os.environ", {"NHK_RADIO_CACHE_DIR": "/tmp/custom_cache"}):
@@ -424,5 +433,117 @@ class ConfigRootDirTest(unittest.TestCase):
         self.assertTrue(Path(config.__file__).resolve().is_relative_to(root))
 
 
-if __name__ == "__main__":
-    unittest.main()
+class ConfigErrorPathTest(unittest.TestCase):
+    """設定ファイルの移行と保存で起きる例外的な経路。"""
+
+    def test_migrate_legacy_ui_settings_oserror(self):
+        # config.py: OSError が発生しても握りつぶされること
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("nhk_radio.config._resolve_cache_root_dir", return_value=Path(tmp) / "cache"),
+            patch("nhk_radio.config._ui_settings_path", return_value=Path(tmp) / "config" / "ui.json"),
+            patch.object(config.Path, "exists", side_effect=[True, False]),
+            patch.object(config.Path, "replace", side_effect=OSError("rename fail")),
+        ):
+            # OSError が発生しても例外は握りつぶされ、関数は正常に return する
+            try:
+                config._migrate_legacy_ui_settings()
+            except OSError:
+                self.fail("_migrate_legacy_ui_settings は OSError を握りつぶすべき")
+
+    def test_save_ui_settings_base_exception_cleanup(self):
+        # config.py: 177-182 (BaseException path)
+        with (
+            patch("os.fdopen", return_value=MagicMock()),
+            patch("tempfile.mkstemp", return_value=(99, "/tmp/tmp123")),
+            patch.object(config.Path, "replace", side_effect=RuntimeError("critical fail")),
+            patch("os.unlink") as unlink_mock,
+        ):
+            with self.assertRaises(RuntimeError):
+                config.save_ui_settings("dark", "12")
+            unlink_mock.assert_called_with("/tmp/tmp123")
+
+    def test_load_ui_settings_empty_search_history(self):
+        # config.py: 165-166 (normalized が空の場合)
+        with (
+            patch("nhk_radio.config._migrate_legacy_ui_settings"),
+            patch("nhk_radio.config._ui_settings_path", return_value=Path("/tmp/ui.json")),
+            patch.object(Path, "exists", return_value=True),
+            patch.object(Path, "read_text", return_value='{"program_search_history": [""]}'),  # 空文字列のみ
+        ):
+            settings = config.load_ui_settings()
+            # 正規化後が空なので program_search_history は settings に含まれない
+            self.assertNotIn("program_search_history", settings)
+
+
+@pytest.fixture
+def dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """キャッシュと設定のディレクトリを tmp_path の下に向ける。"""
+    cache_dir = tmp_path / "cache"
+    config_dir = tmp_path / "config"
+    monkeypatch.setenv("NHK_RADIO_CACHE_DIR", str(cache_dir))
+    monkeypatch.setenv("NHK_RADIO_CONFIG_DIR", str(config_dir))
+    return cache_dir, config_dir
+
+
+def test_migrate_legacy_ui_settings_logs_failure(dirs: tuple[Path, Path], caplog: pytest.LogCaptureFixture) -> None:
+    """旧設定の移行に失敗したら、握りつぶさずに警告を出す。"""
+    cache_dir, _config_dir = dirs
+    cache_dir.mkdir(parents=True)
+    (cache_dir / "ui_settings.json").write_text("{}", encoding="utf-8")
+
+    with (
+        patch.object(Path, "replace", side_effect=OSError("disk full")),
+        caplog.at_level(logging.WARNING, logger="nhk_radio.config"),
+    ):
+        config._migrate_legacy_ui_settings()
+
+    assert "移行に失敗" in caplog.text
+    assert "disk full" in caplog.text
+
+
+def test_save_ui_settings_keeps_unknown_keys(dirs: tuple[Path, Path]) -> None:
+    """新しい版が書いた未知のキーを、保存し直しても消さない。"""
+    _cache_dir, config_dir = dirs
+    config_dir.mkdir(parents=True)
+    path = config_dir / "ui_settings.json"
+    path.write_text(json.dumps({"theme": "dark", "future_option": {"a": 1}, "help_seen_version": 3}), encoding="utf-8")
+
+    config.save_ui_settings("light", 12, ["検索"])
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["future_option"] == {"a": 1}
+    assert saved["help_seen_version"] == 3
+    assert saved["theme"] == "light"
+    assert saved["font_size_pt"] == 12
+    assert saved["program_search_history"] == ["検索"]
+
+
+def test_save_ui_settings_without_existing_file(dirs: tuple[Path, Path]) -> None:
+    """設定ファイルが無ければ、既知のキーだけで作る。"""
+    _cache_dir, config_dir = dirs
+
+    config.save_ui_settings("dark", 10)
+
+    saved = json.loads((config_dir / "ui_settings.json").read_text(encoding="utf-8"))
+    assert saved == {"theme": "dark", "font_size_pt": 10, "program_search_history": []}
+
+
+def test_save_and_load_favorite_programs_preserves_other_settings(dirs: tuple[Path, Path]) -> None:
+    """お気に入り番組一覧の保存・読み込みが他の設定キーを保持し、不正な要素を除外する。"""
+    _cache_dir, config_dir = dirs
+    config.save_ui_settings("dark", 13, ["英語"])
+    config.save_favorite_programs(["S1_01", "S2_02"])
+
+    loaded = config.load_ui_settings()
+    assert loaded["theme"] == "dark"
+    assert loaded["font_size_pt"] == 13
+    assert loaded["program_search_history"] == ["英語"]
+    assert loaded["favorite_programs"] == ["S1_01", "S2_02"]
+
+    path = config_dir / "ui_settings.json"
+    path.write_text(json.dumps({"favorite_programs": [" S1_01 ", "", "   ", 123]}), encoding="utf-8")
+    assert config.load_ui_settings()["favorite_programs"] == ["S1_01"]
+
+    path.write_text(json.dumps({"favorite_programs": "not-a-list"}), encoding="utf-8")
+    assert "favorite_programs" not in config.load_ui_settings()

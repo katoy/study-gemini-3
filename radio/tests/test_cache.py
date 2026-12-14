@@ -3,11 +3,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from nhk_radio import cache
 from nhk_radio.types import Episode, Program
-from tests import _support  # noqa: F401
 
 
 class CacheHelpersTest(unittest.TestCase):
@@ -242,5 +241,88 @@ class CacheHelpersTest(unittest.TestCase):
                 self.assertEqual(cache.clear_episode_cache(), 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class CacheErrorPathTest(unittest.TestCase):
+    """キャッシュが無い、壊れている、書けないときの経路。"""
+
+    def test_load_program_cache_returns_none_when_missing(self):
+        # cache.py: 42 (items is None path)
+        from nhk_radio import cache as cache_mod
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("nhk_radio.cache._program_cache_dir", return_value=Path(tmp) / "missing"),
+        ):
+            self.assertIsNone(cache_mod.load_program_cache("language"))
+
+    def test_load_episode_cache_returns_none_when_missing(self):
+        from nhk_radio import cache as cache_mod
+        from nhk_radio.types import Program
+        program = Program(
+            title="P", display_title="P", display_date="----",
+            site_id="SITE", corner_id="01", url="U",
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("nhk_radio.cache._episode_cache_dir", return_value=Path(tmp) / "missing"),
+        ):
+            self.assertIsNone(cache_mod.load_episode_cache(program))
+
+    def test_load_episode_cache_returns_episodes_when_valid(self):
+        # cache.py: 84 (episodes成功パス)
+        from nhk_radio import cache as cache_mod
+        from nhk_radio.types import Episode, Program
+        program = Program(
+            title="P", display_title="P", display_date="----",
+            site_id="SITE2", corner_id="01", url="U",
+        )
+        episode = Episode(
+            id="ep1", title="Ep", display_title="Ep",
+            date="20240415", display_date="2024-04-15",
+            broadcast_time="", duration_str="", url="",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            with (
+                patch("nhk_radio.cache._episode_cache_dir", return_value=base / "episodes"),
+                patch.object(cache_mod.time, "time", return_value=1000.0),
+            ):
+                cache_mod.save_episode_cache(program, [episode])
+                loaded = cache_mod.load_episode_cache(program, ttl_seconds=10**9)
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded[0].id, "ep1")
+
+    def test_clear_cache_dir_logs_warning_on_unlink_failure(self):
+        # cache.py: _clear_cache_dir で OSError が発生した場合に warning ログが出て継続することを確認
+        from nhk_radio import cache as cache_mod
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "a.json").write_text("{}", encoding="utf-8")
+            (d / "b.json").write_text("{}", encoding="utf-8")
+            with (
+                patch.object(Path, "unlink", side_effect=[OSError("denied"), None]),
+                patch.object(cache_mod, "logger") as log_mock,
+            ):
+                removed = cache_mod._clear_cache_dir(d)
+            self.assertEqual(removed, 1)
+            log_mock.warning.assert_called()
+
+    def test_save_json_cache_base_exception_cleanup(self):
+        # cache.py: 82-87 (BaseException path)
+        with (
+            patch("os.fdopen", return_value=MagicMock()),
+            patch("tempfile.mkstemp", return_value=(99, "/tmp/tmp456")),
+            patch.object(cache.Path, "replace", side_effect=RuntimeError("abort")),
+            patch("os.unlink") as unlink_mock
+        ):
+            with self.assertRaises(RuntimeError):
+                cache._save_json_cache(Path("/tmp/c.json"), {})
+            unlink_mock.assert_called_with("/tmp/tmp456")
+
+    def test_load_program_cache_type_error(self):
+        # 必須キーが欠けた dict がある場合 TypeError で None を返すこと (M3)
+        with patch("nhk_radio.cache._load_json_ttl_cache", return_value=[{}]):
+            self.assertIsNone(cache.load_program_cache("genre"))
+
+    def test_load_episode_cache_type_error(self):
+        program = Program(title="P", display_title="P", display_date="D", site_id="S", corner_id="C", url="U")
+        with patch("nhk_radio.cache._load_json_ttl_cache", return_value=[{}]):
+            self.assertIsNone(cache.load_episode_cache(program))
