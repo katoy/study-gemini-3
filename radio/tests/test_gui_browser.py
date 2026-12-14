@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from nhk_radio.gui.browser import EpisodeGuiBrowser
+from nhk_radio.gui.episode_view import SAVED_CELL_TEXT
 from nhk_radio.types import Episode, Program
 
 
@@ -77,14 +78,14 @@ class TestGuiComprehensive(unittest.TestCase):
         )
 
     def test_open_saved_folder_interaction(self):
-        """☑ マーククリックでフォルダを開く機能をテスト。"""
+        """「保存済」セルのクリックで再生する機能をテスト。"""
         browser = self._create_mock_browser()
         episode = Episode(id="ep1", title="E", display_title="E", date="2024", display_date="2024", broadcast_time="", duration_str="", url="")
         browser.displayed_episode_map = {"iid1": episode}
         browser.displayed_program = self.programs[0]
 
         with (
-            patch.object(browser, "_tree_cell_from_event", return_value=("iid1", "#1", "  ☑")),
+            patch.object(browser, "_tree_cell_from_event", return_value=("iid1", "#1", SAVED_CELL_TEXT)),
             patch.object(browser, "_play_episode_file") as play_file_mock,
         ):
             result = browser._on_episode_tree_click(MagicMock())

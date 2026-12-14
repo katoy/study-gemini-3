@@ -184,7 +184,7 @@ class ConfigHelpersTest(unittest.TestCase):
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
                 self.assertEqual(
                     config._load_ui_settings(),
-                    {"theme": "dark", "font_size_pt": 18, "program_search_history": ["a"]},
+                    {"theme": "dark", "font_size_pt": 22, "program_search_history": ["a"]},
                 )
 
             settings_path.write_text(json.dumps({"font_size_pt": "bad"}), encoding="utf-8")
@@ -198,6 +198,11 @@ class ConfigHelpersTest(unittest.TestCase):
             settings_path.write_text(json.dumps({"theme": "blue", "program_search_history": "bad"}), encoding="utf-8")
             with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
                 self.assertEqual(config._load_ui_settings(), {})
+
+            # ハイコントラストテーマも保存値として読み込める (アクセシビリティレビュー C6)
+            settings_path.write_text(json.dumps({"theme": "high_contrast"}), encoding="utf-8")
+            with patch("nhk_radio.config._ui_settings_path", return_value=settings_path):
+                self.assertEqual(config._load_ui_settings(), {"theme": "high_contrast"})
 
     def test_save_ui_settings_writes_normalized_payload(self):
         with tempfile.TemporaryDirectory() as tmp:

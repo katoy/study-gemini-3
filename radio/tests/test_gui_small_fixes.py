@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from nhk_radio.gui.browser import EpisodeGuiBrowser
 from nhk_radio.gui.download_manager import DownloadManager
-from nhk_radio.gui.episode_view import context_menu_buttons
+from nhk_radio.gui.episode_view import context_menu_buttons, keyboard_menu_sequences
 from nhk_radio.types import Episode, Program
 
 
@@ -33,6 +33,13 @@ def test_context_menu_buttons_on_x11_and_windows() -> None:
     """Linux (x11) と Windows (win32) では、中ボタンの Button-2 にメニューを割り当てない。"""
     assert context_menu_buttons("x11") == ("<Button-3>",)
     assert context_menu_buttons("win32") == ("<Button-3>",)
+
+
+def test_keyboard_menu_sequences() -> None:
+    """メニューキーの名前は OS ごとに選ぶ。x11 の Tk が知らない App を x11 では使わない。"""
+    assert keyboard_menu_sequences("win32") == ("<Shift-F10>", "<Key-App>")
+    assert keyboard_menu_sequences("x11") == ("<Shift-F10>", "<Key-Menu>")
+    assert keyboard_menu_sequences("aqua") == ("<Shift-F10>",)
 
 
 # ── G17: 使われていない値 ───────────────────────────

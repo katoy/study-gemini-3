@@ -1031,7 +1031,8 @@ class GuiFinalTest(unittest.TestCase):
         # 2) help_popup 表示中は "d" が無視される
         b.help_popup = MagicMock()
         b.help_popup.winfo_exists.return_value = True
-        event_plain = MagicMock(keysym="d", state=0, widget=self.root)
+        # D はエピソード一覧にフォーカスがあるときだけ効く (アクセシビリティレビュー B1)
+        event_plain = MagicMock(keysym="d", state=0, widget=b.episode_tree)
         self.assertIsNone(b._handle_browser_shortcut(event_plain))
         b._start_download_selected.assert_not_called()
 

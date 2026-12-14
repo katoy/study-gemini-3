@@ -18,7 +18,7 @@ class ThemeManagerTest(unittest.TestCase):
             "accent", "row_odd", "dl_even", "dl_odd", "border", "selected_bg"
         ]
 
-        for theme in ["light", "dark"]:
+        for theme in ["light", "dark", "high_contrast"]:
             palette = self.tm._get_palette(theme)
             for key in required_keys:
                 with self.subTest(theme=theme, key=key):

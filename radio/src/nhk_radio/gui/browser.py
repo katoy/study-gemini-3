@@ -18,6 +18,7 @@ from ..config import (  # noqa: F401
     _save_help_seen_version,
 )
 from ..types import Episode, Program
+from .accessibility import set_accessible_name
 from .build import AppShell, UiVars
 from .data_manager import DataManager
 from .download_manager import DownloadManager
@@ -207,6 +208,8 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         self.tooltip_window: tk.Toplevel | None = None
         self.tooltip_label: tk.Label | None = None
         self.episode_context_menu: tk.Menu | None = None
+        # 選択セル欄に出している一覧と列 (一覧のパス名, 列番号)。←→ キーと行の移動で使う (アクセシビリティレビュー C1)
+        self.selected_tree_cell: tuple[str, int] | None = None
         # 表示中の番組の保存状態 (保存済みのエピソードのキー)。UI スレッドではこれを使い、
         # 判定はバックグラウンドで行う (G13)
         self.displayed_saved_keys: set[str] = set()
@@ -525,6 +528,7 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         self.help_search_count_var = tk.StringVar(popup, value="")
         self.help_search_entry = ttk.Entry(search_bar, textvariable=self.help_search_var)
         self.help_search_entry.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        set_accessible_name(self.help_search_entry, "説明書を検索")
         ttk.Label(search_bar, textvariable=self.help_search_count_var, style="Status.TLabel", width=12, anchor="e").grid(
             row=0, column=2, padx=(0, 8)
         )
@@ -558,6 +562,7 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         toc_scrollbar.grid(row=1, column=1, sticky="ns")
         self.help_toc_tree.configure(yscrollcommand=toc_scrollbar.set)
         self.help_toc_tree.bind("<<TreeviewSelect>>", self._on_help_toc_select)
+        set_accessible_name(self.help_toc_tree, "目次")
 
         text_frame = ttk.Frame(body)
         text_frame.grid(row=0, column=1, sticky="nsew")
@@ -571,7 +576,10 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
             bd=0,
             highlightthickness=1,
             cursor="arrow",
+            # 本文は編集させないため disabled にしているが、Tab で移って矢印キーや PageDown で読めるようにする (A3)
+            takefocus=1,
         )
+        set_accessible_name(self.help_text, "説明書の本文")
         self.help_text.grid(row=0, column=0, sticky="nsew")
         help_scrollbar = ttk.Scrollbar(text_frame, orient="vertical", command=self.help_text.yview)
         help_scrollbar.grid(row=0, column=1, sticky="ns")
@@ -702,6 +710,10 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         }
 
     def _handle_escape(self, _event=None):
+        # ツールチップは Esc で消せるようにする (アクセシビリティレビュー C2)
+        if self.tooltip_window is not None and self.tooltip_window.winfo_exists():
+            self._hide_tooltip()
+            return "break"
         if self.help_popup is not None and self.help_popup.winfo_exists():
             if self.help_search_var is not None and self.help_search_var.get().strip():
                 return self._clear_help_search()
@@ -719,6 +731,11 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         return None
 
     def _handle_browser_shortcut(self, event):
+        """1 文字のショートカットを処理する。
+
+        誤操作や音声入力での誤動作を防ぐため、対象の一覧にフォーカスがあるときだけ効かせる
+        (アクセシビリティレビュー B1)。F / B / S は番組一覧、D / U / S はエピソード一覧、? はどちらでも効く。
+        """
         if self.current_screen != "browser" or self.loading or self._is_text_input_focus():
             return None
         # ヘルプダイアログなどの別ウィンドウが開いている時はショートカットを無効化 (G10)
@@ -736,15 +753,19 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiDownloadsMixin):
         if getattr(event, "state", 0) & (0x4 | 0x8 | 0x100000):
             return None
         key = (event.keysym or "").lower()
-        if key == "f":
+        in_program_tree = widget is self.program_tree
+        in_episode_tree = widget is self.episode_tree
+        if in_program_tree and key == "f":
             return self._start_fetch_selected()
-        if key == "d":
+        if in_episode_tree and key == "d":
             return self._start_download_selected()
-        if key == "b":
+        if in_program_tree and key == "b":
             return self._toggle_favorite_selected()
-        if key == "u":
+        if in_episode_tree and key == "u":
             return self._select_unsaved_episodes()
-        if key in {"question", "slash"} and bool(event.state & 0x1):
+        if (in_program_tree or in_episode_tree) and key == "s":
+            return self._sort_tree_by_selected_cell(widget)
+        if (in_program_tree or in_episode_tree) and key in {"question", "slash"} and bool(event.state & 0x1):
             return self._show_help_dialog()
         return None
 

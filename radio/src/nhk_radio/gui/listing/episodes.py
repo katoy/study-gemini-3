@@ -5,12 +5,15 @@ import logging
 import queue
 import tkinter as tk
 from tkinter import ttk
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from ...constants import CACHE_TTL_INFINITE
 from ...downloads import _episode_key, get_downloaded_episode_keys
 from ...text import _sortable_day_value, _sortable_duration_value, _sortable_timestamp_value
 from ...types import Episode, Program
+from ..accessibility import set_accessible_description
+from ..episode_view import SAVED_CELL_TEXT
 
 if TYPE_CHECKING:
     from ..protocols import GuiBrowserProtocol
@@ -96,7 +99,7 @@ class GuiEpisodeMixin:
             self.saved_keys_poll_id = self.root.after(50, self._poll_saved_keys)
 
     def _apply_saved_keys(self, program: Program, keys: set[str]) -> None:
-        """判定した保存状態をキャッシュに入れ、DL 列・ボタン・概要・一覧に反映する。"""
+        """判定した保存状態をキャッシュに入れ、保存列・ボタン・概要・一覧に反映する。"""
         self.displayed_saved_keys = set(keys)
         self.saved_keys_program_key = self._program_key(program)
         for iid, episode in self.displayed_episode_map.items():
@@ -120,13 +123,12 @@ class GuiEpisodeMixin:
         self._start_saved_keys_refresh()
 
     def _downloaded_cell_text(self, downloaded: bool) -> str:
-        # 絵文字 (💾) は macOS で黒潰れの原因になるため、
-        # より安定した記号 (☑: チェックボックス) をアイコンとして使用します。
-        return "  ☑" if downloaded else ""
+        # 記号だけでは読み上げで意味が伝わらないため、文字で示す (アクセシビリティレビュー C3)
+        return SAVED_CELL_TEXT if downloaded else ""
 
     def _is_saved_item(self, item_id: str) -> bool:
         values = self.episode_tree.item(item_id, "values")
-        return bool(values and "☑" in str(values[0]))
+        return bool(values and SAVED_CELL_TEXT in str(values[0]))
 
     def _schedule_saved_button_refresh(self):
         if self.saved_button_refresh_pending:
@@ -265,6 +267,7 @@ class GuiEpisodeMixin:
     def _on_episode_selection_change(self, _event=None):
         self.selected_episode_keys = self._selected_episode_keys()
         self._update_episode_selection_summary()
+        self._sync_selected_tree_cell(self.episode_tree)
 
     def _selected_episode_keys(self) -> tuple[str, ...]:
         keys: list[str] = []
@@ -284,6 +287,8 @@ class GuiEpisodeMixin:
         if column_index < 0 or column_index >= len(columns):
             return
 
+        # ←→ キーで列を動かすときの起点にする (アクセシビリティレビュー C1)
+        self.selected_tree_cell = (str(tree), column_index)
         heading = tree.heading(columns[column_index], "text") or columns[column_index]
         meta = f"{self._tree_label(tree)} / {heading}"
         self._update_selected_cell_ui(meta, value)
@@ -296,9 +301,9 @@ class GuiEpisodeMixin:
             return None
         item_id, column_id, value = cell
 
-        # ☑ マーク（保存済みインジケータ）クリックでデフォルトプレイヤーで再生
+        # 「保存済」セルのクリックでデフォルトプレイヤーで再生
         # column_id は "#1"（saved カラムのインデックス）
-        if column_id == "#1" and "☑" in str(value):
+        if column_id == "#1" and SAVED_CELL_TEXT in str(value):
             self._play_episode_file(item_id)
             return "break"
 
@@ -319,12 +324,12 @@ class GuiEpisodeMixin:
             self._start_saved_keys_refresh()
 
     def _on_episode_tree_motion(self, event):
-        """マウスホバーで saved カラムの ☑ マークに hand cursor と tooltip を表示。"""
+        """マウスホバーで saved カラムの「保存済」に hand cursor と tooltip を表示。"""
         cell = self._tree_cell_from_event(self.episode_tree, event)
         # column_id は "#1"（saved カラムのインデックス）
-        if cell and cell[1] == "#1" and "☑" in str(cell[2]):
+        if cell and cell[1] == "#1" and SAVED_CELL_TEXT in str(cell[2]):
             self.episode_tree.config(cursor="hand2")
-            self._show_tooltip(event, "クリック: 再生 | 右クリック: メニュー")
+            self._show_tooltip(event, "クリック: 再生 | 右クリック / Shift+F10: メニュー")
         else:
             self.episode_tree.config(cursor="")
             self._hide_tooltip()
@@ -339,6 +344,15 @@ class GuiEpisodeMixin:
         widget.bind("<Motion>", self._move_tooltip, add="+")
         widget.bind("<Leave>", lambda _event: self._hide_tooltip(), add="+")
         widget.bind("<ButtonPress>", lambda _event: self._hide_tooltip(), add="+")
+        # キーボードでも見られるよう、フォーカス時にも出す。読み上げでは説明として読ませる (アクセシビリティレビュー C2)
+        widget.bind("<FocusIn>", lambda _event: self._show_tooltip_below(widget, text), add="+")
+        widget.bind("<FocusOut>", lambda _event: self._hide_tooltip(), add="+")
+        set_accessible_description(widget, text)
+
+    def _show_tooltip_below(self, widget, text: str):
+        """フォーカスを受けたウィジェットの左下にツールチップを出す。"""
+        position = SimpleNamespace(x_root=widget.winfo_rootx(), y_root=widget.winfo_rooty() + widget.winfo_height())
+        self._show_tooltip(position, text)
 
     def _show_tooltip(self, event, text: str):
         # マウスが動くたびに作り直さないよう、同じ文言なら位置だけ動かす (G12)
@@ -408,6 +422,7 @@ class GuiEpisodeMixin:
 
     def _hide_selected_cell_area(self):
         """選択セル欄を空にして隠す (L2)。"""
+        self.selected_tree_cell = None
         self.selected_cell_meta_var.set("")
         self.selected_cell_value_var.set("")
         self.copy_cell_button.state(["disabled"])

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
+from .accessibility import set_accessible_name, set_accessible_value
 from .activity_view import ActivityView
 from .episode_view import EpisodeActions, EpisodeDetailView
 from .logo import create_brand_logo
@@ -243,8 +244,12 @@ class AppShell:
         status_area.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         status_area.columnconfigure(1, weight=1)
         status_area.columnconfigure(2, weight=0)
-        ttk.Label(status_area, textvariable=self.variables.status, anchor="w", style="Status.TLabel").grid(
-            row=0, column=0, columnspan=2, sticky="ew"
+        status_label = ttk.Label(status_area, textvariable=self.variables.status, anchor="w", style="Status.TLabel")
+        status_label.grid(row=0, column=0, columnspan=2, sticky="ew")
+        # Tk は表示時の文言しか読み上げ側へ渡さないため、変わるたびに渡し直す (アクセシビリティレビュー B5)
+        set_accessible_name(status_label, "ステータス")
+        self.variables.status.trace_add(
+            "write", lambda *_args: set_accessible_value(status_label, self.variables.status.get())
         )
         ttk.Label(
             status_area,
@@ -264,6 +269,7 @@ class AppShell:
         )
         self.selected_cell_entry.grid(row=0, column=1, sticky="ew")
         self.selected_cell_entry.state(["readonly"])
+        set_accessible_name(self.selected_cell_entry, "選択セルの値")
         self.copy_cell_button = ttk.Button(
             self.selected_cell_area,
             text="セル値をコピー",
@@ -272,13 +278,15 @@ class AppShell:
         )
         self.copy_cell_button.grid(row=0, column=2, sticky="e", padx=(8, 0))
         self.copy_cell_button.state(["disabled"])
-        ttk.Button(
+        close_cell_button = ttk.Button(
             self.selected_cell_area,
             text="✕",
             command=self.actions._hide_selected_cell_area,
             style="Quiet.TButton",
             width=3,
-        ).grid(row=0, column=3, sticky="e", padx=(8, 0))
+        )
+        close_cell_button.grid(row=0, column=3, sticky="e", padx=(8, 0))
+        set_accessible_name(close_cell_button, "選択セル欄を閉じる")
         # 普段は一覧の高さを優先して隠し、セルをクリックしたときだけ表示する (L2)
         self.selected_cell_area.grid_remove()
 

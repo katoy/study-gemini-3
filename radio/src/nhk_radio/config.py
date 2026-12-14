@@ -97,7 +97,12 @@ def _migrate_legacy_ui_settings():
 
 
 DEFAULT_UI_THEME = "light"
+# 選べるテーマ。high_contrast は黒地に白文字のハイコントラスト表示 (アクセシビリティレビュー C6)
+UI_THEMES = ("light", "dark", "high_contrast")
 DEFAULT_UI_FONT_SIZE_PT = "11"
+# 文字サイズの範囲 (pt)。上限は既定の 11pt の 2 倍まで拡大できる値にする (アクセシビリティレビュー B4)
+UI_FONT_SIZE_MIN_PT = 9
+UI_FONT_SIZE_MAX_PT = 22
 SEARCH_HISTORY_LIMIT = 30
 HELP_CONTENT_VERSION = 1
 
@@ -137,7 +142,7 @@ def _load_ui_settings() -> dict[str, str | list[str] | int]:
     settings: dict[str, str | list[str] | int] = {}
 
     theme = payload.get("theme")
-    if theme in {"light", "dark"}:
+    if theme in UI_THEMES:
         settings["theme"] = theme
 
     font_size = payload.get("font_size_pt") or payload.get("font_size")
@@ -145,7 +150,7 @@ def _load_ui_settings() -> dict[str, str | list[str] | int]:
         font_size = int(font_size)
     if isinstance(font_size, int | str):
         try:
-            font_size_pt = min(max(int(font_size), 9), 18)
+            font_size_pt = min(max(int(font_size), UI_FONT_SIZE_MIN_PT), UI_FONT_SIZE_MAX_PT)
             settings["font_size_pt"] = font_size_pt
         except ValueError:
             pass

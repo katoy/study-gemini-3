@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from nhk_radio.gui.browser import EpisodeGuiBrowser
+from nhk_radio.gui.episode_view import SAVED_CELL_TEXT
 
 
 class GuiConsistencyTest(unittest.TestCase):
@@ -206,9 +207,9 @@ class GuiConsistencyTest(unittest.TestCase):
             # 1) _refresh_downloaded_column を呼び出し、バックグラウンドの判定結果が届くまで待つ (G13)
             browser._refresh_downloaded_column(program)
             self._wait_saved_keys(browser)
-            # episode_tree.item の値に ☑ が含まれること
+            # episode_tree.item の値に「保存済」が含まれること
             values = browser.episode_tree.item(iid, "values")
-            self.assertTrue(values and "☑" in values[0])
+            self.assertTrue(values and SAVED_CELL_TEXT in values[0])
 
             # 2) _refresh_saved_only_button_state で saved_only_check が有効になること
             browser.episode_saved_only_check = MagicMock()

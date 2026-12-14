@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from ..config import UI_FONT_SIZE_MAX_PT, UI_FONT_SIZE_MIN_PT, UI_THEMES
 from .toolkit import tk, ttk
+
+# テーマの表示名。表示設定のラジオボタンとステータスの文言で使う
+THEME_LABELS = {"light": "ライト", "dark": "ダーク", "high_contrast": "ハイコントラスト"}
 
 
 class SettingsActions(Protocol):
@@ -48,7 +52,7 @@ class SettingsView:
         self._build_settings_screen()
 
     def update(self, theme: str, font_size: int, dirty: bool) -> None:
-        theme_label = "ダーク" if theme == "dark" else "ライト"
+        theme_label = THEME_LABELS.get(theme, THEME_LABELS["light"])
         self.settings_summary_var.set(f"{theme_label} / 文字 {font_size}pt")
         self.font_size_display_var.set(f"{font_size} pt")
         self.theme_var.set(theme)
@@ -115,22 +119,15 @@ class SettingsView:
         ttk.Label(theme_group, text="画面全体の配色を切り替えます。", style="CardMeta.TLabel").grid(
             row=0, column=0, sticky="w", pady=(0, 12)
         )
-        ttk.Radiobutton(
-            theme_group,
-            text="ライト",
-            value="light",
-            variable=self.theme_var,
-            command=lambda: self.actions._apply_theme(self.theme_var.get()),
-            style="Settings.TRadiobutton",
-        ).grid(row=1, column=0, sticky="w", pady=(0, 8))
-        ttk.Radiobutton(
-            theme_group,
-            text="ダーク",
-            value="dark",
-            variable=self.theme_var,
-            command=lambda: self.actions._apply_theme(self.theme_var.get()),
-            style="Settings.TRadiobutton",
-        ).grid(row=2, column=0, sticky="w")
+        for row, theme in enumerate(UI_THEMES, start=1):
+            ttk.Radiobutton(
+                theme_group,
+                text=THEME_LABELS[theme],
+                value=theme,
+                variable=self.theme_var,
+                command=lambda: self.actions._apply_theme(self.theme_var.get()),
+                style="Settings.TRadiobutton",
+            ).grid(row=row, column=0, sticky="w", pady=(0, 8))
 
     def _build_font_group(self, settings_body: ttk.Frame) -> None:
         font_group = ttk.LabelFrame(settings_body, text="文字サイズ", padding=16)
@@ -187,8 +184,8 @@ class SettingsView:
         ttk.Label(font_control, text="小", style="CardMeta.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 12))
         self.font_size_scale = ttk.Scale(
             font_control,
-            from_=9,
-            to=18,
+            from_=UI_FONT_SIZE_MIN_PT,
+            to=UI_FONT_SIZE_MAX_PT,
             variable=self.font_size_var,
             command=self.actions._on_font_size_scale,
             style="Settings.Horizontal.TScale",
