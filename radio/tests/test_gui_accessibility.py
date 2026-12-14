@@ -17,7 +17,7 @@ from nhk_radio.config import UI_FONT_SIZE_MAX_PT, UI_THEMES
 from nhk_radio.gui import accessibility
 from nhk_radio.gui.activity_view import ActivityView
 from nhk_radio.gui.browser import EpisodeGuiBrowser
-from nhk_radio.gui.episode_view import KEYBOARD_MENU_SEQUENCES, SAVED_CELL_TEXT
+from nhk_radio.gui.episode_view import SAVED_CELL_TEXT, keyboard_menu_sequences
 from nhk_radio.gui.settings_view import SettingsView
 from nhk_radio.gui.theme_manager import ThemeManager
 from nhk_radio.types import Episode, Program
@@ -388,8 +388,11 @@ class AccessibilityBrowserTest(unittest.TestCase):
             self.root.withdraw()
         except tk.TclError:
             self.skipTest("Tk を初期化できない環境")
+        # setUp の途中で失敗すると tearDown は呼ばれない。後片付けは addCleanup で登録し、差し替えが他のテストへ漏れないようにする
+        self.addCleanup(self._destroy_root)
         self.tmp = tempfile.TemporaryDirectory()
-        self.patchers: list[Any] = [
+        self.addCleanup(self.tmp.cleanup)
+        patchers: list[Any] = [
             # 利用者の設定ファイルを読み書きしないよう、設定の置き場を一時フォルダにする
             patch.dict(os.environ, {"NHK_RADIO_CONFIG_DIR": self.tmp.name}),
             patch("nhk_radio.gui.toolkit.ttk.Style"),
@@ -397,8 +400,9 @@ class AccessibilityBrowserTest(unittest.TestCase):
             patch("nhk_radio.gui.toolkit.tk.Canvas"),
             patch("nhk_radio.gui.browser.EpisodeGuiBrowser._start_residual_backup_cleanup"),
         ]
-        for p in self.patchers:
+        for p in patchers:
             p.start()
+            self.addCleanup(p.stop)
         self.programs = [
             Program(
                 title="番組A",
@@ -415,10 +419,7 @@ class AccessibilityBrowserTest(unittest.TestCase):
             self.browser = EpisodeGuiBrowser(self.programs, Path(self.tmp.name))
         self.browser.download_manager = MagicMock()
 
-    def tearDown(self) -> None:
-        for p in self.patchers:
-            p.stop()
-        self.tmp.cleanup()
+    def _destroy_root(self) -> None:
         with suppress(Exception):
             self.root.destroy()
 
@@ -471,8 +472,10 @@ class AccessibilityBrowserTest(unittest.TestCase):
     # --- A1: キーボードで右クリックメニュー ---
 
     def test_menu_keys_are_bound_on_episode_list(self) -> None:
-        """Shift+F10 とメニューキーがエピソード一覧に割り当てられている。"""
-        for sequence in KEYBOARD_MENU_SEQUENCES:
+        """この OS の Shift+F10 とメニューキーがエピソード一覧に割り当てられている。"""
+        sequences = keyboard_menu_sequences(str(self.root.tk.call("tk", "windowingsystem")))
+        self.assertIn("<Shift-F10>", sequences)
+        for sequence in sequences:
             with self.subTest(sequence=sequence):
                 self.assertTrue(self.browser.episode_tree.bind(sequence))
 

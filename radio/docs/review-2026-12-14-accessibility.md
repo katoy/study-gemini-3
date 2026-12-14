@@ -151,7 +151,7 @@
 
 | # | 対応 | 主な変更箇所 |
 |---|---|---|
-| A1 | エピソード一覧で `Shift + F10` とメニューキー（`App` / `Menu`）を押すと、フォーカス行の下に右クリックメニューを開く | `episode_view.py`、`listing/operations.py` の `_on_episode_tree_menu_key` |
+| A1 | エピソード一覧で `Shift + F10` とメニューキー（キー名は Windows で `App`、Linux で `Menu`）を押すと、フォーカス行の下に右クリックメニューを開く | `episode_view.py`、`listing/operations.py` の `_on_episode_tree_menu_key` |
 | A2 | 選択色を変えた。ライトは `#1971C2` と白文字、ダークは `#4dabf7` と黒文字で、行の背景との差は 5.02:1 / 6.73:1。行のフォーカス枠（`Row` スタイル）は本文色にした | `theme_manager.py` |
 | A3 | ヘルプ本文に `takefocus=1` を付けた。編集はできないまま Tab で移れ、矢印キーと PageDown で読める（実測）。フォーカス枠は `primary` で描く | `browser.py`、`help_markdown.py` |
 | B1 | 1 文字のキーは、対象の一覧にフォーカスがあるときだけ効く。F / B は番組一覧、D / U はエピソード一覧、S / ? は両方の一覧 | `browser.py` の `_handle_browser_shortcut`、`shortcuts.py` |

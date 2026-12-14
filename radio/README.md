@@ -283,7 +283,7 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `cli.py` | 219 | 100% |
 | `config.py` | 143 | 100% |
 | `constants.py` | 17 | 100% |
-| `core.py` | 261 | 99% |
+| `core.py` | 261 | 100% |
 | `downloads/__init__.py` | 5 | 100% |
 | `downloads/cleanup.py` | 84 | 100% |
 | `downloads/filesystem.py` | 175 | 100% |
@@ -293,7 +293,7 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `gui/accessibility.py` | 33 | 100% |
 | `gui/activity_view.py` | 163 | 100% |
 | `gui/build.py` | 171 | 100% |
-| `gui/episode_view.py` | 172 | 100% |
+| `gui/episode_view.py` | 178 | 100% |
 | `gui/help_markdown.py` | 188 | 100% |
 | `gui/listing/__init__.py` | 5 | 100% |
 | `gui/program_view.py` | 121 | 100% |
@@ -301,7 +301,7 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `gui/shortcuts.py` | 14 | 100% |
 | `text.py` | 157 | 100% |
 | `types.py` | 29 | 100% |
-| **合計** | **2469** | **100%** |
+| **合計** | **2475** | **100%** |
 <!-- COVERAGE-END -->
 ## ライセンス
 

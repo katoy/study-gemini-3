@@ -15,8 +15,6 @@ EPISODE_TITLE_COLUMN_WIDTH = 160
 EPISODE_FIXED_COLUMN_WIDTHS = {"saved": 60, "date": 190, "duration": 100}
 # 保存済みの回の「保存」列に出す文字。記号 (☑) だけでは読み上げで意味が伝わらないため文字にする (アクセシビリティレビュー C3)
 SAVED_CELL_TEXT = "保存済"
-# キーボードで右クリックメニューを開くキー。Shift+F10 と、Windows / Linux のメニューキー (アクセシビリティレビュー A1)
-KEYBOARD_MENU_SEQUENCES = ("<Shift-F10>", "<Key-App>", "<Key-Menu>")
 
 
 def context_menu_buttons(windowing_system: str) -> tuple[str, ...]:
@@ -34,6 +32,25 @@ def context_menu_buttons(windowing_system: str) -> tuple[str, ...]:
     if windowing_system == "aqua":
         return ("<Button-2>", "<Button-3>")
     return ("<Button-3>",)
+
+
+def keyboard_menu_sequences(windowing_system: str) -> tuple[str, ...]:
+    """キーボードで右クリックメニューを開くキーのイベント名を返す (アクセシビリティレビュー A1)。
+
+    Shift+F10 はどの OS でも使う。メニューキーの名前は Windows (win32) では App、Linux (x11) では Menu。
+    x11 の Tk は App を知らず bind が失敗するので、OS ごとに選ぶ。macOS (aqua) のキーボードにメニューキーは無い。
+
+    Args:
+        windowing_system: `tk windowingsystem` の値 (aqua / x11 / win32)。
+
+    Returns:
+        bind に渡すイベント名のタプル。
+    """
+    if windowing_system == "win32":
+        return ("<Shift-F10>", "<Key-App>")
+    if windowing_system == "x11":
+        return ("<Shift-F10>", "<Key-Menu>")
+    return ("<Shift-F10>",)
 
 
 class EpisodeActions(Protocol):
@@ -208,9 +225,10 @@ class EpisodeDetailView:
             ("<Command-c>", actions._copy_selected_cell_to_clipboard),
         ):
             self.tree.bind(sequence, callback)
-        for sequence in context_menu_buttons(str(self.tree.tk.call("tk", "windowingsystem"))):
+        windowing_system = str(self.tree.tk.call("tk", "windowingsystem"))
+        for sequence in context_menu_buttons(windowing_system):
             self.tree.bind(sequence, actions._on_episode_tree_right_click)
-        for sequence in KEYBOARD_MENU_SEQUENCES:
+        for sequence in keyboard_menu_sequences(windowing_system):
             self.tree.bind(sequence, actions._on_episode_tree_menu_key)
         # ←→ で選択セルの列を動かす。セル単位のコピーをキーボードでもできるようにする (アクセシビリティレビュー C1)
         self.tree.bind("<Left>", lambda _event: actions._move_selected_tree_cell(self.tree, -1))
