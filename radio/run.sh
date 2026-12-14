@@ -27,10 +27,12 @@ source .venv/bin/activate
 # URL を指定した場合はダウンロードモード、省略時は GUI
 if [ $# -eq 0 ]; then
     echo "GUI モードで起動..."
-    # バックグラウンドで実行してログを端末に出す
-    # PYTHONUNBUFFERED=1 でログバッファリングを無効化
-    # disown でプロセスをシェルジョブから切り離すが、端末への接続は保持
-    PYTHONUNBUFFERED=1 nhk-radio &
+    # ログファイルへのリダイレクト
+    LOG_FILE="${HOME}/.nhk_radio/logs/app.log"
+    mkdir -p "$(dirname "$LOG_FILE")"
+    
+    # バックグラウンドで実行してログをファイルに出力
+    PYTHONUNBUFFERED=1 nhk-radio >> "$LOG_FILE" 2>&1 &
     disown
     
     sleep 0.5
