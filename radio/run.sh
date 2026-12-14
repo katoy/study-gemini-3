@@ -31,6 +31,9 @@ if [ $# -eq 0 ]; then
     LOG_FILE="${HOME}/.nhk_radio/logs/app.log"
     mkdir -p "$(dirname "$LOG_FILE")"
     
+    # ログファイルをクリア（前回実行時のログを削除）
+    > "$LOG_FILE"
+    
     # バックグラウンドで実行してログをファイルに出力
     PYTHONUNBUFFERED=1 nhk-radio >> "$LOG_FILE" 2>&1 &
     APP_PID=$!
@@ -43,9 +46,12 @@ if [ $# -eq 0 ]; then
     # Ctrl+C でアプリとtailを終了
     trap "kill $APP_PID $TAIL_PID 2>/dev/null; exit 0" INT TERM
     
-    # アプリが終了するまで待機
-    wait $APP_PID 2>/dev/null
+    # アプリが終了するまで待機（待機中は ログ監視を継続）
+    wait $APP_PID
+    
+    # tail プロセスを終了
     kill $TAIL_PID 2>/dev/null
+    wait $TAIL_PID 2>/dev/null || true
 else
     nhk-radio "$@"
 fi
