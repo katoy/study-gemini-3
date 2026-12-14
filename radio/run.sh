@@ -27,9 +27,9 @@ source .venv/bin/activate
 # URL を指定した場合はダウンロードモード、省略時は GUI
 if [ $# -eq 0 ]; then
     echo "GUI モードで起動..."
-    # バックグラウンドで実行してスクリプトをすぐに終了
+    # バックグラウンドで実行してログを削除し、スクリプトをすぐに終了
     # これにより端末ウィンドウがアプリの背後に隠れる
-    nhk-radio &
+    nhk-radio > /dev/null 2>&1 &
     sleep 0.5
     exit 0
 else
