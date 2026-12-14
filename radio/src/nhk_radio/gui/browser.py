@@ -54,7 +54,10 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         if tk is None or ttk is None:
             raise RuntimeError("tkinter が利用できません")
 
-        self.programs = programs or []
+        # 放送日時が読める番組だけを保持する
+        from .list_queries import filter_programs
+        raw_programs = programs or []
+        self.programs = filter_programs(raw_programs, search_text="", genre_label="", favorite_keys=())
         self.output_dir = output_dir
         self.audio_only = audio_only
         self.genre = genre

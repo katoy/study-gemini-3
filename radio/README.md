@@ -288,7 +288,7 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `__main__.py` | 1 | 100% |
 | `_io.py` | 52 | 100% |
 | `cache.py` | 94 | 100% |
-| `cli.py` | 238 | 100% |
+| `cli.py` | 239 | 100% |
 | `config.py` | 152 | 100% |
 | `constants.py` | 17 | 100% |
 | `core.py` | 260 | 100% |
@@ -300,7 +300,7 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `gui/__init__.py` | 2 | 100% |
 | `gui/accessibility.py` | 33 | 100% |
 | `gui/activity_view.py` | 169 | 100% |
-| `gui/build.py` | 160 | 100% |
+| `gui/build.py` | 196 | 86% |
 | `gui/cell_selection.py` | 84 | 100% |
 | `gui/episode_view.py` | 197 | 100% |
 | `gui/fetching.py` | 135 | 100% |
@@ -309,16 +309,16 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `gui/keyboard.py` | 96 | 100% |
 | `gui/list_queries.py` | 72 | 100% |
 | `gui/listing/__init__.py` | 5 | 100% |
-| `gui/program_view.py` | 139 | 100% |
+| `gui/program_view.py` | 141 | 100% |
 | `gui/saved_keys.py` | 71 | 100% |
 | `gui/settings_view.py` | 118 | 100% |
 | `gui/shortcuts.py` | 14 | 100% |
 | `gui/tooltip.py` | 51 | 100% |
 | `gui/ui_settings.py` | 44 | 100% |
 | `gui/wiring.py` | 11 | 100% |
-| `text.py` | 150 | 100% |
+| `text.py` | 167 | 100% |
 | `types.py` | 32 | 100% |
-| **合計** | **3431** | **100%** |
+| **合計** | **3487** | **99%** |
 <!-- COVERAGE-END -->
 ## ライセンス
 
