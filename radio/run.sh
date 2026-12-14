@@ -30,12 +30,6 @@ if [ $# -eq 0 ]; then
     # バックグラウンドで実行してログを端末に出す
     nhk-radio &
     
-    # ターミナルウィンドウを背後に移動（macOS）
-    if [ "$(uname)" = "Darwin" ]; then
-        sleep 0.3
-        osascript -e 'tell application "Terminal" to set miniaturized of front window to true' 2>/dev/null || true
-    fi
-    
     sleep 0.5
     exit 0
 else
