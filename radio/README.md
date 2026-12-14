@@ -283,7 +283,7 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `cli.py` | 219 | 100% |
 | `config.py` | 143 | 100% |
 | `constants.py` | 17 | 100% |
-| `core.py` | 261 | 99% |
+| `core.py` | 261 | 100% |
 | `downloads/__init__.py` | 5 | 100% |
 | `downloads/cleanup.py` | 84 | 100% |
 | `downloads/filesystem.py` | 175 | 100% |

@@ -419,10 +419,18 @@ class CoreHelpersTest(unittest.TestCase):
 
         mock_http.side_effect = mock_get
 
-        # fetch_program_list_async は非 dict レスポンスでも安全に処理されることを確認
-        result = asyncio.run(core.fetch_program_list_async())
+        # 実際の .cache に新しい番組一覧があると API を呼ばずに返ってしまうため、キャッシュは空として扱う
+        with (
+            patch.object(core, "load_program_cache", return_value=None) as load_cache_mock,
+            patch.object(core, "save_program_cache") as save_cache_mock,
+        ):
+            # fetch_program_list_async は非 dict レスポンスでも安全に処理されることを確認
+            result = asyncio.run(core.fetch_program_list_async())
         # 非 dict レスポンスではプログラムが取得されないはず
-        self.assertIsInstance(result, list)
+        self.assertEqual(result, [])
+        # 新しいキャッシュと古いキャッシュの両方を探し、空の一覧は保存しない
+        self.assertEqual(load_cache_mock.call_count, 2)
+        save_cache_mock.assert_not_called()
 
 
 class EpisodeUrlRegressionTest(unittest.TestCase):
