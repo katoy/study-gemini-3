@@ -353,12 +353,21 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         import platform
         
         if platform.system() == "Windows":
-            # Windows: Tkinterアプリのウィンドウハンドルを取得して前面に表示
+            # Windows: ウィンドウタイトルからハンドルを取得して前面に表示
             try:
                 import ctypes
+                from ctypes import wintypes
+                
+                # ウィンドウを描画してから検索
                 self.root.update()
-                hwnd = self.root.winfo_id()  # Tkinterウィンドウ自身のハンドルID
-                ctypes.windll.user32.SetForegroundWindow(hwnd)
+                window_title = self.root.title()
+                
+                # ウィンドウタイトルからハンドルを検索
+                hwnd = ctypes.windll.user32.FindWindowW(None, window_title)
+                if hwnd:
+                    # ウィンドウを前面に表示
+                    ctypes.windll.user32.SetForegroundWindow(hwnd)
+                    ctypes.windll.user32.ShowWindow(hwnd, 5)  # SW_SHOW
             except Exception:
                 pass  # pragma: no cover
         
@@ -366,7 +375,7 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         self.root.lift()
         self.root.focus_set()
         self.root.attributes('-topmost', True)
-        self.root.after(500, lambda: self.root.attributes('-topmost', False))
+        self.root.after(1000, lambda: self.root.attributes('-topmost', False))
         
         self.root.mainloop()
         return self.result
