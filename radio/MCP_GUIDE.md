@@ -12,9 +12,11 @@
 pip install mcp
 ```
 
-### 2. Claude クライアント設定
+### 2. AI クライアント別設定
 
-Claude Desktop や他の MCP クライアント設定に以下を追加します：
+#### **Claude Desktop**
+
+Claude Desktop の設定ファイルに以下を追加します：
 
 ```json
 {
@@ -28,9 +30,305 @@ Claude Desktop や他の MCP クライアント設定に以下を追加します
 }
 ```
 
-**Claude Desktop の場合:**
+**設定ファイルの場所:**
 - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
 - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+- Linux: `~/.config/Claude/claude_desktop_config.json`
+
+---
+
+#### **Google Gemini API (Agent Builder)**
+
+Google Cloud の Agent Builder で MCP サーバーを統合します：
+
+**環境構築:**
+```bash
+# Google Cloud SDK をインストール
+gcloud init
+
+# 必要な API を有効化
+gcloud services enable aiplatform.googleapis.com
+
+# 認証情報を設定
+gcloud auth application-default login
+```
+
+**Agent Builder での統合:**
+
+1. [Google Cloud Console](https://console.cloud.google.com) を開く
+2. **Agent Builder** > **Create Agent** を選択
+3. **Tools** セクションで **Add Tool** をクリック
+4. **Custom Tool** を選択
+5. 以下の設定を入力：
+
+```yaml
+Name: nhk-radio-mcp
+Type: Custom Integration
+Integration Type: MCP
+Server Configuration:
+  command: python
+  args:
+    - "-m"
+    - "nhk_radio.mcp"
+  cwd: /path/to/radio/project
+```
+
+**Python コード例（Gemini API 経由）:**
+
+```python
+import anthropic
+
+client = anthropic.Anthropic()
+
+# MCP サーバーを通じたツール呼び出し
+response = client.messages.create(
+    model="claude-opus-5",
+    max_tokens=1024,
+    tools=[
+        {
+            "type": "custom",
+            "name": "nhk-radio",
+            "description": "NHK ラジオダウンローダー",
+        }
+    ],
+    messages=[
+        {
+            "role": "user",
+            "content": "NHK ラジオの全番組を一覧表示してください"
+        }
+    ]
+)
+
+print(response.content)
+```
+
+---
+
+#### **OpenAI GPT-4 Codex**
+
+OpenAI API で MCP サーバーを使用します：
+
+**セットアップ:**
+
+```bash
+# OpenAI CLI をインストール
+pip install openai
+
+# API キーを設定
+export OPENAI_API_KEY="your-api-key"
+```
+
+**MCP ラッパースクリプト（`wrapper.py`）:**
+
+```python
+#!/usr/bin/env python3
+"""OpenAI Codex と MCP サーバーの統合"""
+
+import json
+import subprocess
+from typing import Any
+
+from openai import OpenAI
+
+client = OpenAI()
+
+
+def call_mcp_tool(tool_name: str, arguments: dict) -> str:
+    """MCP サーバーのツールを呼び出す"""
+    mcp_server = __import__("nhk_radio.mcp", fromlist=["NHKRadioMCPServer"])
+    server = mcp_server.NHKRadioMCPServer()
+
+    if tool_name == "list_programs":
+        return server.handle_list_programs_sync(arguments)
+    elif tool_name == "search_programs":
+        return server.handle_search_programs_sync(arguments)
+    elif tool_name == "get_program_info":
+        return server.handle_get_program_info_sync(arguments)
+    elif tool_name == "download_program":
+        return server.handle_download_program_sync(arguments)
+    else:
+        return json.dumps({"error": f"Unknown tool: {tool_name}"})
+
+
+def main():
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "list_programs",
+                "description": "利用可能な全ての番組を一覧表示",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "search_programs",
+                "description": "番組をキーワードで検索",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "検索キーワード",
+                        }
+                    },
+                    "required": ["query"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_program_info",
+                "description": "特定の番組の詳細情報を取得",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "program_title": {
+                            "type": "string",
+                            "description": "番組タイトル",
+                        }
+                    },
+                    "required": ["program_title"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "download_program",
+                "description": "番組をダウンロード",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "site_id": {
+                            "type": "string",
+                            "description": "サイト ID",
+                        },
+                        "output_dir": {
+                            "type": "string",
+                            "description": "出力ディレクトリ",
+                            "default": "downloads",
+                        },
+                    },
+                    "required": ["site_id"],
+                },
+            },
+        },
+    ]
+
+    messages = [
+        {"role": "user", "content": "NHK ラジオの全番組を表示してください"}
+    ]
+
+    # GPT-4 に処理を依頼
+    response = client.chat.completions.create(
+        model="gpt-4-turbo",
+        messages=messages,
+        tools=tools,
+        tool_choice="auto",
+    )
+
+    # ツール呼び出しを処理
+    while response.choices[0].finish_reason == "tool_calls":
+        tool_call = response.choices[0].message.tool_calls[0]
+        tool_name = tool_call.function.name
+        tool_args = json.loads(tool_call.function.arguments)
+
+        # MCP ツールを呼び出し
+        result = call_mcp_tool(tool_name, tool_args)
+
+        # メッセージを追加
+        messages.append({"role": "assistant", "content": response.choices[0].message.content})
+        messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "content": result,
+            }
+        )
+
+        # 再度 GPT-4 に処理を依頼
+        response = client.chat.completions.create(
+            model="gpt-4-turbo",
+            messages=messages,
+            tools=tools,
+            tool_choice="auto",
+        )
+
+    # 最終的な応答を表示
+    print(response.choices[0].message.content)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+**実行:**
+
+```bash
+python wrapper.py
+```
+
+---
+
+#### **その他の AI プラットフォーム**
+
+**Anthropic Claude API (直接):
+
+```python
+from anthropic import Anthropic
+
+client = Anthropic()
+
+# MCP サーバーの機能を SDK で統合
+response = client.messages.create(
+    model="claude-3-5-sonnet-20241022",
+    max_tokens=1024,
+    system="You have access to NHK Radio tools.",
+    messages=[
+        {
+            "role": "user",
+            "content": "Search for 朝ドラ in NHK radio programs",
+        }
+    ],
+)
+```
+
+**Vertex AI (Google Cloud):
+
+```python
+import vertexai
+from vertexai.generative_models import GenerativeModel
+
+vertexai.init(project="your-project-id", location="us-central1")
+
+model = GenerativeModel("gemini-1.5-pro")
+
+# ツール定義
+tools = [
+    {
+        "type": "function_declarations",
+        "function_declarations": [
+            {
+                "name": "list_nhk_programs",
+                "description": "List all available NHK radio programs",
+            }
+        ],
+    }
+]
+
+response = model.generate_content(
+    "Show me all NHK radio programs",
+    tools=tools,
+)
+
+print(response.text)
+```
 
 ## 利用可能なツール
 
