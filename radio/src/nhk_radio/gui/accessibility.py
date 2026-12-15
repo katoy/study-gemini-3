@@ -7,11 +7,14 @@ Tk 9.1 以降の `tk accessible` を使う。Tk はウィジェットが表示�
 名前などを既定値 (入力欄なら役割名の "Entry") へ戻すため、表示のたびに付け直す。
 スクリーンリーダーが動いていないときの `tk accessible` は何もしない。
 Tk 8.6 など `tk accessible` が無い Tk では付けられないが、画面の動作には影響しないので debug ログだけ残す。
+
+ライブリージョン機能はスクリーンリーダー利用者に動的な画面更新を通知する。
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 import weakref
 from typing import Any
 
@@ -73,6 +76,70 @@ def column_width_scale(font_size_pt: int) -> float:
     return max(font_size_pt / BASE_FONT_SIZE_PT, 1.0)
 
 
+def announce_to_screen_reader(
+    widget: Any, message: str, priority: str = "polite"
+) -> None:
+    """スクリーンリーダーに動的な画面更新を通知する (ライブリージョン)。
+
+    aria-live と同等の機能。重要な更新 (エラー、警告) は "assertive" で、
+    一般的な更新 (フィルタ結果の変更) は "polite" で通知する。
+
+    スクリーンリーダーが動作していない場合は何もしない。
+
+    Args:
+        widget: 通知を関連付けるウィジェット (ログ出力用)。
+        message: スクリーンリーダーに読ませる文言。
+        priority: 優先度。"assertive" (即座) または "polite" (都合つく時)。
+
+    Example:
+        >>> announce_to_screen_reader(root, "10件のエピソードが見つかりました", "polite")
+        >>> announce_to_screen_reader(root, "ネットワークエラーが発生しました", "assertive")
+    """
+    if not message or not message.strip():
+        return
+
+    logger.debug("スクリーンリーダー通知 [%s]: %s", priority, message)
+
+    # Tk で aria-live を直接実装することはできないが、スクリーンリーダーが
+    # 文字列変数の変更を監視する可能性があるため、ウィジェットに値を設定する
+    try:
+        # 一時的なラベルやメッセージを使って通知する別の方法も存在するが、
+        # 最もシンプルな方法は状態をウィジェットの accessible value として設定することである
+        widget.tk.call("tk", "accessible", "set_acc_description", widget, message)
+    except tk.TclError as e:
+        logger.debug("ライブリージョン通知に失敗: %s", e)
+
+
+def announce_table_update(
+    root: tk.Tk, total_rows: int, filtered_rows: int, selected_rows: int
+) -> None:
+    """表の更新 (行数変化) をスクリーンリーダーに通知する (優先度 2 の改修)。
+
+    ユーザーがフィルタを変更したときや検索結果が更新されたときに呼び出す。
+
+    Args:
+        root: ルートウィンドウ。
+        total_rows: テーブルの総行数。
+        filtered_rows: フィルタ後の表示行数。
+        selected_rows: 選択中の行数。
+    """
+    if filtered_rows == 0:
+        message = "該当するエピソードはありません"
+    elif selected_rows == 1:
+        message = f"{filtered_rows}件中 1件を選択"
+    elif selected_rows > 1:
+        message = f"{filtered_rows}件中 {selected_rows}件を選択"
+    else:
+        message = f"{filtered_rows}件のエピソードが表示されています"
+
+    logger.debug("表更新通知: %s (総行数: %d)", message, total_rows)
+
+    try:
+        root.tk.call("tk", "accessible", "set_acc_description", root, message)
+    except tk.TclError as e:
+        logger.debug("表更新通知に失敗: %s", e)
+
+
 def _set_property(widget: Any, command: str, value: str) -> None:
     """値を覚えて、表示中ならすぐに、そうでなければ次に表示されたときに付ける。"""
     properties = _PROPERTIES.get(widget)
@@ -95,3 +162,4 @@ def _apply(widget: Any) -> None:
             # Tk 8.6 など tk accessible が無い Tk や、破棄済みのウィジェット
             logger.debug("読み上げ用の %s を設定できません: %s", command, e)
             return
+

@@ -9,6 +9,7 @@ from typing import Any
 from ..downloads import episode_key as _episode_key
 from ..types import Episode
 from .accessibility import (
+    announce_table_update,
     column_width_scale,
     set_accessible_description,
     set_accessible_name,
@@ -417,6 +418,10 @@ class EpisodeDetailView:
 
     def update_filter_summary(self, count: int, total: int) -> None:
         self.filter_summary_var.set(f"表示 {count} / 全 {total} 件")
+        # スクリーンリーダーに表更新を通知 (優先度 2 の改修)
+        announce_table_update(
+            self.tree.winfo_toplevel(), total, count, len(self.tree.selection())
+        )
 
     def update_selection_summary(self) -> None:
         self.selection_summary_var.set(f"選択 {len(self.tree.selection())} 件")

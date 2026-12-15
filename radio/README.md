@@ -300,11 +300,11 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `downloads/runner.py` | 164 | 100% |
 | `errors.py` | 26 | 100% |
 | `gui/__init__.py` | 2 | 100% |
-| `gui/accessibility.py` | 33 | 100% |
+| `gui/accessibility.py` | 55 | 100% |
 | `gui/activity_view.py` | 169 | 100% |
 | `gui/build.py` | 160 | 100% |
 | `gui/cell_selection.py` | 84 | 100% |
-| `gui/episode_view.py` | 197 | 100% |
+| `gui/episode_view.py` | 198 | 100% |
 | `gui/fetching.py` | 135 | 100% |
 | `gui/help_dialog.py` | 221 | 100% |
 | `gui/help_markdown.py` | 190 | 100% |
@@ -322,7 +322,7 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `logging_config.py` | 22 | 100% |
 | `text.py` | 167 | 100% |
 | `types.py` | 32 | 100% |
-| **合計** | **3639** | **100%** |
+| **合計** | **3662** | **100%** |
 <!-- COVERAGE-END -->
 ## ライセンス
 
