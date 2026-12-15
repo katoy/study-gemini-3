@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from nhk_radio.gui.accessibility import (
+    AccessibilityPriority,
     announce_to_screen_reader,
     announce_table_update,
     set_explicit_focus_order,
@@ -20,7 +21,9 @@ class AnnounceToScreenReaderTest(unittest.TestCase):
 
     def test_announce_with_valid_message(self):
         """Should call tk.accessible with valid message."""
-        announce_to_screen_reader(self.mock_widget, "エラーが発生しました", "assertive")
+        announce_to_screen_reader(
+            self.mock_widget, "エラーが発生しました", AccessibilityPriority.ASSERTIVE
+        )
         self.mock_widget.tk.call.assert_called_once_with(
             "tk",
             "accessible",
@@ -32,7 +35,7 @@ class AnnounceToScreenReaderTest(unittest.TestCase):
     def test_announce_with_polite_priority(self):
         """Should handle 'polite' priority."""
         announce_to_screen_reader(
-            self.mock_widget, "10件のエピソードが見つかりました", "polite"
+            self.mock_widget, "10件のエピソードが見つかりました", AccessibilityPriority.POLITE
         )
         self.mock_widget.tk.call.assert_called_once()
         call_args = self.mock_widget.tk.call.call_args[0]
@@ -40,10 +43,10 @@ class AnnounceToScreenReaderTest(unittest.TestCase):
 
     def test_announce_ignores_empty_message(self):
         """Should ignore empty or whitespace-only messages."""
-        announce_to_screen_reader(self.mock_widget, "", "assertive")
+        announce_to_screen_reader(self.mock_widget, "", AccessibilityPriority.ASSERTIVE)
         self.mock_widget.tk.call.assert_not_called()
 
-        announce_to_screen_reader(self.mock_widget, "   ", "assertive")
+        announce_to_screen_reader(self.mock_widget, "   ", AccessibilityPriority.ASSERTIVE)
         self.mock_widget.tk.call.assert_not_called()
 
     def test_announce_handles_tcl_error(self):
@@ -52,16 +55,21 @@ class AnnounceToScreenReaderTest(unittest.TestCase):
 
         self.mock_widget.tk.call.side_effect = tk.TclError("tk accessible not available")
         # Should not raise
-        announce_to_screen_reader(self.mock_widget, "メッセージ", "polite")
+        announce_to_screen_reader(self.mock_widget, "メッセージ", AccessibilityPriority.POLITE)
         self.mock_widget.tk.call.assert_called_once()
 
     def test_announce_with_unicode_characters(self):
         """Should handle Japanese and other Unicode characters correctly."""
         message = "日本語のメッセージ: 20件取得完了 ✓"
-        announce_to_screen_reader(self.mock_widget, message, "assertive")
+        announce_to_screen_reader(self.mock_widget, message, AccessibilityPriority.ASSERTIVE)
         self.mock_widget.tk.call.assert_called_once_with(
             "tk", "accessible", "set_acc_description", self.mock_widget, message
         )
+
+    def test_announce_with_default_priority(self):
+        """Should use POLITE as default priority when not specified."""
+        announce_to_screen_reader(self.mock_widget, "デフォルト優先度テスト")
+        self.mock_widget.tk.call.assert_called_once()
 
 
 class AnnounceTableUpdateTest(unittest.TestCase):
@@ -181,6 +189,11 @@ class SetExplicitFocusOrderTest(unittest.TestCase):
                 if "タブオーダー設定完了" in str(call)
             ]
             self.assertTrue(len(debug_calls) > 0)
+
+    def test_accessibility_priority_enum_values(self):
+        """Should correctly define AccessibilityPriority enum values."""
+        self.assertEqual(AccessibilityPriority.ASSERTIVE.value, "assertive")
+        self.assertEqual(AccessibilityPriority.POLITE.value, "polite")
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import threading
 import weakref
+from enum import Enum
 from typing import Any
 
 from ..config import DEFAULT_UI_FONT_SIZE_PT
@@ -30,6 +31,17 @@ BASE_FONT_SIZE_PT = DEFAULT_UI_FONT_SIZE_PT
 _PROPERTIES: weakref.WeakKeyDictionary[Any, dict[str, str]] = (
     weakref.WeakKeyDictionary()
 )
+
+
+class AccessibilityPriority(Enum):
+    """スクリーンリーダー通知の優先度を表す列挙型。
+
+    ASSERTIVE: 即座に読み上げられるべき重要な更新（エラー、警告）
+    POLITE: 都合つく時に読み上げられる一般的な更新（フィルタ結果の変更）
+    """
+
+    ASSERTIVE = "assertive"
+    POLITE = "polite"
 
 
 def set_accessible_name(widget: Any, name: str) -> None:
@@ -76,38 +88,52 @@ def column_width_scale(font_size_pt: int) -> float:
     return max(font_size_pt / BASE_FONT_SIZE_PT, 1.0)
 
 
+def _safe_tk_call(widget: Any, *args: Any) -> None:
+    """Tk accessible API を安全に呼び出す。
+
+    TclError が発生した場合（Tk 8.6 や スクリーンリーダー非動作環境）
+    は debug ログを記録して処理を続行する。
+
+    Args:
+        widget: Tk accessible コマンドに渡すウィジェット。
+        *args: `widget.tk.call()` に渡すコマンド引数。
+
+    Example:
+        >>> _safe_tk_call(root, "tk", "accessible", "set_acc_description", root, "message")
+    """
+    try:
+        widget.tk.call(*args)
+    except tk.TclError as e:
+        logger.debug("Tk accessible 呼び出しに失敗: %s", e)
+
+
 def announce_to_screen_reader(
-    widget: Any, message: str, priority: str = "polite"
+    widget: Any, message: str, priority: AccessibilityPriority = AccessibilityPriority.POLITE
 ) -> None:
     """スクリーンリーダーに動的な画面更新を通知する (ライブリージョン)。
 
-    aria-live と同等の機能。重要な更新 (エラー、警告) は "assertive" で、
-    一般的な更新 (フィルタ結果の変更) は "polite" で通知する。
+    aria-live と同等の機能。重要な更新 (エラー、警告) は ASSERTIVE で、
+    一般的な更新 (フィルタ結果の変更) は POLITE で通知する。
 
     スクリーンリーダーが動作していない場合は何もしない。
 
     Args:
         widget: 通知を関連付けるウィジェット (ログ出力用)。
         message: スクリーンリーダーに読ませる文言。
-        priority: 優先度。"assertive" (即座) または "polite" (都合つく時)。
+        priority: 優先度（AccessibilityPriority 列挙型）。
 
     Example:
-        >>> announce_to_screen_reader(root, "10件のエピソードが見つかりました", "polite")
-        >>> announce_to_screen_reader(root, "ネットワークエラーが発生しました", "assertive")
+        >>> announce_to_screen_reader(root, "10件のエピソードが見つかりました", AccessibilityPriority.POLITE)
+        >>> announce_to_screen_reader(root, "ネットワークエラーが発生しました", AccessibilityPriority.ASSERTIVE)
     """
     if not message or not message.strip():
         return
 
-    logger.debug("スクリーンリーダー通知 [%s]: %s", priority, message)
+    logger.debug("スクリーンリーダー通知 [%s]: %s", priority.value, message)
 
     # Tk で aria-live を直接実装することはできないが、スクリーンリーダーが
     # 文字列変数の変更を監視する可能性があるため、ウィジェットに値を設定する
-    try:
-        # 一時的なラベルやメッセージを使って通知する別の方法も存在するが、
-        # 最もシンプルな方法は状態をウィジェットの accessible value として設定することである
-        widget.tk.call("tk", "accessible", "set_acc_description", widget, message)
-    except tk.TclError as e:
-        logger.debug("ライブリージョン通知に失敗: %s", e)
+    _safe_tk_call(widget, "tk", "accessible", "set_acc_description", widget, message)
 
 
 def announce_table_update(
@@ -134,10 +160,7 @@ def announce_table_update(
 
     logger.debug("表更新通知: %s (総行数: %d)", message, total_rows)
 
-    try:
-        root.tk.call("tk", "accessible", "set_acc_description", root, message)
-    except tk.TclError as e:
-        logger.debug("表更新通知に失敗: %s", e)
+    _safe_tk_call(root, "tk", "accessible", "set_acc_description", root, message)
 
 
 def set_explicit_focus_order(parent: Any, widgets: list[Any]) -> None:
@@ -168,14 +191,8 @@ def set_explicit_focus_order(parent: Any, widgets: list[Any]) -> None:
             logger.debug("set_explicit_focus_order: ウィジェット %d が None です", i)
             continue
 
-        next_widget = widgets[(i + 1) % len(widgets)] if len(widgets) > 1 else widget
-        prev_widget = widgets[(i - 1) % len(widgets)] if len(widgets) > 1 else widget
-
-        try:
-            # Tk の focusorder: 次のウィジェットを指定することで順序を制御する
-            parent.tk.call("focus", "-next", widget)
-        except tk.TclError as e:
-            logger.debug("タブオーダー設定に失敗 (ウィジェット %d): %s", i, e)
+        # Tk の focusorder: 次のウィジェットを指定することで順序を制御する
+        _safe_tk_call(parent, "focus", "-next", widget)
 
     logger.debug("タブオーダー設定完了: %d個のウィジェット", len(widgets))
 
