@@ -51,7 +51,9 @@ def _manifest_write_lock(program: Program, output_dir: Path) -> Iterator[None]:
         None。ブロックを抜けるとロックを外す。
     """
     manifest_path = _download_manifest_path(program, output_dir)
-    with _MANIFEST_LOCK, _io.file_lock(manifest_path.with_name(_MANIFEST_LOCK_FILENAME)):
+    with _MANIFEST_LOCK, _io.file_lock(
+        manifest_path.with_name(_MANIFEST_LOCK_FILENAME)
+    ):
         _clear_manifest_cache(manifest_path)
         yield
 
@@ -98,9 +100,13 @@ def _load_download_manifest(program: Program, output_dir: Path) -> dict[str, str
     # キャッシュをチェック: TTL と mtime の両方を確認
     with _MANIFEST_CACHE_LOCK:
         if primary_manifest_path in _MANIFEST_CACHE:
-            cached_at, cached_mtime, cached_data = _MANIFEST_CACHE[primary_manifest_path]
-            if (time.time() - cached_at < _MANIFEST_CACHE_TTL_SECONDS and
-                cached_mtime == primary_mtime):
+            cached_at, cached_mtime, cached_data = _MANIFEST_CACHE[
+                primary_manifest_path
+            ]
+            if (
+                time.time() - cached_at < _MANIFEST_CACHE_TTL_SECONDS
+                and cached_mtime == primary_mtime
+            ):
                 # 呼び出し側が書き換えてもキャッシュが変わらないよう、コピーを返す (L3)
                 return dict(cached_data)
 
@@ -119,18 +125,27 @@ def _load_download_manifest(program: Program, output_dir: Path) -> dict[str, str
         for key, value in paths.items():
             path_str = str(value)
             # 旧ディレクトリの相対パスは、そのマニフェストがあるディレクトリを基準に解決する (L3)
-            if manifest_path != primary_manifest_path and not Path(path_str).is_absolute():
+            if (
+                manifest_path != primary_manifest_path
+                and not Path(path_str).is_absolute()
+            ):
                 path_str = str(manifest_path.parent / path_str)
             saved_paths[str(key)] = path_str
 
     # キャッシュに格納 (timestamp, mtime, data)
     with _MANIFEST_CACHE_LOCK:
-        _MANIFEST_CACHE[primary_manifest_path] = (time.time(), primary_mtime, saved_paths)
+        _MANIFEST_CACHE[primary_manifest_path] = (
+            time.time(),
+            primary_mtime,
+            saved_paths,
+        )
 
     return dict(saved_paths)
 
 
-def _resolve_manifest_path(saved_path_str: str, output_dir: Path, program: Program) -> Path | None:
+def _resolve_manifest_path(
+    saved_path_str: str, output_dir: Path, program: Program
+) -> Path | None:
     """マニフェストに記録されたパスを解決する。保存先の外を指す場合は None を返す。
 
     マニフェストが改ざんされても、GUI の削除などで保存先の外のファイルを触らないようにする (L4)。
@@ -151,13 +166,20 @@ def _resolve_manifest_path(saved_path_str: str, output_dir: Path, program: Progr
     normalized = Path(os.path.normpath(os.path.abspath(resolved)))
     root = Path(os.path.normpath(os.path.abspath(output_dir)))
     if not normalized.is_relative_to(root):
-        logger.warning(f"保存先の外を指すマニフェストの記録を無視しました: {saved_path_str}")
+        logger.warning(
+            f"保存先の外を指すマニフェストの記録を無視しました: {saved_path_str}"
+        )
         return None
     return normalized
 
 
 def _recorded_path(
-    saved_paths: dict[str, str], episode_key: str, output_dir: Path, program: Program, *, audio_only: bool
+    saved_paths: dict[str, str],
+    episode_key: str,
+    output_dir: Path,
+    program: Program,
+    *,
+    audio_only: bool,
 ) -> Path | None:
     """マニフェストに記録された、いまも使える保存先を返す。
 
@@ -173,7 +195,11 @@ def _recorded_path(
         audio_only で音声ファイルでないときは None。
     """
     saved_path_str = saved_paths.get(episode_key)
-    resolved = _resolve_manifest_path(saved_path_str, output_dir, program) if saved_path_str else None
+    resolved = (
+        _resolve_manifest_path(saved_path_str, output_dir, program)
+        if saved_path_str
+        else None
+    )
     if (
         resolved is not None
         and resolved.exists()
@@ -183,7 +209,9 @@ def _recorded_path(
     return None
 
 
-def _save_download_manifest(program: Program, output_dir: Path, paths: dict[str, str]) -> bool:
+def _save_download_manifest(
+    program: Program, output_dir: Path, paths: dict[str, str]
+) -> bool:
     """マニフェストをアトミックに保存する。失敗時は warning を出して False を返す。
 
     一時ファイルへ書き込み後に rename するため、プロセスクラッシュ時も破損しない。
@@ -209,7 +237,9 @@ def _commit_manifest(program: Program, output_dir: Path, paths: dict[str, str]) 
         保存に成功したら True。
     """
     saved = _save_download_manifest(program, output_dir, paths)
-    filesystem._clear_file_scan_cache(filesystem.program_output_dir(output_dir, program))
+    filesystem._clear_file_scan_cache(
+        filesystem.program_output_dir(output_dir, program)
+    )
     # マニフェストが更新されたので、キャッシュも無効化
     _clear_manifest_cache(_download_manifest_path(program, output_dir))
     return saved
@@ -229,21 +259,29 @@ def _clear_manifest_cache(manifest_path: Path | None = None) -> None:
             _MANIFEST_CACHE.clear()
 
 
-def mark_episode_downloaded(output_dir: Path, program: Program, episode: Episode, path: Path) -> bool:
+def mark_episode_downloaded(
+    output_dir: Path, program: Program, episode: Episode, path: Path
+) -> bool:
     """ダウンロード済みエピソードをマニフェストに記録する。保存成功なら True。"""
     with _manifest_write_lock(program, output_dir):
         saved_paths = _load_download_manifest(program, output_dir)
         if path.exists() and filesystem.is_within_output_dir(path, output_dir):
             key = filesystem.episode_key(episode)
             try:
-                saved_paths[key] = str(path.relative_to(filesystem.program_output_dir(output_dir, program)))
+                saved_paths[key] = str(
+                    path.relative_to(filesystem.program_output_dir(output_dir, program))
+                )
             except ValueError:
                 saved_paths[key] = str(path)
         return _commit_manifest(program, output_dir, saved_paths)
 
 
 def get_downloaded_episode_keys(
-    output_dir: Path, program: Program, episodes: list[Episode], *, audio_only: bool = True
+    output_dir: Path,
+    program: Program,
+    episodes: list[Episode],
+    *,
+    audio_only: bool = True,
 ) -> set[str]:
     """複数エピソードの保存状態を効率的に判定する（バッチ処理）。
 
@@ -255,7 +293,10 @@ def get_downloaded_episode_keys(
     # ステップ 1: マニフェスト確認
     for episode in episodes:
         key = filesystem.episode_key(episode)
-        if _recorded_path(saved_paths, key, output_dir, program, audio_only=audio_only) is not None:
+        if (
+            _recorded_path(saved_paths, key, output_dir, program, audio_only=audio_only)
+            is not None
+        ):
             downloaded_keys.add(key)
 
     # ステップ 2: ディレクトリスキャン (マニフェスト未記録のエピソードのみ)。
@@ -270,7 +311,10 @@ def get_downloaded_episode_keys(
         for key, identity in pending:
             if key in downloaded_keys:
                 continue
-            if any(filesystem._episode_output_matches(f, identity, audio_only=audio_only) for f in files):
+            if any(
+                filesystem._episode_output_matches(f, identity, audio_only=audio_only)
+                for f in files
+            ):
                 downloaded_keys.add(key)
 
     return downloaded_keys
@@ -284,25 +328,40 @@ def find_episode_downloaded_path(
 
     # 1) マニフェストに記録されたパスを最優先で確認
     recorded = _recorded_path(
-        saved_paths, filesystem.episode_key(episode), output_dir, program, audio_only=audio_only
+        saved_paths,
+        filesystem.episode_key(episode),
+        output_dir,
+        program,
+        audio_only=audio_only,
     )
     if recorded is not None:
         return recorded
 
     # 2) ディレクトリをスキャンして候補を探す
     for program_dir in filesystem.program_search_dirs(output_dir, program):
-        candidates = filesystem._episode_output_candidates(program_dir, program, episode, audio_only=audio_only)
+        candidates = filesystem._episode_output_candidates(
+            program_dir, program, episode, audio_only=audio_only
+        )
         if candidates:
             return candidates[0]
 
     return None
 
 
-def is_episode_downloaded(output_dir: Path, program: Program, episode: Episode, *, audio_only: bool = True) -> bool:
-    return find_episode_downloaded_path(output_dir, program, episode, audio_only=audio_only) is not None
+def is_episode_downloaded(
+    output_dir: Path, program: Program, episode: Episode, *, audio_only: bool = True
+) -> bool:
+    return (
+        find_episode_downloaded_path(
+            output_dir, program, episode, audio_only=audio_only
+        )
+        is not None
+    )
 
 
-def remove_episode_from_manifest(output_dir: Path, program: Program, episode: Episode) -> bool:
+def remove_episode_from_manifest(
+    output_dir: Path, program: Program, episode: Episode
+) -> bool:
     """マニフェストから指定エピソードを削除する。"""
     with _manifest_write_lock(program, output_dir):
         saved_paths = _load_download_manifest(program, output_dir)
@@ -317,7 +376,9 @@ def sync_episode_download_history(
     output_dir: Path, program: Program, episode: Episode, *, audio_only: bool = True
 ) -> Path | None:
     """ディスク上の実ファイルを確認し、必要に応じてマニフェストを更新する (明示的な副作用)。"""
-    path = find_episode_downloaded_path(output_dir, program, episode, audio_only=audio_only)
+    path = find_episode_downloaded_path(
+        output_dir, program, episode, audio_only=audio_only
+    )
     if path:
         # 見つかった場合はマニフェストに反映しておく (副作用の明示化)
         mark_episode_downloaded(output_dir, program, episode, path)

@@ -287,16 +287,18 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `__init__.py` | 0 | 100% |
 | `__main__.py` | 1 | 100% |
 | `_io.py` | 52 | 100% |
-| `cache.py` | 94 | 100% |
+| `cache.py` | 122 | 99% |
+| `cache_utils.py` | 88 | 0% |
 | `cli.py` | 239 | 100% |
 | `config.py` | 152 | 100% |
 | `constants.py` | 17 | 100% |
-| `core.py` | 260 | 100% |
+| `core.py` | 222 | 98% |
 | `downloads/__init__.py` | 5 | 100% |
-| `downloads/cleanup.py` | 99 | 100% |
-| `downloads/filesystem.py` | 201 | 100% |
+| `downloads/cleanup.py` | 101 | 100% |
+| `downloads/filesystem.py` | 205 | 100% |
 | `downloads/manifest.py` | 154 | 100% |
 | `downloads/runner.py` | 164 | 100% |
+| `errors.py` | 26 | 100% |
 | `gui/__init__.py` | 2 | 100% |
 | `gui/accessibility.py` | 33 | 100% |
 | `gui/activity_view.py` | 169 | 100% |
@@ -316,9 +318,11 @@ GUI フォルダを除く全モジュールで 100% のステートメント・�
 | `gui/tooltip.py` | 51 | 100% |
 | `gui/ui_settings.py` | 44 | 100% |
 | `gui/wiring.py` | 11 | 100% |
+| `http_utils.py` | 56 | 99% |
+| `logging_config.py` | 22 | 100% |
 | `text.py` | 167 | 100% |
 | `types.py` | 32 | 100% |
-| **合計** | **3451** | **100%** |
+| **合計** | **3639** | **97%** |
 <!-- COVERAGE-END -->
 ## ライセンス
 

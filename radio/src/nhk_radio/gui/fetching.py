@@ -24,7 +24,9 @@ class GuiFetchMixin(MixinBase):
     # ========================
     # DataManager からの結果の受け渡し
     # ========================
-    def _on_data_manager_programs(self, programs: list[Program], error: str | None) -> None:
+    def _on_data_manager_programs(
+        self, programs: list[Program], error: str | None
+    ) -> None:
         """番組一覧の取得結果を UI スレッド向けのキューに入れる。"""
         self.program_fetch_queue.put((programs, error))
 
@@ -88,16 +90,22 @@ class GuiFetchMixin(MixinBase):
             self._finish_fetch_programs(*res)
         except queue.Empty:
             if self.loading:
-                self.root.after(PROGRAM_FETCH_POLL_INTERVAL_MS, self._poll_fetch_programs)
+                self.root.after(
+                    PROGRAM_FETCH_POLL_INTERVAL_MS, self._poll_fetch_programs
+                )
 
-    def _finish_fetch_programs(self, programs: list[Program], error: str | None) -> None:
+    def _finish_fetch_programs(
+        self, programs: list[Program], error: str | None
+    ) -> None:
         self._set_loading(False)
         if error:
             self.status_var.set(f"取得失敗: {error}")
         else:
             self.programs = programs
             self.filtered_programs = list(programs)
-            self.program_order_map = {self._program_key(p): i for i, p in enumerate(programs, 1)}
+            self.program_order_map = {
+                self._program_key(p): i for i, p in enumerate(programs, 1)
+            }
             self._apply_program_filters()
             self.status_var.set("読み込み完了")
 
@@ -137,14 +145,18 @@ class GuiFetchMixin(MixinBase):
 
         self._finish_fetch(program, episodes, source, error)
 
-    def _finish_fetch(self, program: Program, episodes: list[Episode], source: str, error: str | None) -> None:
+    def _finish_fetch(
+        self, program: Program, episodes: list[Episode], source: str, error: str | None
+    ) -> None:
         self._set_loading(False)
         title = program.display_title or program.title
         if self.selected_program_key != self._program_key(program):
             # 取得中に別番組へ切り替えた場合は、選択中の番組の表示を上書きしない (H1)
             if error is None:
                 self.data_manager.store_episodes(program, episodes)
-                self.status_var.set(f"「{title}」の一覧取得が完了しました (表示は選択中の番組のまま)。")
+                self.status_var.set(
+                    f"「{title}」の一覧取得が完了しました (表示は選択中の番組のまま)。"
+                )
             else:
                 self.status_var.set(f"「{title}」の取得失敗: {error}")
         elif error is not None:
@@ -156,19 +168,29 @@ class GuiFetchMixin(MixinBase):
             if fallback:
                 self._update_program_overview(program, fallback, "キャッシュ表示")
                 self._show_episodes(
-                    program, fallback, message=f"最新取得に失敗したためキャッシュを表示中 ({len(fallback)} 件)"
+                    program,
+                    fallback,
+                    message=f"最新取得に失敗したためキャッシュを表示中 ({len(fallback)} 件)",
                 )
             else:
                 self._update_program_overview(program, None, "取得失敗")
-                self._show_episodes(program, [], message="一覧は未取得です。取得に失敗しました。")
+                self._show_episodes(
+                    program, [], message="一覧は未取得です。取得に失敗しました。"
+                )
         else:
             self.data_manager.store_episodes(program, episodes)
             source_label = {"stale-cache": "期限切れキャッシュ"}.get(source, "最新取得")
             # 直前の操作結果を空文字で消さず、取得結果を表示する (M7)
-            self.status_var.set(f"「{title}」のエピソード一覧を表示しました ({len(episodes)} 件)。")
+            self.status_var.set(
+                f"「{title}」のエピソード一覧を表示しました ({len(episodes)} 件)。"
+            )
             self._hide_error_banner()
             self._update_program_overview(program, episodes, source_label)
-            self._show_episodes(program, episodes, message=f"{source_label}で {len(episodes)} 件を表示中")
+            self._show_episodes(
+                program,
+                episodes,
+                message=f"{source_label}で {len(episodes)} 件を表示中",
+            )
             if episodes:
                 self.episode_tree.focus_set()
 

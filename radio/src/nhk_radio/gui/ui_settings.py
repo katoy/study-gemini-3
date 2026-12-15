@@ -55,10 +55,14 @@ class UiSettingsModel:
         raw_theme = settings.get("theme")
         raw_font_size = settings.get("font_size_pt")
         saved_theme = None if raw_theme is None else str(raw_theme)
-        saved_font_size = None if raw_font_size is None else coerce_font_size(raw_font_size)
+        saved_font_size = (
+            None if raw_font_size is None else coerce_font_size(raw_font_size)
+        )
         return cls(
             theme=DEFAULT_UI_THEME if saved_theme is None else saved_theme,
-            font_size=DEFAULT_UI_FONT_SIZE_PT if saved_font_size is None else saved_font_size,
+            font_size=(
+                DEFAULT_UI_FONT_SIZE_PT if saved_font_size is None else saved_font_size
+            ),
             saved_theme=saved_theme,
             saved_font_size=saved_font_size,
         )
@@ -75,7 +79,9 @@ class UiSettingsModel:
 
     def _update_dirty(self) -> None:
         """保存済みの値と違えば未保存の変更ありにする。保存済みの値が無ければ常に変更あり。"""
-        self.dirty = self.theme != self.saved_theme or self.font_size != self.saved_font_size
+        self.dirty = (
+            self.theme != self.saved_theme or self.font_size != self.saved_font_size
+        )
 
     def mark_saved(self) -> None:
         """画面に出している値を保存済みにする。"""
@@ -86,7 +92,11 @@ class UiSettingsModel:
     def discard(self) -> None:
         """保存していない変更を捨て、保存済みの値 (無ければ既定値) に戻す。"""
         self.theme = DEFAULT_UI_THEME if self.saved_theme is None else self.saved_theme
-        self.font_size = DEFAULT_UI_FONT_SIZE_PT if self.saved_font_size is None else self.saved_font_size
+        self.font_size = (
+            DEFAULT_UI_FONT_SIZE_PT
+            if self.saved_font_size is None
+            else self.saved_font_size
+        )
         self.dirty = False
 
     def persisted_values(self) -> tuple[str, int]:
@@ -98,5 +108,7 @@ class UiSettingsModel:
             (テーマ, 文字サイズ)。
         """
         theme = self.theme if self.saved_theme is None else self.saved_theme
-        font_size = self.font_size if self.saved_font_size is None else self.saved_font_size
+        font_size = (
+            self.font_size if self.saved_font_size is None else self.saved_font_size
+        )
         return theme, font_size

@@ -93,7 +93,11 @@ class GuiProgramsMixin(MixinBase):
         current_key = None
         if preserve_selection:
             current_program = self._selected_program()
-            current_key = self._program_key(current_program) if current_program is not None else self.selected_program_key
+            current_key = (
+                self._program_key(current_program)
+                if current_program is not None
+                else self.selected_program_key
+            )
         programs = self._sorted_programs(self.filtered_programs)
 
         def _on_rendered(key: str | None) -> None:
@@ -161,21 +165,29 @@ class GuiProgramsMixin(MixinBase):
             cached = self._cached_episodes_for(program)
             if cached:
                 self._update_program_overview(program, cached, "キャッシュ表示")
-                self._show_episodes(program, cached, message=f"キャッシュから {len(cached)} 件を表示中")
+                self._show_episodes(
+                    program, cached, message=f"キャッシュから {len(cached)} 件を表示中"
+                )
             else:
                 self._update_program_overview(program, None, "一覧は未取得です")
-                self._show_episodes(program, [], message="「一覧を取得」(F) でエピソードを取得してください")
+                self._show_episodes(
+                    program,
+                    [],
+                    message="「一覧を取得」(F) でエピソードを取得してください",
+                )
 
     def _update_program_overview(
         self,
         program: Program | None,
-        episodes = None,
+        episodes=None,
         message: str = "",
     ):
         if program is None:
             self.program_overview_state = None
             self.selected_program_title_var.set("")
-            self.selected_program_meta_var.set("左の番組一覧から選択すると、ここに番組の概要が表示されます。")
+            self.selected_program_meta_var.set(
+                "左の番組一覧から選択すると、ここに番組の概要が表示されます。"
+            )
             self.selected_program_stats_var.set("")
             return
 
@@ -198,7 +210,11 @@ class GuiProgramsMixin(MixinBase):
             self.selected_program_stats_var.set(message)
             return
         # 判定が終わるまでは件数を出さない (結果が届いたら _on_saved_keys_ready が描き直す)
-        saved = str(self.saved_episodes.count(episodes)) if self.saved_episodes.is_ready_for(program) else "確認中"
+        saved = (
+            str(self.saved_episodes.count(episodes))
+            if self.saved_episodes.is_ready_for(program)
+            else "確認中"
+        )
         stats = f"{len(episodes)} エピソード (保存済み {saved})"
         if message:
             stats += f" | {message}"
@@ -277,7 +293,9 @@ class GuiProgramsMixin(MixinBase):
     def _select_program_item(self, item_id: str):
         self.program_tree.selection_set(item_id)
         self.program_tree.see(item_id)
-        self.selected_program_key = self._program_key(self.program_view.programs_by_item.get(item_id))
+        self.selected_program_key = self._program_key(
+            self.program_view.programs_by_item.get(item_id)
+        )
 
     def _focus_program_search(self, _event=None):
         # ヘルプを開いていれば、説明書の検索欄へフォーカスする
@@ -310,6 +328,8 @@ class GuiProgramsMixin(MixinBase):
 
         try:
             webbrowser.open(url)
-            self.status_var.set(f"番組ページを開きました: {program.display_title or program.title}")
+            self.status_var.set(
+                f"番組ページを開きました: {program.display_title or program.title}"
+            )
         except Exception as e:
             self.status_var.set(f"ブラウザを開く際にエラーが発生しました: {e}")

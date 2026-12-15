@@ -20,7 +20,13 @@ AUDIO_EXTENSIONS: frozenset[str] = frozenset({".mp3", ".m4a", ".aac", ".wav"})
 # メディアファイル (音声と動画) の拡張子
 MEDIA_EXTENSIONS: frozenset[str] = AUDIO_EXTENSIONS | {".mp4"}
 # 保存済みの候補が複数あるときに優先する拡張子の順位 (小さいほど優先)
-AUDIO_SUFFIX_PRIORITY: dict[str, int] = {".mp3": 0, ".m4a": 1, ".aac": 2, ".wav": 3, ".mp4": 4}
+AUDIO_SUFFIX_PRIORITY: dict[str, int] = {
+    ".mp3": 0,
+    ".m4a": 1,
+    ".aac": 2,
+    ".wav": 3,
+    ".mp4": 4,
+}
 # AUDIO_SUFFIX_PRIORITY に無い拡張子の順位
 _UNKNOWN_SUFFIX_PRIORITY = 99
 # ダウンロードし直す前に、既存のファイルを退避するときの接尾辞
@@ -39,9 +45,12 @@ _SANITIZED_TITLE_CACHE_SIZE = 1024
 # 環境変数 NHK_RADIO_FILE_SCAN_CACHE_SIZE で上書き可能（既定は _DEFAULT_FILE_SCAN_CACHE_SIZE）
 try:
     _FILE_SCAN_CACHE_MAX_SIZE = int(
-        os.environ.get("NHK_RADIO_FILE_SCAN_CACHE_SIZE", str(_DEFAULT_FILE_SCAN_CACHE_SIZE))
+        os.environ.get(
+            "NHK_RADIO_FILE_SCAN_CACHE_SIZE", str(_DEFAULT_FILE_SCAN_CACHE_SIZE)
+        )
     )
-except ValueError:
+except ValueError as e:
+    logger.debug(f"NHK_RADIO_FILE_SCAN_CACHE_SIZE の環境変数解析失敗: {e}")
     _FILE_SCAN_CACHE_MAX_SIZE = _DEFAULT_FILE_SCAN_CACHE_SIZE
 
 _FILE_SCAN_CACHE: OrderedDict[Path, tuple[float, tuple[Path, ...]]] = OrderedDict()
@@ -80,7 +89,11 @@ def _program_storage_titles(program: Program) -> list[str]:
 
 def _legacy_program_output_dirs(output_dir: Path, program: Program) -> list[Path]:
     genre_labels = [_safe_name(label) for label in _program_genre_labels(program)]
-    candidates = [output_dir / genre_dir / title_dir for genre_dir in genre_labels for title_dir in _program_storage_titles(program)]
+    candidates = [
+        output_dir / genre_dir / title_dir
+        for genre_dir in genre_labels
+        for title_dir in _program_storage_titles(program)
+    ]
     return list(dict.fromkeys(candidates))
 
 
@@ -114,7 +127,8 @@ def is_dir_within_output_dir(directory: Path, output_dir: Path) -> bool:
     """
     try:
         return directory.resolve().is_relative_to(output_dir.resolve())
-    except OSError:
+    except OSError as e:
+        logger.debug(f"ディレクトリパスの解決失敗: {directory} ({e})")
         return False
 
 
@@ -187,7 +201,9 @@ def program_filename_template(program: Program, max_items: bool = False) -> str:
     # 普通の長さの名前は変わらない
     episode_title = f"%(title).{_episode_title_max_bytes(safe_title)}B"
     if max_items:
-        return f"%(playlist_index)s_{FILENAME_DATE_FIELD}_{title}_{episode_title}.%(ext)s"
+        return (
+            f"%(playlist_index)s_{FILENAME_DATE_FIELD}_{title}_{episode_title}.%(ext)s"
+        )
     return f"{FILENAME_DATE_FIELD}_{title}_{episode_title}.%(ext)s"
 
 
@@ -233,7 +249,11 @@ def episode_key(episode: Episode) -> str:
 
 def _truncate_utf8(text: str, max_bytes: int) -> str:
     encoded = text.encode("utf-8")
-    return encoded[:max_bytes].decode("utf-8", errors="ignore") if len(encoded) > max_bytes else text
+    return (
+        encoded[:max_bytes].decode("utf-8", errors="ignore")
+        if len(encoded) > max_bytes
+        else text
+    )
 
 
 @functools.lru_cache(maxsize=_SANITIZED_TITLE_CACHE_SIZE)
@@ -278,7 +298,9 @@ class _EpisodeIdentity:
     match_title_variants: frozenset[str]
 
 
-def _match_title_variants(program_titles: tuple[str, ...], episode_title: str, raw_title: str) -> frozenset[str]:
+def _match_title_variants(
+    program_titles: tuple[str, ...], episode_title: str, raw_title: str
+) -> frozenset[str]:
     """保存済みの照合で、ファイル名の末尾として受け付けるエピソード名の表記ゆれを返す。
 
     Args:
@@ -323,7 +345,9 @@ def _episode_output_identity(program: Program, episode: Episode) -> _EpisodeIden
         episode_date=(episode.date or "").strip(),
         episode_dates=tuple(_episode_dates(episode)),
         raw_title=raw_title,
-        match_title_variants=_match_title_variants(program_titles, episode_title, raw_title),
+        match_title_variants=_match_title_variants(
+            program_titles, episode_title, raw_title
+        ),
     )
 
 
@@ -339,7 +363,11 @@ def _episode_output_patterns(program: Program, episode: Episode) -> list[str]:
         esc_prog = glob.escape(program_title)
         max_bytes = _episode_title_max_bytes(program_title)
         per_prog_variants = list(
-            dict.fromkeys(v for base in title_variants for v in (base, _truncate_utf8(base, max_bytes)))
+            dict.fromkeys(
+                v
+                for base in title_variants
+                for v in (base, _truncate_utf8(base, max_bytes))
+            )
         )
         for t_var in per_prog_variants:
             esc_ep = glob.escape(t_var)
@@ -353,7 +381,9 @@ def _episode_output_patterns(program: Program, episode: Episode) -> list[str]:
     return patterns
 
 
-def _episode_output_matches(path: Path, identity: _EpisodeIdentity, *, audio_only: bool = True) -> bool:
+def _episode_output_matches(
+    path: Path, identity: _EpisodeIdentity, *, audio_only: bool = True
+) -> bool:
     """path が identity のエピソードを保存したファイルかを返す。
 
     名前の照合を先に済ませ、名前が合ったものだけ実在するファイルかを確かめる (stat を減らす)。
@@ -382,7 +412,9 @@ def _episode_output_matches(path: Path, identity: _EpisodeIdentity, *, audio_onl
         return False
 
     # 1) 日付による絞り込み (最も強力な指標)。UTC と JST の日付のどちらかを含めばよい (L1)
-    if identity.episode_dates and not any(date in name for date in identity.episode_dates):
+    if identity.episode_dates and not any(
+        date in name for date in identity.episode_dates
+    ):
         return False
 
     # 2) 番組タイトルが含まれているか (少なくとも1つ)
@@ -417,7 +449,8 @@ def _list_cached_files(directory: Path) -> tuple[Path, ...]:
 
     try:
         current_mtime = directory.stat().st_mtime
-    except OSError:
+    except OSError as e:
+        logger.debug(f"ディレクトリのステータス取得失敗: {directory} ({e})")
         return ()
 
     with _FILE_SCAN_CACHE_LOCK:
@@ -456,24 +489,35 @@ def _episode_output_candidates(
     identity = _episode_output_identity(program, episode)
 
     files = _list_cached_files(program_dir)
-    candidates = [path for path in files if _episode_output_matches(path, identity, audio_only=audio_only)]
+    candidates = [
+        path
+        for path in files
+        if _episode_output_matches(path, identity, audio_only=audio_only)
+    ]
 
     def _safe_mtime(p: Path) -> float:
         try:
             return -p.stat().st_mtime
-        except OSError:
+        except OSError as e:
+            logger.debug(f"ファイルのステータス取得失敗: {p} ({e})")
             return 0.0
 
     candidates.sort(
         key=lambda path: (
-            0
-            if identity.episode_date
-            and any(
-                path.name.startswith(f"{identity.episode_date}_{program_title}_")
-                for program_title in identity.program_titles
-            )
-            else 1,
-            0 if identity.episode_title and f"_{identity.episode_title}." in path.name else 1,
+            (
+                0
+                if identity.episode_date
+                and any(
+                    path.name.startswith(f"{identity.episode_date}_{program_title}_")
+                    for program_title in identity.program_titles
+                )
+                else 1
+            ),
+            (
+                0
+                if identity.episode_title and f"_{identity.episode_title}." in path.name
+                else 1
+            ),
             AUDIO_SUFFIX_PRIORITY.get(path.suffix.lower(), _UNKNOWN_SUFFIX_PRIORITY),
             _safe_mtime(path),
         )

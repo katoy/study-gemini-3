@@ -67,7 +67,9 @@ class ProgramListView:
         header = ttk.Frame(sidebar, style="SidebarInner.TFrame")
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(0, weight=1)
-        ttk.Label(header, text="番組一覧", style="CardTitleAlt.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(header, text="番組一覧", style="CardTitleAlt.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
         self.refresh_programs_button = ttk.Button(
             header,
             text="↻ 更新",
@@ -76,7 +78,9 @@ class ProgramListView:
         )
         self.refresh_programs_button.grid(row=0, column=1, sticky="e", padx=(0, 6))
         set_accessible_name(self.refresh_programs_button, "番組一覧を更新")
-        callbacks.bind_tooltip(self.refresh_programs_button, "番組一覧キャッシュを破棄して再取得")
+        callbacks.bind_tooltip(
+            self.refresh_programs_button, "番組一覧キャッシュを破棄して再取得"
+        )
         self.ondemand_link_button = ttk.Button(
             header,
             text="らじる★らじる",
@@ -96,12 +100,18 @@ class ProgramListView:
         ttk.Label(search, text="ジャンル", style="CardMetaAlt.TLabel").grid(
             row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 10)
         )
-        self.genre_combo = ttk.Combobox(search, textvariable=genre_var, values=genre_values(), state="readonly")
+        self.genre_combo = ttk.Combobox(
+            search, textvariable=genre_var, values=genre_values(), state="readonly"
+        )
         self.genre_combo.grid(row=0, column=1, columnspan=2, sticky="ew", pady=(0, 10))
         self.genre_combo.bind("<<ComboboxSelected>>", callbacks.on_genre_change)
         set_accessible_name(self.genre_combo, "ジャンル")
-        ttk.Label(search, text="番組検索", style="CardMetaAlt.TLabel").grid(row=1, column=0, sticky="w", padx=(0, 8))
-        self.search_entry = ttk.Combobox(search, textvariable=search_var, values=search_history)
+        ttk.Label(search, text="番組検索", style="CardMetaAlt.TLabel").grid(
+            row=1, column=0, sticky="w", padx=(0, 8)
+        )
+        self.search_entry = ttk.Combobox(
+            search, textvariable=search_var, values=search_history
+        )
         self.search_entry.grid(row=1, column=1, sticky="ew")
         set_accessible_name(self.search_entry, "番組を検索")
         search_bindings: tuple[tuple[str, Callable[..., Any]], ...] = (
@@ -122,11 +132,29 @@ class ProgramListView:
             row=2, column=0, columnspan=3, sticky="w", pady=(8, 0)
         )
 
-        self.tree = ttk.Treeview(sidebar, columns=("no", "date", "title"), show="headings", selectmode="browse")
-        for column, text, anchor in (("no", "No.", "e"), ("date", PROGRAM_DATE_HEADING, "w"), ("title", "番組", "w")):
-            self.tree.heading(column, text=text, anchor=anchor, command=lambda col=column: callbacks.toggle_sort(col))
-        self.tree.column("no", width=PROGRAM_FIXED_COLUMN_WIDTHS["no"], anchor="e", stretch=False)
-        self.tree.column("date", width=PROGRAM_FIXED_COLUMN_WIDTHS["date"], anchor="w", stretch=False)
+        self.tree = ttk.Treeview(
+            sidebar,
+            columns=("no", "date", "title"),
+            show="headings",
+            selectmode="browse",
+        )
+        for column, text, anchor in (
+            ("no", "No.", "e"),
+            ("date", PROGRAM_DATE_HEADING, "w"),
+            ("title", "番組", "w"),
+        ):
+            self.tree.heading(
+                column,
+                text=text,
+                anchor=anchor,
+                command=lambda col=column: callbacks.toggle_sort(col),
+            )
+        self.tree.column(
+            "no", width=PROGRAM_FIXED_COLUMN_WIDTHS["no"], anchor="e", stretch=False
+        )
+        self.tree.column(
+            "date", width=PROGRAM_FIXED_COLUMN_WIDTHS["date"], anchor="w", stretch=False
+        )
         # 最小ウィンドウ幅でも列合計が一覧幅に収まるよう、伸縮するタイトル列の初期幅は小さくする (L4)
         self.tree.column("title", width=PROGRAM_TITLE_COLUMN_WIDTH, anchor="w")
         scrollbar = ttk.Scrollbar(sidebar, orient="vertical", command=self.tree.yview)
@@ -147,8 +175,12 @@ class ProgramListView:
         for sequence, callback in tree_bindings:
             self.tree.bind(sequence, callback)
         # ←→ で選択セルの列を動かす。セル単位のコピーをキーボードでもできるようにする (アクセシビリティレビュー C1)
-        self.tree.bind("<Left>", lambda _event: callbacks.move_selected_cell(self.tree, -1))
-        self.tree.bind("<Right>", lambda _event: callbacks.move_selected_cell(self.tree, 1))
+        self.tree.bind(
+            "<Left>", lambda _event: callbacks.move_selected_cell(self.tree, -1)
+        )
+        self.tree.bind(
+            "<Right>", lambda _event: callbacks.move_selected_cell(self.tree, 1)
+        )
         self.frame = sidebar
 
     def set_genres(self, values: list[str]) -> None:
@@ -166,7 +198,11 @@ class ProgramListView:
             self.tree.column(column, width=round(width * scale))
 
     def update_headings(self, sort_state: tuple[str, bool]) -> None:
-        for column, base in (("no", "No."), ("date", PROGRAM_DATE_HEADING), ("title", "番組")):
+        for column, base in (
+            ("no", "No."),
+            ("date", PROGRAM_DATE_HEADING),
+            ("title", "番組"),
+        ):
             label = base
             if sort_state[0] == column:
                 label += " ▲" if sort_state[1] else " ▼"
@@ -205,7 +241,7 @@ class ProgramListView:
         def insert_chunk(start: int, selected_so_far: str) -> None:
             if self.generation != generation:
                 return
-            chunk = programs[start : start + _INSERT_CHUNK]
+            chunk = programs[start: start + _INSERT_CHUNK]
             selected = selected_so_far
             for index, program in enumerate(chunk, start):
                 item_id = f"program-{index}"

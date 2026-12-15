@@ -49,17 +49,28 @@ class ActivityView:
         activity.columnconfigure(0, weight=1)
         activity.rowconfigure(1, weight=1)
         self.progress_label = ttk.Label(
-            activity, textvariable=progress_text_var, anchor="w", style="CardMeta.TLabel"
+            activity,
+            textvariable=progress_text_var,
+            anchor="w",
+            style="CardMeta.TLabel",
         )
         self.progress_label.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         self.cancel_all_button = ttk.Button(
-            activity, text="すべて中止", command=self._handle_cancel_all, style="DownloadJobAction.TButton"
+            activity,
+            text="すべて中止",
+            command=self._handle_cancel_all,
+            style="DownloadJobAction.TButton",
         )
-        self.cancel_all_button.grid(row=0, column=1, sticky="e", padx=(0, 6), pady=(0, 4))
+        self.cancel_all_button.grid(
+            row=0, column=1, sticky="e", padx=(0, 6), pady=(0, 4)
+        )
         self.cancel_all_button.state(["disabled"])
         # 完了・失敗・中断した行をまとめて消す (F4)
         self.clear_finished_button = ttk.Button(
-            activity, text="完了分をクリア", command=self.clear_finished, style="DownloadJobAction.TButton"
+            activity,
+            text="完了分をクリア",
+            command=self.clear_finished,
+            style="DownloadJobAction.TButton",
         )
         self.clear_finished_button.grid(row=0, column=2, sticky="e", pady=(0, 4))
         self.clear_finished_button.state(["disabled"])
@@ -73,14 +84,18 @@ class ActivityView:
         # ジョブが無い間は最小限の高さにして一覧領域を広く確保し、開始時に拡張する
         self.canvas.configure(height=JOBS_CANVAS_EMPTY_HEIGHT)
         self.empty_label = ttk.Label(
-            self.inner, text="実行中のダウンロードはありません。", style="CardMeta.TLabel"
+            self.inner,
+            text="実行中のダウンロードはありません。",
+            style="CardMeta.TLabel",
         )
         self.empty_label.grid(row=0, column=0, sticky="w")
         parent.add(activity, weight=1)
         self.frame = activity
         self.parent = parent
         # 初回のレイアウト確定時に一度だけ仕切り位置を決める (L7)
-        self._initial_sash_bind_id: str | None = parent.bind("<Configure>", self._set_initial_sash, add="+")
+        self._initial_sash_bind_id: str | None = parent.bind(
+            "<Configure>", self._set_initial_sash, add="+"
+        )
 
     def _set_initial_sash(self, _event=None) -> None:
         """ジョブ 3 件分の高さを目安に、右側ペインの仕切り位置を一度だけ設定する。"""
@@ -90,7 +105,9 @@ class ActivityView:
         if self._initial_sash_bind_id is not None:
             self.parent.unbind("<Configure>", self._initial_sash_bind_id)
             self._initial_sash_bind_id = None
-        target = min(self.frame.winfo_reqheight(), int(total * ACTIVITY_MAX_INITIAL_RATIO))
+        target = min(
+            self.frame.winfo_reqheight(), int(total * ACTIVITY_MAX_INITIAL_RATIO)
+        )
         self.parent.sashpos(0, total - target)
 
     def update_progress(
@@ -108,10 +125,16 @@ class ActivityView:
             if percent is not None:
                 row["percent_var"].set(format_download_percent(percent))
                 row["progress"].stop()
-                row["progress"].configure(mode="determinate", maximum=100, value=min(max(percent, 0.0), 100.0))
-                row["progress_meta_var"].set(f"{row['percent_var'].get()} / {format_download_eta(eta)}")
+                row["progress"].configure(
+                    mode="determinate", maximum=100, value=min(max(percent, 0.0), 100.0)
+                )
+                row["progress_meta_var"].set(
+                    f"{row['percent_var'].get()} / {format_download_eta(eta)}"
+                )
             elif eta is not None:
-                row["progress_meta_var"].set(f"{row['percent_var'].get()} / {format_download_eta(eta)}")
+                row["progress_meta_var"].set(
+                    f"{row['percent_var'].get()} / {format_download_eta(eta)}"
+                )
             if status_text is not None:
                 row["status_var"].set(status_text)
 
@@ -153,10 +176,14 @@ class ActivityView:
             row["action_button"].configure(text="再試行", command=on_retry)
             set_accessible_name(row["action_button"], f"{title} を再試行")
         else:
-            row["action_button"].configure(text="削除", command=lambda: self.remove(episode_key))
+            row["action_button"].configure(
+                text="削除", command=lambda: self.remove(episode_key)
+            )
             set_accessible_name(row["action_button"], f"{title} を一覧から削除")
         # 状態と失敗理由をボタンの説明にして、Tab で移ったときに読まれるようにする (アクセシビリティレビュー B5)
-        set_accessible_description(row["action_button"], f"{status} {reason}" if reason else status)
+        set_accessible_description(
+            row["action_button"], f"{status} {reason}" if reason else status
+        )
         self._update_summary()
 
     def remove(self, episode_key: str) -> None:
@@ -168,7 +195,9 @@ class ActivityView:
 
     def clear_finished(self) -> None:
         """実行中以外の行をすべて削除する。"""
-        for episode_key in [key for key, row in self.rows.items() if row["state"] != "running"]:
+        for episode_key in [
+            key for key, row in self.rows.items() if row["state"] != "running"
+        ]:
             self.rows.pop(episode_key)["frame"].destroy()
         self._reflow()
         self._update_summary()
@@ -200,13 +229,21 @@ class ActivityView:
     def _update_summary(self) -> None:
         active = sum(row["state"] == "running" for row in self.rows.values())
         total = len(self.rows)
-        self.progress_text_var.set("ダウンロードジョブはありません" if not total else f"実行中: {active} / 全体: {total}")
+        self.progress_text_var.set(
+            "ダウンロードジョブはありません"
+            if not total
+            else f"実行中: {active} / 全体: {total}"
+        )
         if hasattr(self, "cancel_all_button"):
             self.cancel_all_button.state(["!disabled"] if active > 0 else ["disabled"])
-        self.clear_finished_button.state(["!disabled"] if total > active else ["disabled"])
+        self.clear_finished_button.state(
+            ["!disabled"] if total > active else ["disabled"]
+        )
 
     def _reflow(self, *, auto_scroll: bool = False) -> None:
-        self.canvas.configure(height=JOBS_CANVAS_HEIGHT if self.rows else JOBS_CANVAS_EMPTY_HEIGHT)
+        self.canvas.configure(
+            height=JOBS_CANVAS_HEIGHT if self.rows else JOBS_CANVAS_EMPTY_HEIGHT
+        )
         for index, row in enumerate(self.rows.values()):
             row["frame"].grid(row=index, column=0, sticky="ew", padx=5, pady=2)
         self.root.update_idletasks()
@@ -235,23 +272,27 @@ class ActivityView:
         # 長いタイトルは右端で切れる。最低限の文字数分の幅は確保する
         ttk.Label(
             frame, text=title, style="Bold.TLabel", width=JOB_TITLE_MIN_CHARS
-        ).grid(
-            row=0, column=0, sticky="ew", padx=(10, 6), pady=JOB_ROW_PAD_Y
+        ).grid(row=0, column=0, sticky="ew", padx=(10, 6), pady=JOB_ROW_PAD_Y)
+        progress = ttk.Progressbar(
+            frame, mode="indeterminate", length=JOB_PROGRESS_LENGTH
         )
-        progress = ttk.Progressbar(frame, mode="indeterminate", length=JOB_PROGRESS_LENGTH)
         progress.grid(row=0, column=1, sticky="ew", padx=6, pady=JOB_ROW_PAD_Y)
         progress.start(10)
         set_accessible_name(progress, f"{title} の進捗")
         percent_var = tk.StringVar(value="--%")
         progress_meta_var = tk.StringVar(value="--% / 残り --:--")
         # 文字サイズの設定に従うスタイルを使う (アクセシビリティレビュー B4)
-        ttk.Label(frame, textvariable=progress_meta_var, style="JobMeta.TLabel", width=18, anchor="e").grid(
-            row=0, column=2, sticky="e", padx=6, pady=JOB_ROW_PAD_Y
-        )
+        ttk.Label(
+            frame,
+            textvariable=progress_meta_var,
+            style="JobMeta.TLabel",
+            width=18,
+            anchor="e",
+        ).grid(row=0, column=2, sticky="e", padx=6, pady=JOB_ROW_PAD_Y)
         status_var = tk.StringVar(value="準備中...")
-        ttk.Label(frame, textvariable=status_var, style="JobMeta.TLabel", width=10, anchor="e").grid(
-            row=0, column=3, sticky="e", padx=6, pady=JOB_ROW_PAD_Y
-        )
+        ttk.Label(
+            frame, textvariable=status_var, style="JobMeta.TLabel", width=10, anchor="e"
+        ).grid(row=0, column=3, sticky="e", padx=6, pady=JOB_ROW_PAD_Y)
         action_button = ttk.Button(
             frame,
             text="中止",
@@ -262,13 +303,21 @@ class ActivityView:
         action_button.grid(row=0, column=4, padx=(6, 10), pady=JOB_ROW_PAD_Y)
         # 全行で同じ「中止」にならないよう、読み上げ用の名前に回のタイトルを入れる (アクセシビリティレビュー B2)
         set_accessible_name(action_button, f"{title} を中止")
-        action_button.bind("<FocusIn>", lambda _event: self._scroll_into_view(frame), add="+")
+        action_button.bind(
+            "<FocusIn>", lambda _event: self._scroll_into_view(frame), add="+"
+        )
         # 失敗理由は失敗時だけ表示する (F4)
         reason_var = tk.StringVar(value="")
         reason_label = ttk.Label(
-            frame, textvariable=reason_var, style="CardMeta.TLabel", wraplength=REASON_WRAP_LENGTH, justify="left"
+            frame,
+            textvariable=reason_var,
+            style="CardMeta.TLabel",
+            wraplength=REASON_WRAP_LENGTH,
+            justify="left",
         )
-        reason_label.grid(row=1, column=0, columnspan=5, sticky="w", padx=10, pady=(0, JOB_ROW_PAD_Y))
+        reason_label.grid(
+            row=1, column=0, columnspan=5, sticky="w", padx=10, pady=(0, JOB_ROW_PAD_Y)
+        )
         reason_label.grid_remove()
         return {
             "frame": frame,

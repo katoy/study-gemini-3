@@ -4,25 +4,27 @@
 """
 
 import asyncio
-import logging
 import re
 import time
 from dataclasses import replace
-from email.utils import parsedate_to_datetime
 from typing import cast
 from urllib.parse import urlparse
 
 import httpx
 import yt_dlp  # type: ignore[import-untyped]
 
-from .cache import load_episode_cache, load_program_cache, save_episode_cache, save_program_cache
+from .cache import (
+    load_episode_cache,
+    load_program_cache,
+    save_episode_cache,
+    save_program_cache,
+)
 from .constants import (
     _HEADERS,
     CACHE_TTL_INFINITE,
     GENRE_LABELS,
     HTTP_RETRY_BASE_DELAY,
     HTTP_RETRY_COUNT,
-    HTTP_RETRY_MAX_DELAY,
     MAX_CONCURRENT_API_REQUESTS,
     NHK_API_GENRE,
     NHK_API_NEW_CORNERS,
@@ -30,6 +32,9 @@ from .constants import (
     NHK_GENRES,
     YTDLP_SOCKET_TIMEOUT,
 )
+from .errors import DataFetchError, log_exception
+from .http_utils import _backoff_delay, http_get_json_async
+from .logging_config import get_logger
 from .text import (
     _format_broadcast_time,
     _format_duration,
@@ -42,7 +47,7 @@ from .text import (
 )
 from .types import ApiProgramRaw, Episode, Program
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # NHK API への HTTP リクエストのタイムアウト秒数
 HTTP_TIMEOUT_SECONDS = 60
@@ -79,82 +84,6 @@ def _merge_program_genres(
     )
 
 
-def _backoff_delay(attempt: int, base_delay: float = HTTP_RETRY_BASE_DELAY) -> float:
-    """再試行までの待ち秒数を指数バックオフで返す。
-
-    Args:
-        attempt: 0 始まりの試行番号。
-        base_delay: 1 回目の失敗の後に待つ秒数。
-
-    Returns:
-        base_delay を 2 の attempt 乗倍した秒数。HTTP_RETRY_MAX_DELAY を超えない。
-    """
-    return min(base_delay * (2 ** attempt), HTTP_RETRY_MAX_DELAY)
-
-
-def _parse_retry_after(value: str | None, now: float) -> float | None:
-    """Retry-After ヘッダーの値を待ち秒数に変換する。
-
-    Args:
-        value: ヘッダーの値。秒数か HTTP 日付。ヘッダーが無ければ None。
-        now: 現在の UNIX 時刻。HTTP 日付までの残り秒数を求めるのに使う。
-
-    Returns:
-        待ち秒数。HTTP 日付が過去なら 0。値が無いか解釈できなければ None。
-    """
-    if not value:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        # 秒数でなければ HTTP 日付として読む
-        try:
-            return max(0.0, parsedate_to_datetime(value).timestamp() - now)
-        except (TypeError, ValueError):
-            return None
-
-
-async def http_get_json_async(client: httpx.AsyncClient, url: str, timeout: int = HTTP_TIMEOUT_SECONDS) -> dict | list:
-    last_exc: Exception | None = None
-    for attempt in range(HTTP_RETRY_COUNT):
-        try:
-            resp = await client.get(url, timeout=timeout)
-            resp.raise_for_status()
-            return resp.json()
-        except httpx.HTTPStatusError as e:
-            status = e.response.status_code
-            if status == 429:
-                if attempt >= HTTP_RETRY_COUNT - 1:
-                    logger.error(f"HTTPエラー 429 Too Many Requests (リトライ上限到達): {url}")
-                    raise
-                # Retry-After ヘッダーを優先、なければバックオフ計算
-                retry_after = _parse_retry_after(e.response.headers.get("Retry-After"), time.time())
-                delay = _backoff_delay(attempt) if retry_after is None else min(retry_after, HTTP_RETRY_MAX_DELAY)
-                logger.warning(f"429 Too Many Requests: {url} — {delay:.1f}s 待機 (attempt {attempt + 1}/{HTTP_RETRY_COUNT})")
-                await asyncio.sleep(delay)
-                last_exc = e
-                continue
-            if status >= 500 and attempt < HTTP_RETRY_COUNT - 1:
-                delay = _backoff_delay(attempt)
-                logger.warning(f"HTTPエラー {status}: {url} — {delay:.1f}s 待機 (attempt {attempt + 1}/{HTTP_RETRY_COUNT})")
-                await asyncio.sleep(delay)
-                last_exc = e
-                continue
-            logger.error(f"HTTPエラー (ステータスコード: {status}): {url}")
-            raise
-        except httpx.RequestError as e:
-            if attempt < HTTP_RETRY_COUNT - 1:
-                delay = _backoff_delay(attempt)
-                logger.warning(f"ネットワークエラー: {e} ({url}) — {delay:.1f}s 待機 (attempt {attempt + 1}/{HTTP_RETRY_COUNT})")
-                await asyncio.sleep(delay)
-                last_exc = e
-                continue
-            logger.error(f"ネットワークエラー: {e} ({url})")
-            raise
-    assert last_exc is not None  # pragma: no cover - defensive: loop always raises or returns
-    raise last_exc  # pragma: no cover
-
-
 def fetch_program_list(genre: str | None = None) -> list[Program]:
     """
     NHK ラジオ聞き逃し番組一覧を同期的に取得する。
@@ -168,18 +97,29 @@ async def fetch_program_list_async(genre: str | None = None) -> list[Program]:
     """
     cached = load_program_cache(genre)
     if cached is not None:
+        logger.debug(
+            f"番組一覧をキャッシュから取得: {len(cached)} 件 (ジャンル: {genre or '全て'})"
+        )
         return cached
 
+    genre_label = f"ジャンル: {genre}" if genre else "全ジャンル"
+    logger.info(f"NHK サイトから番組一覧を取得中... ({genre_label})")
+
     programs, had_failure = (
-        await _fetch_by_genre_with_status_async(genre) if genre else await _fetch_all_with_status_async()
+        await _fetch_by_genre_with_status_async(genre)
+        if genre
+        else await _fetch_all_with_status_async()
     )
 
     if programs:
+        logger.info(f"{len(programs)} 件の番組を取得しました。")
         # ジャンル取得に一部失敗があった場合は不完全な一覧を長期間キャッシュしない (M8)
         if not had_failure:
             save_program_cache(genre, programs)
         else:
-            logger.warning("一部ジャンルの取得に失敗したため、不完全な番組一覧キャッシュの保存をスキップしました。")
+            logger.warning(
+                "一部ジャンルの取得に失敗したため、不完全な番組一覧キャッシュの保存をスキップしました。"
+            )
         return programs
 
     stale = load_program_cache(genre, ttl_seconds=CACHE_TTL_INFINITE)
@@ -194,7 +134,9 @@ async def fetch_program_list_async(genre: str | None = None) -> list[Program]:
 def is_valid_nhk_url(url: str, *, allow_stream: bool = False) -> bool:
     """NHK の信頼できる HTTP/HTTPS URL かどうかを検証する (S3, S6)。"""
     parsed = urlparse(url)
-    allowed_hosts = {"www.nhk.or.jp", "vod-stream.nhk.jp"} if allow_stream else {"www.nhk.or.jp"}
+    allowed_hosts = (
+        {"www.nhk.or.jp", "vod-stream.nhk.jp"} if allow_stream else {"www.nhk.or.jp"}
+    )
     return parsed.scheme in {"http", "https"} and parsed.hostname in allowed_hosts
 
 
@@ -227,7 +169,10 @@ def resolve_program_from_url(url: str, genre: str | None = None) -> Program | No
         cached_programs = load_program_cache(genre, ttl_seconds=CACHE_TTL_INFINITE)
 
     for candidate in cached_programs or []:
-        if candidate.site_id == program.site_id and candidate.corner_id == program.corner_id:
+        if (
+            candidate.site_id == program.site_id
+            and candidate.corner_id == program.corner_id
+        ):
             # キャッシュ内の URL が改ざんされていても正規化済み URL を使う (S6)
             return replace(candidate, url=program.url)
     if genre:
@@ -335,7 +280,9 @@ async def _fetch_all_with_status_async() -> tuple[list[Program], bool]:
         async def fetch_genre(g: str) -> tuple[str, object]:
             async with sem:
                 try:
-                    data = await http_get_json_async(client, NHK_API_GENRE.format(genre=g))
+                    data = await http_get_json_async(
+                        client, NHK_API_GENRE.format(genre=g)
+                    )
                     return g, data
                 except (httpx.HTTPError, ValueError) as e:
                     logger.debug(f"ジャンル {g} の取得に失敗 (スキップ): {e}")
@@ -350,7 +297,9 @@ async def _fetch_all_with_status_async() -> tuple[list[Program], bool]:
         logger.info(f"{len(programs)} 件の番組を取得しました。")
         return programs, had_failure
 
-    logger.warning("番組一覧を取得できませんでした。ネットワーク状態を確認してください。")
+    logger.warning(
+        "番組一覧を取得できませんでした。ネットワーク状態を確認してください。"
+    )
     return [], had_failure
 
 
@@ -366,7 +315,10 @@ async def _fetch_by_genre_with_status_async(genre: str) -> tuple[list[Program], 
         async with httpx.AsyncClient(headers=_HEADERS) as client:
             data = await http_get_json_async(client, NHK_API_GENRE.format(genre=genre))
         if isinstance(data, dict):
-            programs = [_make_entry(cast(ApiProgramRaw, s), genre=genre) for s in data.get("series", [])]
+            programs = [
+                _make_entry(cast(ApiProgramRaw, s), genre=genre)
+                for s in data.get("series", [])
+            ]
             logger.info(f"{len(programs)} 件を取得しました。")
             return programs, False
         return [], True
@@ -402,7 +354,9 @@ def _parse_episode_info(info: dict) -> Episode:
         ep_url = f"https://www.nhk.or.jp/radio/player/ondemand.html?p={ep_id}"
     else:
         candidate_url = str(info.get("webpage_url") or info.get("url") or "")
-        ep_url = candidate_url if is_valid_nhk_url(candidate_url, allow_stream=True) else ""
+        ep_url = (
+            candidate_url if is_valid_nhk_url(candidate_url, allow_stream=True) else ""
+        )
     return Episode(
         id=ep_id,
         title=title,
@@ -435,14 +389,14 @@ def _describe_ytdlp_error(msg: str) -> str:
 
 def fetch_episodes(program: Program) -> list[Episode]:
     """yt-dlp Python API を使って番組のエピソード一覧を取得する。"""
+    logger.info(f"エピソード一覧を取得中: {program.url}")
+
     ydl_opts = {
         "extract_flat": "in_playlist",
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
         "socket_timeout": YTDLP_SOCKET_TIMEOUT,
-        # yt-dlp の retries はダウンロードにだけ効き、一覧取得には効かない。
-        # 再試行は refresh_episode_list で行う (L7)
     }
 
     episodes: list[Episode] = []
@@ -452,19 +406,21 @@ def fetch_episodes(program: Program) -> list[Episode]:
         if info is not None:
             entries = info.get("entries", [])
             episodes = [_parse_episode_info(entry) for entry in entries if entry]
+            logger.info(f"{len(episodes)} 件のエピソードを取得しました。")
     except yt_dlp.utils.DownloadError as e:
         err_msg = _describe_ytdlp_error(str(e))
         logger.error(err_msg)
-        raise RuntimeError(err_msg) from e
+        raise DataFetchError(err_msg, error_code="YTDLP_ERROR", cause=e) from e
     except Exception as e:
-        logger.error(f"予期しないエラーが発生しました: {e}")
-        raise RuntimeError(f"エピソード取得失敗: {e}") from e
+        log_exception(e, "エピソード取得", level="error")
+        raise DataFetchError(
+            f"エピソード取得失敗: {e}", error_code="EPISODE_FETCH_ERROR", cause=e
+        ) from e
 
-    # 自分で投げる RuntimeError を上の except Exception で包み直さないよう、try の外で判定する (L7)
     if info is None:
         msg = "番組情報の取得に失敗しました。番組が終了しているか、一時的にアクセスできない可能性があります。"
         logger.error(f"エピソード取得失敗: {msg}")
-        raise RuntimeError(msg)
+        raise DataFetchError(msg, error_code="EPISODE_INFO_MISSING", cause=None)
 
     return episodes
 
@@ -477,6 +433,7 @@ def get_episode_list(
     if use_cache:
         cached = load_episode_cache(program)
         if cached is not None:
+            logger.debug(f"エピソード一覧をキャッシュから取得: {len(cached)} 件")
             return cached, "cache"
 
     return refresh_episode_list(program, retry_delay=retry_delay)
@@ -486,26 +443,40 @@ def refresh_episode_list(
     program: Program,
     retry_delay: float = HTTP_RETRY_BASE_DELAY,
 ) -> tuple[list[Episode], str]:
-    last_error = ""
+    """エピソード一覧を NHK サイトから新規取得する。"""
     for attempt in range(HTTP_RETRY_COUNT):
         try:
             episodes = fetch_episodes(program)
-        except Exception as e:
-            last_error = str(e)
+            try:
+                save_episode_cache(program, episodes)
+            except Exception as e:
+                logger.warning(f"エピソードキャッシュの保存に失敗: {e}")
+            return episodes, "network"
+
+        except DataFetchError as e:
             if attempt < HTTP_RETRY_COUNT - 1:
-                time.sleep(_backoff_delay(attempt, retry_delay))
-            continue
+                delay = _backoff_delay(attempt, retry_delay)
+                logger.warning(
+                    f"エピソード取得失敗 [{e.error_code}]: {delay:.1f}s 待機 "
+                    f"(attempt {attempt + 1}/{HTTP_RETRY_COUNT})"
+                )
+                time.sleep(delay)
+            else:
+                logger.error(
+                    f"エピソード取得失敗 (リトライ上限到達) [{e.error_code}]: {e.message}"
+                )
+                break
 
-        # 取得成功: キャッシュ保存の失敗は警告のみに留め、取得データを返す
-        try:
-            save_episode_cache(program, episodes)
-        except Exception as e:
-            logger.warning(f"エピソードキャッシュの保存に失敗: {e}")
-        return episodes, "network"
-
+    # スターキャッシュへのフォールバック
     stale = load_episode_cache(program, ttl_seconds=CACHE_TTL_INFINITE)
-    # 空の一覧もキャッシュとして有効なので、None と区別する (L7)
     if stale is not None:
+        logger.warning(
+            f"ネットワーク取得失敗。古いキャッシュを使用します: {len(stale)} 件 ({program.display_title})"
+        )
         return stale, "stale-cache"
 
-    raise RuntimeError(last_error or "エピソード一覧を取得できませんでした")
+    raise DataFetchError(
+        "エピソード一覧を取得できませんでした。ネットワーク状態を確認してください。",
+        error_code="EPISODE_LIST_UNAVAILABLE",
+        cause=None,
+    )

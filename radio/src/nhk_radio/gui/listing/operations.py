@@ -28,7 +28,9 @@ class GuiOperationsMixin(MixinBase):
             return "エピソード一覧"
         return "一覧"
 
-    def _tree_cell_from_event(self, tree: ttk.Treeview, event) -> tuple[str, str, str] | None:
+    def _tree_cell_from_event(
+        self, tree: ttk.Treeview, event
+    ) -> tuple[str, str, str] | None:
         """イベント座標からツリーセルを抽出して返す（item_id, column_id, value）。"""
         if tree.identify("region", event.x, event.y) != "cell":
             return None
@@ -67,7 +69,9 @@ class GuiOperationsMixin(MixinBase):
         tree.update_idletasks()
         bbox = tree.bbox(item_id)
         x, y = (bbox[0] + KEYBOARD_MENU_OFFSET_X, bbox[1] + bbox[3]) if bbox else (0, 0)
-        position = SimpleNamespace(x_root=tree.winfo_rootx() + x, y_root=tree.winfo_rooty() + y)
+        position = SimpleNamespace(
+            x_root=tree.winfo_rootx() + x, y_root=tree.winfo_rooty() + y
+        )
         self._show_episode_context_menu(position, item_id)
         return "break"
 
@@ -78,7 +82,9 @@ class GuiOperationsMixin(MixinBase):
             self._toggle_program_sort(column)
         else:
             self._toggle_episode_sort(column)
-        self.status_var.set(f"{self._tree_label(tree)}を「{tree.heading(column, 'text')}」で並べ替えました。")
+        self.status_var.set(
+            f"{self._tree_label(tree)}を「{tree.heading(column, 'text')}」で並べ替えました。"
+        )
         return "break"
 
     def _show_episode_context_menu(self, event, item_id: str):
@@ -93,7 +99,9 @@ class GuiOperationsMixin(MixinBase):
         else:
             menu.delete(0, "end")
 
-        state_saved: Literal["normal", "disabled"] = "normal" if is_saved else "disabled"
+        state_saved: Literal["normal", "disabled"] = (
+            "normal" if is_saved else "disabled"
+        )
 
         menu.add_command(
             label="デフォルトプレイヤーで再生",
@@ -137,7 +145,9 @@ class GuiOperationsMixin(MixinBase):
         finally:
             menu.grab_release()
 
-    def _find_displayed_episode_file(self, item_id: str) -> tuple[Program, Episode, Path | None] | None:
+    def _find_displayed_episode_file(
+        self, item_id: str
+    ) -> tuple[Program, Episode, Path | None] | None:
         """表示中の一覧の行に対応する番組・エピソードと、保存済みファイルのパスを返す。
 
         旧ディレクトリ構造に保存されているファイルも探す (B4)。
@@ -156,10 +166,14 @@ class GuiOperationsMixin(MixinBase):
         program = self.displayed_program
         if episode is None or program is None:
             return None
-        path = find_episode_downloaded_path(self.output_dir, program, episode, audio_only=self.audio_only)
+        path = find_episode_downloaded_path(
+            self.output_dir, program, episode, audio_only=self.audio_only
+        )
         return program, episode, path
 
-    def _resolve_episode_file(self, item_id: str) -> tuple[Program, Episode, Path] | None:
+    def _resolve_episode_file(
+        self, item_id: str
+    ) -> tuple[Program, Episode, Path] | None:
         """行に対応する保存済みファイルを返す。ファイルが無ければステータスに出して None を返す。
 
         Args:
@@ -191,9 +205,9 @@ class GuiOperationsMixin(MixinBase):
         _program, _episode, path = resolved
 
         try:
-            within_output = is_within_output_dir(path, self.output_dir) and path.resolve().is_relative_to(
-                self.output_dir.resolve()
-            )
+            within_output = is_within_output_dir(
+                path, self.output_dir
+            ) and path.resolve().is_relative_to(self.output_dir.resolve())
         except OSError:
             within_output = False
         if not within_output:
@@ -218,7 +232,11 @@ class GuiOperationsMixin(MixinBase):
 
     def _open_selected_program_folder(self, _event=None):
         """選択中/表示中番組の保存先フォルダを開く（未作成なら保存先ルートを開く）。"""
-        from ...downloads import is_dir_within_output_dir, open_downloaded_folder, program_search_dirs
+        from ...downloads import (
+            is_dir_within_output_dir,
+            open_downloaded_folder,
+            program_search_dirs,
+        )
 
         program = self.displayed_program or self._selected_program()
         target_dir = self.output_dir
@@ -231,7 +249,9 @@ class GuiOperationsMixin(MixinBase):
         if target_dir == self.output_dir:
             target_dir.mkdir(parents=True, exist_ok=True)
         elif not is_dir_within_output_dir(target_dir, self.output_dir):
-            self.status_var.set(f"保存先の外を指すためフォルダを開きません: {target_dir}")
+            self.status_var.set(
+                f"保存先の外を指すためフォルダを開きません: {target_dir}"
+            )
             return "break"
 
         if open_downloaded_folder(target_dir):
@@ -242,9 +262,16 @@ class GuiOperationsMixin(MixinBase):
 
     def _open_downloaded_episode_folder(self, item_id: str):
         """保存済みエピソードの保存先フォルダを開く。"""
-        from ...downloads import is_dir_within_output_dir, open_downloaded_folder, program_output_dir
+        from ...downloads import (
+            is_dir_within_output_dir,
+            open_downloaded_folder,
+            program_output_dir,
+        )
 
-        if self.displayed_program is not None and item_id not in self.episode_view.episodes_by_item:
+        if (
+            self.displayed_program is not None
+            and item_id not in self.episode_view.episodes_by_item
+        ):
             self.status_var.set("エピソード情報が見つかりません。")
             return
         found = self._find_displayed_episode_file(item_id)
@@ -252,13 +279,17 @@ class GuiOperationsMixin(MixinBase):
             return
         program, _episode, downloaded_path = found
         target_dir = (
-            downloaded_path.parent if downloaded_path is not None else program_output_dir(self.output_dir, program)
+            downloaded_path.parent
+            if downloaded_path is not None
+            else program_output_dir(self.output_dir, program)
         )
         if not target_dir.exists():
             self.status_var.set("保存先フォルダが見つかりません。")
             return
         if not is_dir_within_output_dir(target_dir, self.output_dir):
-            self.status_var.set(f"保存先の外を指すためフォルダを開きません: {target_dir}")
+            self.status_var.set(
+                f"保存先の外を指すためフォルダを開きません: {target_dir}"
+            )
             return
 
         # フォルダを開く
@@ -344,4 +375,6 @@ class GuiOperationsMixin(MixinBase):
         if not self._enqueue_download(program, episode):
             self.status_var.set("既にダウンロード中です。")
             return
-        self.status_var.set(f"「{program.display_title or program.title}」の再ダウンロードを開始しました。")
+        self.status_var.set(
+            f"「{program.display_title or program.title}」の再ダウンロードを開始しました。"
+        )

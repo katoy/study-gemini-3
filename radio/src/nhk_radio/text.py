@@ -114,7 +114,9 @@ def _parse_date_str(date_text: str) -> datetime | None:
     match = re.search(r"(\d{4})年(\d{1,2})月(\d{1,2})日", normalized)
     if match:
         with suppress(ValueError):
-            return datetime(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+            return datetime(
+                int(match.group(1)), int(match.group(2)), int(match.group(3))
+            )
 
     return None
 
@@ -264,7 +266,9 @@ def _safe_name(text: str, fallback: str = "unknown") -> str:
     # UTF-8 で上限バイト数を超えたら、文字の途中で切らないように詰める (L5)
     encoded = safe.encode("utf-8")
     if len(encoded) > SAFE_NAME_MAX_BYTES:
-        safe = encoded[:SAFE_NAME_MAX_BYTES].decode("utf-8", errors="ignore").rstrip(" .")
+        safe = (
+            encoded[:SAFE_NAME_MAX_BYTES].decode("utf-8", errors="ignore").rstrip(" .")
+        )
     return safe or fallback
 
 
@@ -277,7 +281,9 @@ def _program_genres(program: Program) -> tuple[str, ...]:
 
 
 def _program_genre_labels(program: Program) -> tuple[str, ...]:
-    labels = tuple(str(label).strip() for label in program.genre_labels if str(label).strip())
+    labels = tuple(
+        str(label).strip() for label in program.genre_labels if str(label).strip()
+    )
     if labels:
         return labels
 

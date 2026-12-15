@@ -28,6 +28,7 @@ from .downloads import (
     run_yt_dlp_subprocess,
     sync_episode_download_history,
 )
+from .logging_config import setup_logging
 from .text import _format_program_broadcast
 
 try:
@@ -169,13 +170,17 @@ def download_episode(
     on_output_path には、yt-dlp が出力した実際の保存先が渡される。
     """
     output_dir.mkdir(parents=True, exist_ok=True)
-    cmd = download_episode_command(url, output_dir, filename_template, audio_only=audio_only)
+    cmd = download_episode_command(
+        url, output_dir, filename_template, audio_only=audio_only
+    )
 
     logger.debug(f"ダウンロード開始: {url}")
 
     last_percent = -1.0
 
-    def on_progress(percent: float | None, _eta: str | None, _status: str | None) -> None:
+    def on_progress(
+        percent: float | None, _eta: str | None, _status: str | None
+    ) -> None:
         nonlocal last_percent
         if percent is not None and abs(percent - last_percent) >= 1.0:
             sys.stdout.write(f"\r  進捗: {percent:5.1f}%")
@@ -183,7 +188,9 @@ def download_episode(
             last_percent = percent
 
     try:
-        success = run_yt_dlp_subprocess(cmd, on_progress=on_progress, on_output_path=on_output_path)
+        success = run_yt_dlp_subprocess(
+            cmd, on_progress=on_progress, on_output_path=on_output_path
+        )
         if last_percent >= 0:
             sys.stdout.write("\n")
             sys.stdout.flush()
@@ -213,20 +220,30 @@ def download_url_direct(
     target_dir = program_output_dir(output_dir, program)
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    tmpl = output_template(target_dir, program_filename_template(program, max_items=bool(max_items)))
+    tmpl = output_template(
+        target_dir, program_filename_template(program, max_items=bool(max_items))
+    )
 
-    cmd = program_download_command(program.url, tmpl, audio_only=audio_only, max_items=max_items)
+    cmd = program_download_command(
+        program.url, tmpl, audio_only=audio_only, max_items=max_items
+    )
 
     logger.info(f"番組: {program.display_title}")
     logger.info(f"保存先: {target_dir}")
-    timeout = DOWNLOAD_TIMEOUT_PER_ITEM_SECONDS if not max_items else max_items * DOWNLOAD_TIMEOUT_PER_ITEM_SECONDS
+    timeout = (
+        DOWNLOAD_TIMEOUT_PER_ITEM_SECONDS
+        if not max_items
+        else max_items * DOWNLOAD_TIMEOUT_PER_ITEM_SECONDS
+    )
     try:
         result = subprocess.run(cmd, timeout=timeout)
     except subprocess.TimeoutExpired:
         logger.error(f"ダウンロードがタイムアウトしました ({timeout}秒)。")
         return 1
     except FileNotFoundError:
-        logger.error("yt-dlp コマンドが見つかりません。yt-dlp がインストールされているか確認してください。")
+        logger.error(
+            "yt-dlp コマンドが見つかりません。yt-dlp がインストールされているか確認してください。"
+        )
         return 1
     if result.returncode != 0:
         logger.error(f"エラー (終了コード: {result.returncode})")
@@ -261,7 +278,11 @@ def _download_selected_episodes(
         output_paths: list[Path] = []
         try:
             success = download_episode(
-                episode.url, target_dir, filename_template, audio_only=audio_only, on_output_path=output_paths.append
+                episode.url,
+                target_dir,
+                filename_template,
+                audio_only=audio_only,
+                on_output_path=output_paths.append,
             )
         except KeyboardInterrupt:
             cleanup_partial_episode_files(output_dir, program, episode)
@@ -276,14 +297,18 @@ def _download_selected_episodes(
             mark_episode_downloaded(output_dir, program, episode, output_paths[-1])
             downloaded_count += 1
             continue
-        downloaded_path = sync_episode_download_history(output_dir, program, episode, audio_only=audio_only)
+        downloaded_path = sync_episode_download_history(
+            output_dir, program, episode, audio_only=audio_only
+        )
         if downloaded_path is None:
             logger.warning(f"ダウンロード履歴の記録に失敗: {title}")
         downloaded_count += 1
     return downloaded_count, failed_count
 
 
-def _interactive_cli_fallback(programs: list[Program], output_dir: Path, *, audio_only: bool) -> int:
+def _interactive_cli_fallback(
+    programs: list[Program], output_dir: Path, *, audio_only: bool
+) -> int:
     """GUI を使わない対話モード。終了コード (失敗があれば 1) を返す。"""
     program = select_program(programs)
     if program is None:
@@ -301,13 +326,17 @@ def _interactive_cli_fallback(programs: list[Program], output_dir: Path, *, audi
         print("終了します。")
         return 0
 
-    completed, failed = _download_selected_episodes(program, selected, output_dir, audio_only=audio_only)
+    completed, failed = _download_selected_episodes(
+        program, selected, output_dir, audio_only=audio_only
+    )
     print(_format_summary(completed, failed))
     # 失敗があれば終了コードで呼び出し元に知らせる (L6)
     return 1 if failed else 0
 
 
-def interactive_mode(output_dir: Path, genre: str | None = None, *, audio_only: bool = True) -> int:
+def interactive_mode(
+    output_dir: Path, genre: str | None = None, *, audio_only: bool = True
+) -> int:
     """GUI (使えなければ CLI) の対話モード。終了コード (失敗があれば 1) を返す。"""
     # macOS における GUI 起動時の Mach port エラー出力を抑制するための試み
     if sys.platform == "darwin" and "TK_SILENCE_DEPRECATION" not in os.environ:
@@ -317,7 +346,9 @@ def interactive_mode(output_dir: Path, genre: str | None = None, *, audio_only: 
         if browse_programs is None:
             raise RuntimeError("tkinter が利用できません")
         # programs=None を渡して、GUI 内部で非同期取得を開始させる
-        program, episodes = browse_programs(None, output_dir, audio_only=audio_only, genre=genre)
+        program, episodes = browse_programs(
+            None, output_dir, audio_only=audio_only, genre=genre
+        )
     except RuntimeError as e:
         logger.warning(f"GUI を起動できませんでした: {e}")
         # GUI が使えない場合はフォールバック（ここでは従来通り同期取得が必要）
@@ -329,7 +360,9 @@ def interactive_mode(output_dir: Path, genre: str | None = None, *, audio_only: 
 
     failed = 0
     if program and episodes:
-        completed, failed = _download_selected_episodes(program, episodes, output_dir, audio_only=audio_only)
+        completed, failed = _download_selected_episodes(
+            program, episodes, output_dir, audio_only=audio_only
+        )
         logger.info(_format_summary(completed, failed))
     logger.info("終了します。")
     # 失敗があれば終了コードで呼び出し元に知らせる (L6)
@@ -338,14 +371,8 @@ def interactive_mode(output_dir: Path, genre: str | None = None, *, audio_only: 
 
 def run_cli(args: argparse.Namespace) -> int:
     """コマンドライン引数に従って動き、終了コードを返す。"""
-    # ロギングの設定 (複数回呼ばれても反映されるよう force=True を指定)
-    log_level = logging.DEBUG if args.verbose else logging.INFO
-    logging.basicConfig(
-        level=log_level,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s" if args.verbose else "%(message)s",
-        datefmt="%H:%M:%S",
-        force=True,
-    )
+    # ロギングの設定
+    setup_logging(debug=args.verbose)
 
     output_dir = Path(args.output_dir).expanduser()
 
@@ -356,9 +383,15 @@ def run_cli(args: argparse.Namespace) -> int:
 
     if args.url:
         return download_url_direct(
-            args.url, output_dir, args.max_items, audio_only=not args.keep_video, genre=args.genre
+            args.url,
+            output_dir,
+            args.max_items,
+            audio_only=not args.keep_video,
+            genre=args.genre,
         )
-    return interactive_mode(output_dir, genre=args.genre, audio_only=not args.keep_video)
+    return interactive_mode(
+        output_dir, genre=args.genre, audio_only=not args.keep_video
+    )
 
 
 def _positive_int(value: str) -> int:
@@ -376,7 +409,9 @@ def _positive_int(value: str) -> int:
     try:
         number = int(value)
     except ValueError as e:
-        raise argparse.ArgumentTypeError(f"1 以上の整数を指定してください: {value}") from e
+        raise argparse.ArgumentTypeError(
+            f"1 以上の整数を指定してください: {value}"
+        ) from e
     if number < 1:
         raise argparse.ArgumentTypeError(f"1 以上の整数を指定してください: {value}")
     return number
@@ -409,12 +444,25 @@ def create_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("url", nargs="?", help="番組 URL (省略すると GUI モード)")
     parser.add_argument(
-        "--output-dir", "-o", default="./downloads", help="保存先ディレクトリ (デフォルト: ./downloads)"
+        "--output-dir",
+        "-o",
+        default="./downloads",
+        help="保存先ディレクトリ (デフォルト: ./downloads)",
     )
-    parser.add_argument("--max-items", "-n", type=_positive_int, default=None, help="最大ダウンロード件数 (1 以上)")
-    parser.add_argument("--keep-video", action="store_true", help="音声変換せず元ファイルを保持する")
     parser.add_argument(
-        "--clear-cache", action="store_true", help="番組一覧・エピソード一覧のキャッシュを削除して終了する"
+        "--max-items",
+        "-n",
+        type=_positive_int,
+        default=None,
+        help="最大ダウンロード件数 (1 以上)",
+    )
+    parser.add_argument(
+        "--keep-video", action="store_true", help="音声変換せず元ファイルを保持する"
+    )
+    parser.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="番組一覧・エピソード一覧のキャッシュを削除して終了する",
     )
     parser.add_argument(
         "--genre",
@@ -424,7 +472,9 @@ def create_parser() -> argparse.ArgumentParser:
         metavar=f"{{{','.join(NHK_GENRES)}}}",
         help="番組ジャンルで絞り込む (省略すると全番組)",
     )
-    parser.add_argument("--verbose", "-v", action="store_true", help="詳細なログを出力する")
+    parser.add_argument(
+        "--verbose", "-v", action="store_true", help="詳細なログを出力する"
+    )
     return parser
 
 

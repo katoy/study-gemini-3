@@ -187,7 +187,13 @@ class AppShell:
             dialog.withdraw()
 
     def _build_scrollable_frame(self, parent, inner_style, padding=0):
-        canvas = tk.Canvas(parent, background=self.palette["surface"], highlightthickness=1, bd=0, relief="flat")
+        canvas = tk.Canvas(
+            parent,
+            background=self.palette["surface"],
+            highlightthickness=1,
+            bd=0,
+            relief="flat",
+        )
         canvas.grid(row=0, column=0, sticky="nsew")
         scrollbar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
         scrollbar.grid(row=0, column=1, sticky="ns")
@@ -205,8 +211,13 @@ class AppShell:
         for widget in (canvas, inner):
             for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
                 widget.bind(event, on_mousewheel)
-        inner.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda event: canvas.itemconfig(window_id, width=event.width))
+        inner.bind(
+            "<Configure>",
+            lambda _event: canvas.configure(scrollregion=canvas.bbox("all")),
+        )
+        canvas.bind(
+            "<Configure>", lambda event: canvas.itemconfig(window_id, width=event.width)
+        )
         return canvas, scrollbar, inner, window_id
 
     def _build_header(self) -> None:
@@ -219,14 +230,19 @@ class AppShell:
         header_left.columnconfigure(1, weight=1)
         self.logo_canvas = create_brand_logo(header_left, self.palette, size=40)
         self.logo_canvas.grid(row=0, column=0, sticky="nw", padx=(0, 12))
-        ttk.Label(header_left, text="NHK ラジオ 聞き逃し", style="AppTitle.TLabel").grid(row=0, column=1, sticky="w")
+        ttk.Label(
+            header_left, text="NHK ラジオ 聞き逃し", style="AppTitle.TLabel"
+        ).grid(row=0, column=1, sticky="w")
         header_right = ttk.Frame(header, style="CardInner.TFrame")
         header_right.grid(row=0, column=1, sticky="ne")
         header_right.columnconfigure(0, weight=1)
         header_actions = ttk.Frame(header_right, style="CardInner.TFrame")
         header_actions.grid(row=0, column=0, sticky="e")
         ttk.Button(
-            header_actions, text="ヘルプ", command=self.callbacks.show_help, style="Quiet.TButton"
+            header_actions,
+            text="ヘルプ",
+            command=self.callbacks.show_help,
+            style="Quiet.TButton",
         ).grid(row=0, column=0, padx=(0, 8))
         self.settings_button = ttk.Button(
             header_actions,
@@ -241,12 +257,20 @@ class AppShell:
         status_area.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         status_area.columnconfigure(1, weight=1)
         status_area.columnconfigure(2, weight=0)
-        status_label = ttk.Label(status_area, textvariable=self.variables.status, anchor="w", style="Status.TLabel")
+        status_label = ttk.Label(
+            status_area,
+            textvariable=self.variables.status,
+            anchor="w",
+            style="Status.TLabel",
+        )
         status_label.grid(row=0, column=0, columnspan=2, sticky="ew")
         # Tk は表示時の文言しか読み上げ側へ渡さないため、変わるたびに渡し直す (アクセシビリティレビュー B5)
         set_accessible_name(status_label, "ステータス")
         self.variables.status.trace_add(
-            "write", lambda *_args: set_accessible_value(status_label, self.variables.status.get())
+            "write",
+            lambda *_args: set_accessible_value(
+                status_label, self.variables.status.get()
+            ),
         )
         ttk.Label(
             status_area,

@@ -1,11 +1,32 @@
 """Shared constants for the NHK radio downloader."""
 
 NHK_ONDEMAND_URL = "https://www.nhk.or.jp/radio/ondemand/"
-NHK_API_NEW_CORNERS = "https://www.nhk.or.jp/radio-api/app/v1/web/ondemand/corners/new_arrivals"
-NHK_API_GENRE = "https://www.nhk.or.jp/radio-api/app/v1/web/ondemand/series?genre={genre}"
-NHK_DETAIL_TMPL = "https://www.nhk.or.jp/radio/ondemand/detail.html?p={site_id}_{corner_id}"
+NHK_API_NEW_CORNERS = (
+    "https://www.nhk.or.jp/radio-api/app/v1/web/ondemand/corners/new_arrivals"
+)
+NHK_API_GENRE = (
+    "https://www.nhk.or.jp/radio-api/app/v1/web/ondemand/series?genre={genre}"
+)
+NHK_DETAIL_TMPL = (
+    "https://www.nhk.or.jp/radio/ondemand/detail.html?p={site_id}_{corner_id}"
+)
 
-NHK_GENRES = ["new_series", "news", "sports", "information", "drama", "music", "variety", "documentary", "theater", "hobby", "welfare", "kids", "language", "local"]
+NHK_GENRES = [
+    "new_series",
+    "news",
+    "sports",
+    "information",
+    "drama",
+    "music",
+    "variety",
+    "documentary",
+    "theater",
+    "hobby",
+    "welfare",
+    "kids",
+    "language",
+    "local",
+]
 
 # NHK API への同時リクエスト数の上限。過剰な負荷をかけないための制御。
 MAX_CONCURRENT_API_REQUESTS = 3
@@ -20,13 +41,13 @@ _UA = (
 _HEADERS = {"User-Agent": _UA, "Accept-Language": "ja,en;q=0.9"}
 
 # HTTP リトライ設定
-HTTP_RETRY_COUNT = 3          # 最大試行回数（初回含む）
-HTTP_RETRY_BASE_DELAY = 0.5   # バックオフ基準秒数 (0.5s → 1s → 2s)
-HTTP_RETRY_MAX_DELAY = 10.0   # バックオフ上限秒数
+HTTP_RETRY_COUNT = 3  # 最大試行回数（初回含む）
+HTTP_RETRY_BASE_DELAY = 0.5  # バックオフ基準秒数 (0.5s → 1s → 2s)
+HTTP_RETRY_MAX_DELAY = 10.0  # バックオフ上限秒数
 
 # yt-dlp ダウンロード設定
 YTDLP_CONCURRENT_FRAGMENTS = 4  # HLS フラグメント並列数
-YTDLP_SOCKET_TIMEOUT = 30       # ソケットタイムアウト秒数
+YTDLP_SOCKET_TIMEOUT = 30  # ソケットタイムアウト秒数
 
 # キャッシュ TTL 設定
 CACHE_TTL_SECONDS = 3600  # プログラム/エピソードキャッシュ TTL

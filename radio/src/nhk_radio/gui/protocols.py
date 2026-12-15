@@ -117,7 +117,9 @@ class GuiBrowserContract:
     loading: bool
     download_polling: bool
     download_result_queue: queue.Queue[tuple[str, str, Program, Episode, Any]]
-    fetch_result_queue: queue.Queue[tuple[Program, list[Episode], str, str | None]] | None
+    fetch_result_queue: (
+        queue.Queue[tuple[Program, list[Episode], str, str | None]] | None
+    )
     program_fetch_queue: queue.Queue[tuple[list[Program], str | None]]
     _search_timer: str | None
     _episode_search_timer: str | None
@@ -146,7 +148,10 @@ class GuiBrowserContract:
 
     @abstractmethod
     def _update_program_overview(
-        self, program: Program | None, episodes: list[Episode] | None = None, message: str = ""
+        self,
+        program: Program | None,
+        episodes: list[Episode] | None = None,
+        message: str = "",
     ) -> None: ...
 
     @abstractmethod
@@ -159,7 +164,9 @@ class GuiBrowserContract:
     # GuiEpisodeMixin が実装する
     # ========================
     @abstractmethod
-    def _show_episodes(self, program: Program, episodes: list[Episode], message: str) -> None: ...
+    def _show_episodes(
+        self, program: Program, episodes: list[Episode], message: str
+    ) -> None: ...
 
     @abstractmethod
     def _cached_episodes_for(self, program: Program) -> list[Episode] | None: ...
@@ -189,7 +196,9 @@ class GuiBrowserContract:
     def _tree_label(self, tree: ttk.Treeview) -> str: ...
 
     @abstractmethod
-    def _tree_cell_from_event(self, tree: ttk.Treeview, event: Any) -> tuple[str, str, str] | None: ...
+    def _tree_cell_from_event(
+        self, tree: ttk.Treeview, event: Any
+    ) -> tuple[str, str, str] | None: ...
 
     @abstractmethod
     def _play_episode_file(self, item_id: str) -> None: ...
@@ -198,7 +207,9 @@ class GuiBrowserContract:
     # GuiFetchMixin が実装する
     # ========================
     @abstractmethod
-    def _start_fetch_selected(self, _event: Any = None, silent: bool = False) -> str: ...
+    def _start_fetch_selected(
+        self, _event: Any = None, silent: bool = False
+    ) -> str: ...
 
     @abstractmethod
     def _refresh_fetch_button_label(self) -> None: ...

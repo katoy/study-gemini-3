@@ -91,7 +91,9 @@ def program_download_command(
     Returns:
         yt-dlp のコマンド (リスト形式)。
     """
-    return _yt_dlp_command(url, output_template, audio_only=audio_only, max_items=max_items)
+    return _yt_dlp_command(
+        url, output_template, audio_only=audio_only, max_items=max_items
+    )
 
 
 def download_episode_command(
@@ -167,8 +169,8 @@ def terminate_process(process: subprocess.Popen) -> None:
         try:
             pgid = os.getpgid(process.pid)
             os.killpg(pgid, signal.SIGTERM)
-        except (AttributeError, OSError, TypeError):
-            pass
+        except (AttributeError, OSError, TypeError) as e:
+            logger.debug(f"プロセスグループの終了に失敗: {e}")
     with suppress(Exception):
         process.terminate()
 
@@ -197,7 +199,9 @@ def _stop_process(process: subprocess.Popen) -> None:
 
 
 def _start_cancel_watcher(
-    process: subprocess.Popen, cancel_event: threading.Event, stop_monitor: threading.Event
+    process: subprocess.Popen,
+    cancel_event: threading.Event,
+    stop_monitor: threading.Event,
 ) -> None:
     """出力のない区間でも即座にキャンセルできるよう、監視スレッドを起動する (M10, G5)。
 
@@ -206,6 +210,7 @@ def _start_cancel_watcher(
         cancel_event: セットされたらプロセスを止めるイベント。
         stop_monitor: セットされたら監視をやめるイベント。
     """
+
     def _cancel_watcher() -> None:
         while not stop_monitor.is_set() and process.poll() is None:
             if cancel_event.wait(timeout=CANCEL_POLL_INTERVAL_SECONDS):
@@ -225,7 +230,10 @@ def _output_path_from_line(line: str) -> Path | None:
         メディアファイルのパス。パスの行でなければ None。
     """
     stripped = line.strip()
-    if stripped.startswith("[") or Path(stripped).suffix.lower() not in MEDIA_EXTENSIONS:
+    if (
+        stripped.startswith("[")
+        or Path(stripped).suffix.lower() not in MEDIA_EXTENSIONS
+    ):
         return None
     candidate_p = Path(stripped)
     if candidate_p.is_absolute() or candidate_p.parent.name:
@@ -272,7 +280,9 @@ def _wait_for_exit(
     try:
         return_code = process.wait(timeout=PROCESS_EXIT_TIMEOUT_SECONDS)
         if return_code != 0 and not _is_cancelled(cancel_event):
-            logger.error(f"yt-dlp 実行失敗 (終了コード {return_code}):\n" + "".join(output_lines))
+            logger.error(
+                f"yt-dlp 実行失敗 (終了コード {return_code}):\n" + "".join(output_lines)
+            )
             if on_error:
                 on_error(_failure_reason(output_lines, return_code))
         return return_code == 0 and not _is_cancelled(cancel_event)

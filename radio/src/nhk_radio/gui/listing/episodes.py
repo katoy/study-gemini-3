@@ -23,7 +23,9 @@ EPISODE_FILTER_DEBOUNCE_MS = 150
 class GuiEpisodeMixin(MixinBase):
     """Logic for episode listing, filtering, and selection."""
 
-    def _render_episode_rows(self, program: Program, episodes: list[Episode], clear_selection: bool = True):
+    def _render_episode_rows(
+        self, program: Program, episodes: list[Episode], clear_selection: bool = True
+    ):
         preserved_keys: tuple[str, ...] = ()
         if not clear_selection:
             preserved_keys = self._selected_episode_keys() or self.selected_episode_keys
@@ -41,7 +43,9 @@ class GuiEpisodeMixin(MixinBase):
 
     def _find_saved_keys(self, program: Program, episodes: list[Episode]) -> set[str]:
         """番組のエピソードのうち、保存済みのもののキーを返す。ワーカースレッドで呼ばれる (G13)。"""
-        return get_downloaded_episode_keys(self.output_dir, program, episodes, audio_only=self.audio_only)
+        return get_downloaded_episode_keys(
+            self.output_dir, program, episodes, audio_only=self.audio_only
+        )
 
     def _start_saved_keys_refresh(self) -> None:
         """表示中の番組の全エピソードの保存状態を、バックグラウンドで判定し直す (G13)。"""
@@ -58,8 +62,14 @@ class GuiEpisodeMixin(MixinBase):
         self._refresh_saved_only_button_state()
         self._refresh_program_overview_stats()
         # 保存状態で絞り込み・並べ替えをしているときは、一覧を描き直す
-        if was_saved_only or self.episode_saved_only_var.get() or self.episode_sort_state[0] == "saved":
-            self._render_episode_rows(program, self.displayed_episodes, clear_selection=False)
+        if (
+            was_saved_only
+            or self.episode_saved_only_var.get()
+            or self.episode_sort_state[0] == "saved"
+        ):
+            self._render_episode_rows(
+                program, self.displayed_episodes, clear_selection=False
+            )
 
     def _refresh_downloaded_column(self) -> None:
         """ダウンロード完了や削除の後に、保存状態をバックグラウンドで判定し直す (G13)。"""
@@ -75,13 +85,19 @@ class GuiEpisodeMixin(MixinBase):
         if self.saved_button_refresh_pending:
             return
         self.saved_button_refresh_pending = True
-        self.root.after(SAVED_BUTTON_REFRESH_DELAY_MS, self._refresh_saved_only_button_state)
+        self.root.after(
+            SAVED_BUTTON_REFRESH_DELAY_MS, self._refresh_saved_only_button_state
+        )
 
     def _refresh_saved_only_button_state(self):
         self.saved_button_refresh_pending = False
 
         # 保存状態はメモリ上のキャッシュから判断する (G13)
-        has_saved = bool(self.displayed_program and self.displayed_episodes and self.saved_episodes.keys)
+        has_saved = bool(
+            self.displayed_program
+            and self.displayed_episodes
+            and self.saved_episodes.keys
+        )
 
         if has_saved:
             self.episode_view.saved_only_check.state(["!disabled"])
@@ -94,11 +110,15 @@ class GuiEpisodeMixin(MixinBase):
         if self._episode_search_timer:
             with contextlib.suppress(tk.TclError, ValueError):
                 self.root.after_cancel(self._episode_search_timer)
-        self._episode_search_timer = self.root.after(EPISODE_FILTER_DEBOUNCE_MS, self._apply_episode_filter)
+        self._episode_search_timer = self.root.after(
+            EPISODE_FILTER_DEBOUNCE_MS, self._apply_episode_filter
+        )
 
     def _apply_episode_filter(self):
         if self.displayed_program:
-            self._render_episode_rows(self.displayed_program, self.displayed_episodes, clear_selection=False)
+            self._render_episode_rows(
+                self.displayed_program, self.displayed_episodes, clear_selection=False
+            )
 
     def _clear_episode_search(self, _event=None):
         self.episode_search_var.set("")
@@ -127,7 +147,9 @@ class GuiEpisodeMixin(MixinBase):
             self.episode_tree.selection_set(unsaved_ids)
             self.episode_tree.focus(unsaved_ids[0])
             self.episode_tree.see(unsaved_ids[0])
-            self.status_var.set(f"未保存のエピソード {len(unsaved_ids)} 件を選択しました。")
+            self.status_var.set(
+                f"未保存のエピソード {len(unsaved_ids)} 件を選択しました。"
+            )
         else:
             self.episode_tree.selection_remove(self.episode_tree.selection())
             self.episode_tree.focus("")
@@ -144,7 +166,8 @@ class GuiEpisodeMixin(MixinBase):
         filtered = filter_episodes(
             episodes,
             search_text=self.episode_search_var.get(),
-            saved_only=self.episode_saved_only_var.get() and self.displayed_program is not None,
+            saved_only=self.episode_saved_only_var.get()
+            and self.displayed_program is not None,
             saved_keys=saved_keys,
         )
         return sort_episodes(filtered, self.episode_sort_state, saved_keys)
@@ -153,7 +176,9 @@ class GuiEpisodeMixin(MixinBase):
         self.episode_sort_state = toggle_sort_state(self.episode_sort_state, col)
         self._update_episode_tree_headings()
         if self.displayed_program:
-            self._render_episode_rows(self.displayed_program, self.displayed_episodes, clear_selection=False)
+            self._render_episode_rows(
+                self.displayed_program, self.displayed_episodes, clear_selection=False
+            )
 
     def _update_episode_tree_headings(self):
         self.episode_view.update_headings(self.episode_sort_state)
@@ -196,7 +221,9 @@ class GuiEpisodeMixin(MixinBase):
             self.saved_episodes.reset()
         self.displayed_program = program
         self.displayed_episodes = list(episodes)
-        self.episode_view.episode_title_var.set(f"エピソード一覧: {program.display_title or program.title}")
+        self.episode_view.episode_title_var.set(
+            f"エピソード一覧: {program.display_title or program.title}"
+        )
         self.episode_message_var.set(message)
         self._render_episode_rows(program, episodes, clear_selection=False)
         if episodes:
@@ -208,7 +235,9 @@ class GuiEpisodeMixin(MixinBase):
         # column_id は "#1"（saved カラムのインデックス）
         if cell and cell[1] == "#1" and SAVED_CELL_TEXT in str(cell[2]):
             self.episode_tree.config(cursor="hand2")
-            self.tooltip.show(event, "クリック: 再生 | 右クリック / Shift+F10: メニュー")
+            self.tooltip.show(
+                event, "クリック: 再生 | 右クリック / Shift+F10: メニュー"
+            )
         else:
             self.episode_tree.config(cursor="")
             self.tooltip.hide()
@@ -224,4 +253,6 @@ class GuiEpisodeMixin(MixinBase):
 
     def _cached_episodes_for(self, program: Program) -> list[Episode] | None:
         """指定した番組のキャッシュされたエピソードを返す。"""
-        return self.data_manager.get_cached_episodes(program, ttl_seconds=CACHE_TTL_INFINITE)
+        return self.data_manager.get_cached_episodes(
+            program, ttl_seconds=CACHE_TTL_INFINITE
+        )

@@ -35,7 +35,9 @@ def _default_user_config_root() -> Path:
         if base:
             return Path(base) / "nhk_radio"
         return Path.home() / "AppData" / "Roaming" / "nhk_radio"
-    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "nhk_radio"
+    return (
+        Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "nhk_radio"
+    )
 
 
 def _find_project_root() -> Path | None:
@@ -46,7 +48,9 @@ def _find_project_root() -> Path | None:
     return None
 
 
-def _resolve_root_dir(env_var: str, project_subdir: str, default_root: Callable[[], Path]) -> Path:
+def _resolve_root_dir(
+    env_var: str, project_subdir: str, default_root: Callable[[], Path]
+) -> Path:
     """保存先のルートを、環境変数、プロジェクト直下、OS の既定の場所の順に決める。
 
     Args:
@@ -71,7 +75,9 @@ def _resolve_cache_root_dir() -> Path:
 
 
 def _resolve_config_root_dir() -> Path:
-    return _resolve_root_dir("NHK_RADIO_CONFIG_DIR", ".config", _default_user_config_root)
+    return _resolve_root_dir(
+        "NHK_RADIO_CONFIG_DIR", ".config", _default_user_config_root
+    )
 
 
 def _program_cache_dir() -> Path:
@@ -103,7 +109,9 @@ def _migrate_legacy_ui_settings():
         legacy_path.replace(settings_path)
     except OSError as e:
         # 移行失敗は致命的ではない (新規作成として扱う) が、原因を追えるよう記録する (L8)
-        logger.warning(f"旧 UI 設定の移行に失敗しました: {legacy_path} -> {settings_path} ({e})")
+        logger.warning(
+            f"旧 UI 設定の移行に失敗しました: {legacy_path} -> {settings_path} ({e})"
+        )
 
 
 DEFAULT_UI_THEME = "light"
@@ -175,7 +183,9 @@ def load_ui_settings() -> UiSettings:
         font_size = int(font_size)
     if isinstance(font_size, int | str):
         try:
-            font_size_pt = min(max(int(font_size), UI_FONT_SIZE_MIN_PT), UI_FONT_SIZE_MAX_PT)
+            font_size_pt = min(
+                max(int(font_size), UI_FONT_SIZE_MIN_PT), UI_FONT_SIZE_MAX_PT
+            )
             settings["font_size_pt"] = font_size_pt
         except ValueError:
             pass
@@ -192,7 +202,9 @@ def load_ui_settings() -> UiSettings:
 
     favorites = payload.get("favorite_programs")
     if isinstance(favorites, list):
-        settings["favorite_programs"] = [str(x).strip() for x in favorites if isinstance(x, str) and str(x).strip()]
+        settings["favorite_programs"] = [
+            str(x).strip() for x in favorites if isinstance(x, str) and str(x).strip()
+        ]
 
     return settings
 
@@ -219,7 +231,9 @@ def _update_ui_settings(updates: dict[str, object]) -> None:
     _io.atomic_write_json(path, {**_read_existing_ui_settings(path), **updates})
 
 
-def save_ui_settings(theme: str, font_size: int, program_search_history: list[str] | None = None) -> None:
+def save_ui_settings(
+    theme: str, font_size: int, program_search_history: list[str] | None = None
+) -> None:
     """テーマ、文字サイズ、番組の検索履歴を保存する。
 
     Args:

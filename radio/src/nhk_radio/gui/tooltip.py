@@ -51,7 +51,10 @@ class Tooltip:
 
     def show_below(self, widget: Any, text: str) -> None:
         """フォーカスを受けたウィジェットの左下にツールチップを出す。"""
-        position = SimpleNamespace(x_root=widget.winfo_rootx(), y_root=widget.winfo_rooty() + widget.winfo_height())
+        position = SimpleNamespace(
+            x_root=widget.winfo_rootx(),
+            y_root=widget.winfo_rooty() + widget.winfo_height(),
+        )
         self.show(position, text)
 
     def show(self, event: Any, text: str) -> None:
@@ -62,7 +65,11 @@ class Tooltip:
             text: 出す文言。
         """
         # マウスが動くたびに作り直さないよう、同じ文言なら位置だけ動かす (G12)
-        if self.is_visible() and self.label is not None and self.label.cget("text") == text:
+        if (
+            self.is_visible()
+            and self.label is not None
+            and self.label.cget("text") == text
+        ):
             self.move(event)
             return
         self.hide()

@@ -136,7 +136,11 @@ class KeyRouter:
         Returns:
             処理したら処理の戻り値 ("break")。対象外のキーなら None。
         """
-        if self.actions.current_screen() != "browser" or self.actions.is_loading() or self.is_text_input_focus():
+        if (
+            self.actions.current_screen() != "browser"
+            or self.actions.is_loading()
+            or self.is_text_input_focus()
+        ):
             return None
         # ヘルプダイアログなどの別ウィンドウが開いている時はショートカットを無効化 (G10)
         if self._help_dialog.is_open():
@@ -148,7 +152,9 @@ class KeyRouter:
                     return None
             except Exception as e:
                 # 破棄済みのウィジェットなどで判定できなくても、ショートカットの処理は続ける
-                logger.debug(f"ショートカットの対象ウィンドウを判定できませんでした: {e}")
+                logger.debug(
+                    f"ショートカットの対象ウィンドウを判定できませんでした: {e}"
+                )
         # 修飾キー (Control, Alt/Option, Command など) が押されている場合は無視 (G10)
         if getattr(event, "state", 0) & SHORTCUT_BLOCKING_MODIFIERS:
             return None
@@ -165,6 +171,10 @@ class KeyRouter:
             return self.actions.select_unsaved()
         if (in_program_tree or in_episode_tree) and key == "s":
             return self.actions.sort_by_selected_cell(widget)
-        if (in_program_tree or in_episode_tree) and key in {"question", "slash"} and bool(event.state & SHIFT_MASK):
+        if (
+            (in_program_tree or in_episode_tree)
+            and key in {"question", "slash"}
+            and bool(event.state & SHIFT_MASK)
+        ):
             return self._help_dialog.show()
         return None

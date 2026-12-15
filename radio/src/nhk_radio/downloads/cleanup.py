@@ -55,10 +55,14 @@ def _restore_or_discard_backup(path: Path, orig_name: str) -> bool:
     return True
 
 
-def cleanup_partial_episode_files(output_dir: Path, program: Program, episode: Episode) -> None:
+def cleanup_partial_episode_files(
+    output_dir: Path, program: Program, episode: Episode
+) -> None:
     """ダウンロード中の一時ファイル (.part, .ytdl) を削除する。"""
     for program_dir in filesystem.program_search_dirs(output_dir, program):
-        if not program_dir.exists() or not filesystem.is_dir_within_output_dir(program_dir, output_dir):
+        if not program_dir.exists() or not filesystem.is_dir_within_output_dir(
+            program_dir, output_dir
+        ):
             continue
         filesystem._clear_file_scan_cache(program_dir)
         try:
@@ -76,7 +80,9 @@ def cleanup_partial_episode_files(output_dir: Path, program: Program, episode: E
                 continue
 
             is_temp = (".part" in path.name) or path.name.endswith(".ytdl")
-            if is_temp and any(fnmatch.fnmatch(path.name, pattern) for pattern in patterns):
+            if is_temp and any(
+                fnmatch.fnmatch(path.name, pattern) for pattern in patterns
+            ):
                 try:
                     path.unlink()
                 except OSError as e:
@@ -112,7 +118,9 @@ def cleanup_residual_backup_files(
 
     try:
         candidate_dirs = [output_dir] + [
-            p for p in output_dir.iterdir() if os.path.isdir(p) and not os.path.islink(p)
+            p
+            for p in output_dir.iterdir()
+            if os.path.isdir(p) and not os.path.islink(p)
         ]
     except OSError as e:
         logger.debug(f"ディレクトリ走査に失敗: {output_dir} ({e})")
@@ -124,7 +132,8 @@ def cleanup_residual_backup_files(
             continue
         try:
             files = [p for p in prog_dir.iterdir() if os.path.isfile(p)]
-        except OSError:
+        except OSError as e:
+            logger.debug(f"バックアップディレクトリの走査失敗: {prog_dir} ({e})")
             continue
 
         for path in files:
@@ -137,7 +146,10 @@ def cleanup_residual_backup_files(
                     mtime = path.stat().st_mtime
                     if now - mtime < min_age_seconds:
                         continue
-                except OSError:
+                except OSError as e:
+                    logger.debug(
+                        f"バックアップファイルのステータス取得失敗: {path} ({e})"
+                    )
                     continue
 
             if _restore_or_discard_backup(path, orig_name):
@@ -160,7 +172,9 @@ def open_downloaded_folder(folder_path: Path) -> bool:
         or folder_path.suffix.lower() == ".app"
         or os.path.realpath(folder_path).lower().endswith(".app")
     ):
-        logger.warning(f"フォルダが存在しないかディレクトリではありません: {folder_path}")
+        logger.warning(
+            f"フォルダが存在しないかディレクトリではありません: {folder_path}"
+        )
         return False
 
     target = os.path.abspath(folder_path)

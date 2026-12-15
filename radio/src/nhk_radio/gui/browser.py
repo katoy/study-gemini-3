@@ -47,17 +47,30 @@ _ROOT_WINDOW_DEMO_POSITION = "+0+0"
 _ROOT_WINDOW_MIN_SIZE = (1040, 680)
 
 
-class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDownloadsMixin):
+class EpisodeGuiBrowser(
+    GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDownloadsMixin
+):
     key_router: KeyRouter
 
-    def __init__(self, programs: list[Program] | None, output_dir: Path, *, audio_only: bool = True, genre: str | None = None, root: tk.Tk | None = None):
+    def __init__(
+        self,
+        programs: list[Program] | None,
+        output_dir: Path,
+        *,
+        audio_only: bool = True,
+        genre: str | None = None,
+        root: tk.Tk | None = None,
+    ):
         if tk is None or ttk is None:
             raise RuntimeError("tkinter が利用できません")
 
         # 放送日時が読める番組だけを保持する
         from .list_queries import filter_programs
+
         raw_programs = programs or []
-        self.programs = filter_programs(raw_programs, search_text="", genre_label="", favorite_keys=())
+        self.programs = filter_programs(
+            raw_programs, search_text="", genre_label="", favorite_keys=()
+        )
         self.output_dir = output_dir
         self.audio_only = audio_only
         self.genre = genre
@@ -71,15 +84,23 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         self._initialize_theme()
         # ヘルプの Esc もメインウィンドウと同じ順で処理する。KeyRouter はウィジェットを作った後にできる
         self.help_dialog = HelpDialog(
-            self.root, self.theme_manager, lambda: self.programs, lambda event: self.key_router.handle_escape(event)
+            self.root,
+            self.theme_manager,
+            lambda: self.programs,
+            lambda event: self.key_router.handle_escape(event),
         )
         self.tooltip = Tooltip(self.root, self.theme_manager)
         self.saved_episodes = SavedKeysTracker(
-            self._find_saved_keys, self.root.after, lambda: self.displayed_program, self._on_saved_keys_ready
+            self._find_saved_keys,
+            self.root.after,
+            lambda: self.displayed_program,
+            self._on_saved_keys_ready,
         )
 
         self._initialize_ui_state(self.programs)
-        self.cell_selection = CellSelection(self.root, self.status_var, self._tree_label)
+        self.cell_selection = CellSelection(
+            self.root, self.status_var, self._tree_label
+        )
 
         self._build_widgets()
         self._populate_programs()
@@ -91,7 +112,9 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
 
         if programs is None:
             # 起動後に非同期取得を開始
-            self.root.after(_INITIAL_FETCH_DELAY_MS, lambda: self._start_fetch_programs(genre))
+            self.root.after(
+                _INITIAL_FETCH_DELAY_MS, lambda: self._start_fetch_programs(genre)
+            )
 
     def _build_widgets(self) -> None:
         self.shell = AppShell(
@@ -205,8 +228,13 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
         self.episode_sort_state = ("date", True)
         self.saved_button_refresh_pending = False
         self.episode_context_menu: tk.Menu | None = None
-        self.program_overview_state: tuple[Program, list[Episode] | None, str] | None = None
-        self.program_order_map = {self._program_key(program): index for index, program in enumerate(programs, 1)}
+        self.program_overview_state: (
+            tuple[Program, list[Episode] | None, str] | None
+        ) = None
+        self.program_order_map = {
+            self._program_key(program): index
+            for index, program in enumerate(programs, 1)
+        }
 
     def _on_download_manager_result(self, res_type, key, program, episode, data):
         """Bridge result from DownloadManager to UI queue."""
@@ -221,7 +249,11 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
 
     def _show_screen(self, screen_name: str, announce: bool = True):
         """指定したスクリーンを表示する。"""
-        if screen_name != "settings" and self.current_screen == "settings" and not self._confirm_leave_settings():
+        if (
+            screen_name != "settings"
+            and self.current_screen == "settings"
+            and not self._confirm_leave_settings()
+        ):
             return
         if screen_name == "settings":
             self.shell.show_screen("settings")
@@ -245,7 +277,11 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
 
     def _reset_ui_settings(self):
         """UI設定をデフォルトに戻す。"""
-        if messagebox.askyesno("設定リセット", "表示設定を初期値に戻しますか？", parent=self._settings_dialog_parent()):
+        if messagebox.askyesno(
+            "設定リセット",
+            "表示設定を初期値に戻しますか？",
+            parent=self._settings_dialog_parent(),
+        ):
             self._apply_theme(DEFAULT_UI_THEME)
             self._apply_font_size_preset(DEFAULT_UI_FONT_SIZE_PT)
             self.status_var.set("設定をリセットしました")
@@ -276,7 +312,9 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
     def _initialize_ui_state(self, programs: list[Program]) -> None:
         # ThemeManager が読み込んだ実際の値と同期 (StylingMixin で既に行われているが念のため一貫性を維持)
         tm = self.theme_manager
-        self.program_search_history = list(tm.settings.get("program_search_history", []))
+        self.program_search_history = list(
+            tm.settings.get("program_search_history", [])
+        )
         self.favorite_programs = list(tm.settings.get("favorite_programs", []))
 
         self.status_var = tk.StringVar(value="番組を選択してください。")
@@ -334,7 +372,10 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
 
         def _worker() -> None:
             try:
-                from ..downloads.cleanup import BACKUP_MIN_AGE_SECONDS, cleanup_residual_backup_files
+                from ..downloads.cleanup import (
+                    BACKUP_MIN_AGE_SECONDS,
+                    cleanup_residual_backup_files,
+                )
 
                 active_dirs = self.download_manager.get_active_program_dirs()
                 cleanup_residual_backup_files(
@@ -345,58 +386,59 @@ class EpisodeGuiBrowser(GuiStylingMixin, GuiListingMixin, GuiFetchMixin, GuiDown
             except Exception as e:
                 logger.debug(f"残存バックアップの非同期整理で例外: {e}")
 
-        threading.Thread(target=_worker, daemon=True, name="ResidualBackupCleanup").start()
+        threading.Thread(
+            target=_worker, daemon=True, name="ResidualBackupCleanup"
+        ).start()
 
     def run(self) -> tuple[Program, list[Episode]] | tuple[None, None]:
         # ウィンドウを前面に表示する (Windows/macOS対応)
-        import sys
-        import platform
         import os
-        
+        import platform
+
         # ウィンドウを描画
         self.root.update()
-        
+
         if platform.system() == "Darwin":
             # macOS: Pythonプロセス自体をフォアグラウンドに持ってくる
             try:
                 import subprocess
+
                 pid = os.getpid()
                 script = f"""
 tell application "System Events"
     set frontmost of (every process whose unix id is {pid}) to true
 end tell
 """
-                subprocess.run(['osascript', '-e', script], check=False)
-            except Exception:
-                pass  # pragma: no cover
+                subprocess.run(["osascript", "-e", script], check=False)
+            except Exception as e:
+                logger.debug(f"macOS のウィンドウ前面化に失敗: {e}")
         elif platform.system() == "Windows":
             # Windows: ウィンドウタイトルからハンドルを取得して前面に表示
             try:
                 import ctypes
-                from ctypes import wintypes
-                
+
                 window_title = self.root.title()
-                
+
                 # ウィンドウタイトルからハンドルを検索（複数回試行）
                 for _ in range(5):
-                    hwnd = ctypes.windll.user32.FindWindowW(None, window_title)
+                    hwnd = ctypes.windll.user32.FindWindowW(None, window_title)  # type: ignore[attr-defined]
                     if hwnd:
                         # ウィンドウを前面に表示
-                        ctypes.windll.user32.SetForegroundWindow(hwnd)
-                        ctypes.windll.user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                        ctypes.windll.user32.SetForegroundWindow(hwnd)  # type: ignore[attr-defined]
+                        ctypes.windll.user32.ShowWindow(hwnd, 5)  # type: ignore[attr-defined]  # SW_SHOW
                         break
                     self.root.update()
-                    import time
-                    time.sleep(0.1)
-            except Exception:
-                pass  # pragma: no cover
-        
+                    sleep_time = 0.1
+                    __import__("time").sleep(sleep_time)
+            except Exception as e:
+                logger.debug(f"Windows のウィンドウ前面化に失敗: {e}")
+
         # クロスプラットフォーム: Tkinterの標準メソッド
         self.root.lift()
         self.root.focus_set()
-        self.root.attributes('-topmost', True)
-        self.root.after(1000, lambda: self.root.attributes('-topmost', False))
-        
+        self.root.attributes("-topmost", True)
+        self.root.after(1000, lambda: self.root.attributes("-topmost", False))
+
         self.root.mainloop()
         return self.result
 
@@ -406,7 +448,9 @@ end tell
         # 未保存の表示設定は表示中の画面に関係なく確認する (M1)
         if self.ui_settings.dirty:
             if messagebox is None or not messagebox.askyesno(
-                "未保存の表示設定", "未保存の表示設定を破棄して終了しますか？", parent=self.root
+                "未保存の表示設定",
+                "未保存の表示設定を破棄して終了しますか？",
+                parent=self.root,
             ):
                 return
             self._discard_unsaved_settings()
@@ -422,10 +466,14 @@ end tell
             self.status_var.set("ダウンロードを中止して終了します...")
             self._destroy_after_downloads_stop(time.monotonic() + _QUIT_WAIT_SECONDS)
             return
-        if self.loading and messagebox is not None and not messagebox.askyesno(
-            "一覧取得中",
-            "一覧を取得中ですが、終了しますか？",
-            parent=self.root,
+        if (
+            self.loading
+            and messagebox is not None
+            and not messagebox.askyesno(
+                "一覧取得中",
+                "一覧を取得中ですが、終了しますか？",
+                parent=self.root,
+            )
         ):
             return
         self._destroy_root()
@@ -433,7 +481,10 @@ end tell
     def _destroy_after_downloads_stop(self, deadline: float) -> None:
         """中止した DL ワーカーが退避ファイルの復元を終えるまで待ってから終了する (M4)。"""
         if self.download_manager.is_active() and time.monotonic() < deadline:
-            self.root.after(_QUIT_POLL_INTERVAL_MS, lambda: self._destroy_after_downloads_stop(deadline))
+            self.root.after(
+                _QUIT_POLL_INTERVAL_MS,
+                lambda: self._destroy_after_downloads_stop(deadline),
+            )
             return
         self._destroy_root()
 
@@ -446,7 +497,9 @@ end tell
         if not self.ui_settings.dirty or messagebox is None:
             return True
         answer = messagebox.askyesnocancel(
-            "未保存の表示設定", "表示設定が保存されていません。保存しますか？", parent=self._settings_dialog_parent()
+            "未保存の表示設定",
+            "表示設定が保存されていません。保存しますか？",
+            parent=self._settings_dialog_parent(),
         )
         if answer is None:
             return False
@@ -458,10 +511,16 @@ end tell
 
 
 def browse_programs(
-    programs: list[Program] | None, output_dir: Path, *, audio_only: bool = True, genre: str | None = None
+    programs: list[Program] | None,
+    output_dir: Path,
+    *,
+    audio_only: bool = True,
+    genre: str | None = None,
 ) -> tuple[Program, list[Episode]] | tuple[None, None]:
 
     try:
-        return EpisodeGuiBrowser(programs, output_dir, audio_only=audio_only, genre=genre).run()
+        return EpisodeGuiBrowser(
+            programs, output_dir, audio_only=audio_only, genre=genre
+        ).run()
     except tk.TclError as e:
         raise RuntimeError(str(e)) from e

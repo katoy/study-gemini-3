@@ -24,7 +24,9 @@ logger = logging.getLogger(__name__)
 BASE_FONT_SIZE_PT = DEFAULT_UI_FONT_SIZE_PT
 
 # ウィジェットごとに、付け直す `tk accessible` のサブコマンドと値を覚えておく
-_PROPERTIES: weakref.WeakKeyDictionary[Any, dict[str, str]] = weakref.WeakKeyDictionary()
+_PROPERTIES: weakref.WeakKeyDictionary[Any, dict[str, str]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 def set_accessible_name(widget: Any, name: str) -> None:

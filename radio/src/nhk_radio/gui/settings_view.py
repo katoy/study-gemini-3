@@ -10,7 +10,11 @@ from ..config import UI_FONT_SIZE_MAX_PT, UI_FONT_SIZE_MIN_PT, UI_THEMES
 from .toolkit import tk, ttk
 
 # テーマの表示名。表示設定のラジオボタンとステータスの文言で使う
-THEME_LABELS = {"light": "ライト", "dark": "ダーク", "high_contrast": "ハイコントラスト"}
+THEME_LABELS = {
+    "light": "ライト",
+    "dark": "ダーク",
+    "high_contrast": "ハイコントラスト",
+}
 
 
 @dataclass(frozen=True)
@@ -80,7 +84,12 @@ class SettingsView:
         self.settings_screen.grid(row=0, column=0, sticky="nsew")
         self.settings_screen.columnconfigure(0, weight=1)
         self.settings_screen.rowconfigure(0, weight=1)
-        self.settings_canvas, self.settings_scrollbar, self.settings_inner, self.settings_window = self._build_scrollable_frame(
+        (
+            self.settings_canvas,
+            self.settings_scrollbar,
+            self.settings_inner,
+            self.settings_window,
+        ) = self._build_scrollable_frame(
             self.settings_screen, "Card.TFrame", padding=24
         )
 
@@ -88,15 +97,23 @@ class SettingsView:
         settings_header = ttk.Frame(self.settings_inner, style="CardInner.TFrame")
         settings_header.grid(row=0, column=0, sticky="ew")
         settings_header.columnconfigure(0, weight=1)
-        ttk.Label(settings_header, text="表示設定", style="AppTitle.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(settings_header, text="表示設定", style="AppTitle.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
         settings_actions = ttk.Frame(settings_header, style="CardInner.TFrame")
         settings_actions.grid(row=0, column=1, sticky="e")
         self.clear_cache_button = ttk.Button(
-            settings_actions, text="キャッシュを全削除", command=self.callbacks.clear_cache, style="Quiet.TButton"
+            settings_actions,
+            text="キャッシュを全削除",
+            command=self.callbacks.clear_cache,
+            style="Quiet.TButton",
         )
         self.clear_cache_button.grid(row=0, column=0, padx=(0, 8))
         ttk.Button(
-            settings_actions, text="規定値にリセット", command=self.callbacks.reset, style="Quiet.TButton"
+            settings_actions,
+            text="規定値にリセット",
+            command=self.callbacks.reset,
+            style="Quiet.TButton",
         ).grid(row=0, column=1, padx=(0, 8))
         self.settings_save_button = ttk.Button(
             settings_actions,
@@ -106,7 +123,10 @@ class SettingsView:
         )
         self.settings_save_button.grid(row=0, column=2)
         ttk.Button(
-            settings_actions, text="閉じる", command=self.callbacks.close, style="Quiet.TButton"
+            settings_actions,
+            text="閉じる",
+            command=self.callbacks.close,
+            style="Quiet.TButton",
         ).grid(row=0, column=3, padx=(8, 0))
         ttk.Label(
             self.settings_inner,
@@ -120,9 +140,9 @@ class SettingsView:
         theme_group = ttk.LabelFrame(settings_body, text="テーマ", padding=16)
         theme_group.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         theme_group.columnconfigure(0, weight=1)
-        ttk.Label(theme_group, text="画面全体の配色を切り替えます。", style="CardMeta.TLabel").grid(
-            row=0, column=0, sticky="w", pady=(0, 12)
-        )
+        ttk.Label(
+            theme_group, text="画面全体の配色を切り替えます。", style="CardMeta.TLabel"
+        ).grid(row=0, column=0, sticky="w", pady=(0, 12))
         for row, theme in enumerate(UI_THEMES, start=1):
             ttk.Radiobutton(
                 theme_group,
@@ -137,9 +157,11 @@ class SettingsView:
         font_group = ttk.LabelFrame(settings_body, text="文字サイズ", padding=16)
         font_group.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
         font_group.columnconfigure(0, weight=1)
-        ttk.Label(font_group, text="一覧、カード、設定ラベルの文字サイズを変更します。", style="CardMeta.TLabel").grid(
-            row=0, column=0, sticky="w", pady=(0, 12)
-        )
+        ttk.Label(
+            font_group,
+            text="一覧、カード、設定ラベルの文字サイズを変更します。",
+            style="CardMeta.TLabel",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 12))
         self._build_font_quick_actions(font_group)
         self._build_font_preset_row(font_group)
         self._build_font_size_scale(font_group)
@@ -156,15 +178,23 @@ class SettingsView:
         font_quick_actions = ttk.Frame(font_group, style="CardInner.TFrame")
         font_quick_actions.grid(row=1, column=0, sticky="ew")
         font_quick_actions.columnconfigure(1, weight=1)
-        ttk.Button(font_quick_actions, text="小さく", command=self.callbacks.decrease_font_size, style="FontStep.TButton").grid(
-            row=0, column=0, sticky="w"
-        )
-        ttk.Label(font_quick_actions, textvariable=self.font_size_display_var, style="SettingsValue.TLabel").grid(
-            row=0, column=1
-        )
-        ttk.Button(font_quick_actions, text="大きく", command=self.callbacks.increase_font_size, style="FontStep.TButton").grid(
-            row=0, column=2, sticky="e"
-        )
+        ttk.Button(
+            font_quick_actions,
+            text="小さく",
+            command=self.callbacks.decrease_font_size,
+            style="FontStep.TButton",
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            font_quick_actions,
+            textvariable=self.font_size_display_var,
+            style="SettingsValue.TLabel",
+        ).grid(row=0, column=1)
+        ttk.Button(
+            font_quick_actions,
+            text="大きく",
+            command=self.callbacks.increase_font_size,
+            style="FontStep.TButton",
+        ).grid(row=0, column=2, sticky="e")
 
     def _build_font_preset_row(self, font_group: ttk.LabelFrame) -> None:
         preset_row = ttk.Frame(font_group, style="CardInner.TFrame")
@@ -176,7 +206,9 @@ class SettingsView:
             ttk.Button(
                 preset_row,
                 text=f"{preset} pt",
-                command=lambda value=preset: self.callbacks.apply_font_size_preset(value),
+                command=lambda value=preset: self.callbacks.apply_font_size_preset(
+                    value
+                ),
                 style=f"FontPreset{preset}.TButton",
                 width=5,
             ).grid(row=0, column=index, padx=(0, 8))
@@ -185,7 +217,9 @@ class SettingsView:
         font_control = ttk.Frame(font_group, style="CardInner.TFrame")
         font_control.grid(row=3, column=0, sticky="ew", pady=(12, 0))
         font_control.columnconfigure(1, weight=1)
-        ttk.Label(font_control, text="小", style="CardMeta.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 12))
+        ttk.Label(font_control, text="小", style="CardMeta.TLabel").grid(
+            row=0, column=0, sticky="w", padx=(0, 12)
+        )
         self.font_size_scale = ttk.Scale(
             font_control,
             from_=UI_FONT_SIZE_MIN_PT,
@@ -200,15 +234,21 @@ class SettingsView:
         self.font_size_scale.bind("<Right>", self.callbacks.on_scale_right)
         self.font_size_scale.bind("<Home>", self.callbacks.on_scale_home)
         self.font_size_scale.bind("<End>", self.callbacks.on_scale_end)
-        ttk.Label(font_control, text="大", style="CardMeta.TLabel").grid(row=0, column=2, sticky="e", padx=(12, 0))
+        ttk.Label(font_control, text="大", style="CardMeta.TLabel").grid(
+            row=0, column=2, sticky="e", padx=(12, 0)
+        )
 
     def _build_settings_preview_section(self) -> None:
-        preview_group = ttk.LabelFrame(self.settings_inner, text="プレビュー", padding=16)
+        preview_group = ttk.LabelFrame(
+            self.settings_inner, text="プレビュー", padding=16
+        )
         preview_group.grid(row=3, column=0, sticky="ew", pady=(18, 0))
         preview_group.columnconfigure(0, weight=1)
-        ttk.Label(preview_group, textvariable=self.settings_summary_var, style="SettingsValue.TLabel").grid(
-            row=0, column=0, sticky="w"
-        )
+        ttk.Label(
+            preview_group,
+            textvariable=self.settings_summary_var,
+            style="SettingsValue.TLabel",
+        ).grid(row=0, column=0, sticky="w")
         ttk.Label(
             preview_group,
             text="ラジオ英会話 / 4月13日(月) 06:45 / エピソード 12 件 / 保存済み 3 件",

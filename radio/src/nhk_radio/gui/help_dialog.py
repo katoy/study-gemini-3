@@ -152,7 +152,9 @@ class HelpDialog:
         search_bar.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         search_bar.columnconfigure(1, weight=1)
 
-        ttk.Label(search_bar, text="説明書を検索:", style="CardTitle.TLabel").grid(row=0, column=0, padx=(0, 10))
+        ttk.Label(search_bar, text="説明書を検索:", style="CardTitle.TLabel").grid(
+            row=0, column=0, padx=(0, 10)
+        )
         search_var = tk.StringVar(popup, value="")
         self.search_var = search_var
         self.search_count_var = tk.StringVar(popup, value="")
@@ -160,18 +162,22 @@ class HelpDialog:
         self.search_entry = search_entry
         search_entry.grid(row=0, column=1, sticky="ew", padx=(0, 8))
         set_accessible_name(search_entry, "説明書を検索")
-        ttk.Label(search_bar, textvariable=self.search_count_var, style="Status.TLabel", width=12, anchor="e").grid(
-            row=0, column=2, padx=(0, 8)
-        )
-        ttk.Button(search_bar, text="▲ 前へ", command=self.search_prev, style="Quiet.TButton").grid(
-            row=0, column=3, padx=(0, 4)
-        )
-        ttk.Button(search_bar, text="▼ 次へ", command=self.search_next, style="Quiet.TButton").grid(
-            row=0, column=4, padx=(0, 4)
-        )
-        ttk.Button(search_bar, text="クリア", command=self.clear_search, style="Quiet.TButton").grid(
-            row=0, column=5
-        )
+        ttk.Label(
+            search_bar,
+            textvariable=self.search_count_var,
+            style="Status.TLabel",
+            width=12,
+            anchor="e",
+        ).grid(row=0, column=2, padx=(0, 8))
+        ttk.Button(
+            search_bar, text="▲ 前へ", command=self.search_prev, style="Quiet.TButton"
+        ).grid(row=0, column=3, padx=(0, 4))
+        ttk.Button(
+            search_bar, text="▼ 次へ", command=self.search_next, style="Quiet.TButton"
+        ).grid(row=0, column=4, padx=(0, 4))
+        ttk.Button(
+            search_bar, text="クリア", command=self.clear_search, style="Quiet.TButton"
+        ).grid(row=0, column=5)
 
         body = ttk.Frame(main)
         body.grid(row=1, column=0, sticky="nsew")
@@ -190,7 +196,9 @@ class HelpDialog:
         self.toc_tree = toc_tree
         toc_tree.column("#0", width=230, minwidth=180, stretch=True)
         toc_tree.grid(row=1, column=0, sticky="ns")
-        toc_scrollbar = ttk.Scrollbar(toc_card, orient="vertical", command=toc_tree.yview)
+        toc_scrollbar = ttk.Scrollbar(
+            toc_card, orient="vertical", command=toc_tree.yview
+        )
         toc_scrollbar.grid(row=1, column=1, sticky="ns")
         toc_tree.configure(yscrollcommand=toc_scrollbar.set)
         toc_tree.bind("<<TreeviewSelect>>", self.on_toc_select)
@@ -214,11 +222,15 @@ class HelpDialog:
         self.text = text
         set_accessible_name(text, "説明書の本文")
         text.grid(row=0, column=0, sticky="nsew")
-        help_scrollbar = ttk.Scrollbar(text_frame, orient="vertical", command=text.yview)
+        help_scrollbar = ttk.Scrollbar(
+            text_frame, orient="vertical", command=text.yview
+        )
         help_scrollbar.grid(row=0, column=1, sticky="ns")
         text.configure(yscrollcommand=help_scrollbar.set)
         self.markdown_content = build_help_markdown(self._programs())
-        self.sections = render_help_markdown(text, self.markdown_content, palette, self._markdown_fonts())
+        self.sections = render_help_markdown(
+            text, self.markdown_content, palette, self._markdown_fonts()
+        )
         self._populate_toc()
         self.search_matches = []
         self.search_index = -1
@@ -229,7 +241,9 @@ class HelpDialog:
 
         actions = ttk.Frame(main)
         actions.grid(row=2, column=0, sticky="e", pady=(12, 0))
-        ttk.Button(actions, text="閉じる", command=popup.destroy, style="Accent.TButton").grid(row=0, column=0)
+        ttk.Button(
+            actions, text="閉じる", command=popup.destroy, style="Accent.TButton"
+        ).grid(row=0, column=0)
 
         popup.update_idletasks()
         root_x = self.root.winfo_rootx()
@@ -238,11 +252,17 @@ class HelpDialog:
         root_h = self.root.winfo_height()
         popup_w = popup.winfo_width()
         popup_h = popup.winfo_height()
-        popup.geometry(f"+{root_x + max((root_w - popup_w) // 2, 0)}+{root_y + max((root_h - popup_h) // 2, 0)}")
+        popup.geometry(
+            f"+{root_x + max((root_w - popup_w) // 2, 0)}+{root_y + max((root_h - popup_h) // 2, 0)}"
+        )
         popup.lift()
         popup.focus_force()
         self.popup = popup
-        popup.bind("<Destroy>", lambda event: self._reset_state() if event.widget is popup else None, add="+")
+        popup.bind(
+            "<Destroy>",
+            lambda event: self._reset_state() if event.widget is popup else None,
+            add="+",
+        )
         return "break"
 
     def _markdown_fonts(self) -> dict[str, Any]:

@@ -104,7 +104,11 @@ class SavedKeysTracker:
                 continue
             latest_received = True
             current = self._current_program()
-            if keys is not None and current is not None and program_key(program) == program_key(current):
+            if (
+                keys is not None
+                and current is not None
+                and program_key(program) == program_key(current)
+            ):
                 self.apply(program, keys)
         if not latest_received:
             self.poll_id = self._schedule(SAVED_KEYS_POLL_INTERVAL_MS, self.poll)

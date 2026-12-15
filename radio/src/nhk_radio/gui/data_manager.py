@@ -29,7 +29,9 @@ class DataManager:
         self.on_episode_result = on_episode_result
 
         # キーは番組キー (list_queries.program_key)
-        self.episodes_cache: OrderedDict[str, tuple[float, list[Episode]]] = OrderedDict()
+        self.episodes_cache: OrderedDict[str, tuple[float, list[Episode]]] = (
+            OrderedDict()
+        )
 
         self._fetching_programs = False
         self._fetching_episodes: set[str] = set()
@@ -76,7 +78,9 @@ class DataManager:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def get_cached_episodes(self, program: Program, ttl_seconds: int) -> list[Episode] | None:
+    def get_cached_episodes(
+        self, program: Program, ttl_seconds: int
+    ) -> list[Episode] | None:
         """Returns cached episodes if available and not expired."""
         key = program_key(program)
         cached = self.episodes_cache.get(key)

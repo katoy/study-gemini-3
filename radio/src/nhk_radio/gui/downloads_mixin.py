@@ -27,13 +27,17 @@ class GuiDownloadsMixin(MixinBase):
         eta: str | None = None,
         status_text: str | None = None,
     ):
-        self.activity_view.update_progress(episode_key, percent=percent, eta=eta, status_text=status_text)
+        self.activity_view.update_progress(
+            episode_key, percent=percent, eta=eta, status_text=status_text
+        )
 
     def _start_download_selected(self, _event=None):
         """UI event handler for Download button."""
         # マウスのダブルクリックが「保存」列 (saved: #1) で発生した場合はダウンロード処理を行わず終了 (G9)
         # キー操作 (<Return> 等) の場合はマウス座標に影響されないようスキップする
-        is_mouse_click = _event is not None and (getattr(_event, "num", None) == 1 or not getattr(_event, "keysym", None))
+        is_mouse_click = _event is not None and (
+            getattr(_event, "num", None) == 1 or not getattr(_event, "keysym", None)
+        )
         if is_mouse_click:
             cell = self._tree_cell_from_event(self.episode_tree, _event)
             if cell and cell[1] == "#1":
@@ -49,7 +53,11 @@ class GuiDownloadsMixin(MixinBase):
             self.status_var.set("ダウンロードするエピソードを選択してください。")
             return "break"
 
-        selected = [self.episode_view.episodes_by_item[iid] for iid in selected_items if iid in self.episode_view.episodes_by_item]
+        selected = [
+            self.episode_view.episodes_by_item[iid]
+            for iid in selected_items
+            if iid in self.episode_view.episodes_by_item
+        ]
         if not selected:
             return "break"
 
@@ -66,7 +74,9 @@ class GuiDownloadsMixin(MixinBase):
 
         # 上書き確認
         if existing_episodes:
-            episode_names = "\n".join(f"  • {ep.display_title or ep.title}" for ep, _ in existing_episodes)
+            episode_names = "\n".join(
+                f"  • {ep.display_title or ep.title}" for ep, _ in existing_episodes
+            )
             if not messagebox.askyesno(
                 "ファイルが既に存在します",
                 f"以下のエピソードは既に保存済みです。\n上書きしてダウンロードしますか？\n\n{episode_names}",
@@ -84,10 +94,14 @@ class GuiDownloadsMixin(MixinBase):
             return "break"
 
         # すでに実行中の回は飛ばす
-        new_jobs_count = sum(self._enqueue_download(program, episode) for episode in selected)
+        new_jobs_count = sum(
+            self._enqueue_download(program, episode) for episode in selected
+        )
 
         if new_jobs_count > 0:
-            self.status_var.set(f"「{program.display_title or program.title}」のダウンロードを開始しました ({new_jobs_count} 件)。")
+            self.status_var.set(
+                f"「{program.display_title or program.title}」のダウンロードを開始しました ({new_jobs_count} 件)。"
+            )
         else:
             self.status_var.set("選択したエピソードはすでにダウンロード中です。")
 
@@ -115,25 +129,37 @@ class GuiDownloadsMixin(MixinBase):
 
             if kind == "progress":
                 percent, eta, status_text = data
-                self._update_download_row_progress(episode_key, percent=percent, eta=eta, status_text=status_text)
+                self._update_download_row_progress(
+                    episode_key, percent=percent, eta=eta, status_text=status_text
+                )
                 continue
 
             if kind == "done_one":
                 self._finish_download_row(episode_key, "完了")
-                self.status_var.set(f"ダウンロード完了: {episode.display_title or episode.title}")
-                self.episode_message_var.set(f"保存先: {program_output_dir(self.output_dir, program)}")
+                self.status_var.set(
+                    f"ダウンロード完了: {episode.display_title or episode.title}"
+                )
+                self.episode_message_var.set(
+                    f"保存先: {program_output_dir(self.output_dir, program)}"
+                )
                 displayed = self.displayed_program
-                if displayed is not None and program_key(displayed) == program_key(program):
+                if displayed is not None and program_key(displayed) == program_key(
+                    program
+                ):
                     self._refresh_downloaded_column()
             elif kind == "failed_one":
                 # data には失敗理由 (str) が入る。理由が取れない場合は None (F4)
                 reason = data if isinstance(data, str) and data else None
                 self._finish_download_row(episode_key, "失敗", program, episode, reason)
                 title = episode.display_title or episode.title
-                self.status_var.set(f"ダウンロード失敗: {title}" + (f" ({reason})" if reason else ""))
+                self.status_var.set(
+                    f"ダウンロード失敗: {title}" + (f" ({reason})" if reason else "")
+                )
             elif kind == "cancelled_one":
                 self._finish_download_row(episode_key, "中断", program, episode)
-                self.status_var.set(f"ダウンロードを中断しました: {episode.display_title or episode.title}")
+                self.status_var.set(
+                    f"ダウンロードを中断しました: {episode.display_title or episode.title}"
+                )
 
         if self.download_manager.is_active() or not self.download_result_queue.empty():
             # アクティブなダウンロード数に基づいて動的にポーリング間隔を調整（複数ジョブでの応答性 vs CPU 使用率）
@@ -164,7 +190,9 @@ class GuiDownloadsMixin(MixinBase):
     def _retry_download(self, program: Program, episode: Episode):
         """失敗・中断したダウンロードを同じ番組・エピソードでやり直す (F4)。"""
         if self._enqueue_download(program, episode):
-            self.status_var.set(f"再試行しています: {episode.display_title or episode.title}")
+            self.status_var.set(
+                f"再試行しています: {episode.display_title or episode.title}"
+            )
 
     def _enqueue_download(self, program: Program, episode: Episode) -> bool:
         """実行中でなければ、ジョブ行を作り直してダウンロードを始め、結果のポーリングを始める。
@@ -193,5 +221,6 @@ class GuiDownloadsMixin(MixinBase):
 
     def _reset_download_row(self, episode_key: str):
         self.activity_view.reset(episode_key)
+
 
 __all__ = ["GuiDownloadsMixin"]

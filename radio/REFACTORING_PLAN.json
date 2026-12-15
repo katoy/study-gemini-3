@@ -1,0 +1,472 @@
+{
+  "project": "NHK ラジオダウンローダー (radio)",
+  "analysis_date": "2026-12-15",
+  "codebase_summary": {
+    "total_lines": 9431,
+    "modules": 44,
+    "core_modules": ["core.py", "cache.py", "cli.py", "downloads/runner.py"],
+    "scope": "src/nhk_radio"
+  },
+  "refactoring_items": [
+    {
+      "id": 1,
+      "category": "エラー処理・例外処理の統一",
+      "priority": "HIGH",
+      "current_issues": [
+        "カスタム例外クラスが定義されていない",
+        "エラーメッセージが各モジュールで異なる形式",
+        "Exception を広く catch して RuntimeError に変換するパターンが混在",
+        "logger.error/warning の使い分けが不統一"
+      ],
+      "affected_files": [
+        "core.py (fetch_episodes, refresh_episode_list)",
+        "cache.py (_load_json_ttl_cache)",
+        "cli.py (download_url_direct, _download_selected_episodes)",
+        "downloads/runner.py (run_yt_dlp_subprocess)"
+      ],
+      "current_code_examples": [
+        {
+          "file": "core.py",
+          "line_range": "483-495",
+          "code": "except yt_dlp.utils.DownloadError as e:\n    err_msg = _describe_ytdlp_error(str(e))\n    logger.error(err_msg)\n    raise RuntimeError(err_msg) from e\nexcept Exception as e:\n    logger.error(f\"予期しないエラーが発生しました: {e}\")\n    raise RuntimeError(f\"エピソード取得失敗: {e}\") from e",
+          "issues": "例外タイプごとに異なるメッセージ形式、RuntimeError への統一的な変換がない"
+        },
+        {
+          "file": "cache.py",
+          "line_range": "49-58",
+          "code": "except OSError as e:\n    logger.debug(f\"キャッシュファイルの読み込みエラー: {cache_path} ({e})\")\n    return None\nexcept json.JSONDecodeError as e:\n    logger.debug(f\"キャッシュファイルの JSON デコードエラー: {cache_path} ({e})\")\n    return None",
+          "issues": "エラーを logger.debug で返却、ログレベルが低すぎる"
+        },
+        {
+          "file": "downloads/runner.py",
+          "line_range": "174-188",
+          "code": "except Exception as e:\n    logger.error(f\"yt-dlp 実行エラー: {e}\")\n    if on_error:\n        on_error(f\"yt-dlp の実行エラー: {e}\")",
+          "issues": "エラーハンドリングがコールバック頼み"
+        }
+      ],
+      "proposed_solution": {
+        "step1": "共通例外クラスモジュール exceptions.py を作成",
+        "step2": "例外クラスの定義（NHKRadioError, NetworkError, CacheError, DownloadError等）",
+        "step3": "エラーメッセージフォーマットの統一（テンプレート化）",
+        "step4": "各モジュールの try-except を統一パターンに変更",
+        "step5": "ログレベルの基準を定義し統一"
+      },
+      "implementation_steps": [
+        {
+          "step_num": 1,
+          "description": "exceptions.py を作成",
+          "files": ["src/nhk_radio/exceptions.py (new)"],
+          "estimated_impact": "0 - 新規ファイルのため既存コードへの影響なし"
+        },
+        {
+          "step_num": 2,
+          "description": "core.py の例外処理を統一",
+          "files": ["src/nhk_radio/core.py"],
+          "estimated_impact": "MEDIUM - 約30行の修正"
+        },
+        {
+          "step_num": 3,
+          "description": "cache.py の例外処理を統一",
+          "files": ["src/nhk_radio/cache.py"],
+          "estimated_impact": "LOW - 約15行の修正"
+        },
+        {
+          "step_num": 4,
+          "description": "downloads/runner.py の例外処理を統一",
+          "files": ["src/nhk_radio/downloads/runner.py"],
+          "estimated_impact": "MEDIUM - 約20行の修正"
+        },
+        {
+          "step_num": 5,
+          "description": "cli.py の例外処理を統一",
+          "files": ["src/nhk_radio/cli.py"],
+          "estimated_impact": "LOW - 約10行の修正"
+        }
+      ],
+      "new_file_content_summary": {
+        "file": "src/nhk_radio/exceptions.py",
+        "content": "class NHKRadioError(Exception):\n    \"\"\"Base exception for NHK Radio downloader.\"\"\"\n\nclass NetworkError(NHKRadioError):\n    \"\"\"Network-related errors (HTTP, timeouts, DNS).\"\"\"\n\nclass CacheError(NHKRadioError):\n    \"\"\"Cache read/write/corruption errors.\"\"\"\n\nclass DownloadError(NHKRadioError):\n    \"\"\"Download and processing errors (yt-dlp, ffmpeg).\"\"\"\n\nclass ValidationError(NHKRadioError):\n    \"\"\"Input validation errors (URL, program, episode).\"\"\""
+      }
+    },
+    {
+      "id": 2,
+      "category": "HTTP リトライロジックの統一",
+      "priority": "HIGH",
+      "current_issues": [
+        "core.py の http_get_json_async() のリトライロジック",
+        "downloads/runner.py の subprocess 処理のリトライロジック",
+        "重複したバックオフ計算コード",
+        "リトライ戦略が HTTP と subprocess で異なる"
+      ],
+      "affected_files": [
+        "core.py (http_get_json_async)",
+        "core.py (refresh_episode_list)",
+        "downloads/runner.py (run_yt_dlp_subprocess)",
+        "constants.py (HTTP_RETRY_* 定数)"
+      ],
+      "current_code_examples": [
+        {
+          "file": "core.py",
+          "line_range": "95-125",
+          "code": "async def http_get_json_async(...):\n    for attempt in range(HTTP_RETRY_COUNT):\n        try:\n            resp = await client.get(url, timeout=timeout)\n            resp.raise_for_status()\n            return resp.json()\n        except httpx.HTTPStatusError as e:\n            if status == 429:\n                retry_after = _parse_retry_after(...)\n                delay = _backoff_delay(...)\n                await asyncio.sleep(delay)",
+          "issues": "リトライロジックが長くネストが深い、429 と 5xx の処理が混在"
+        },
+        {
+          "file": "core.py",
+          "line_range": "500-515",
+          "code": "for attempt in range(HTTP_RETRY_COUNT):\n    try:\n        episodes = fetch_episodes(program)\n    except Exception as e:\n        last_error = str(e)\n        if attempt < HTTP_RETRY_COUNT - 1:\n            delay = _backoff_delay(attempt, retry_delay)\n            await asyncio.sleep(delay)",
+          "issues": "エピソード取得での同期リトライ、HTTP リトライとは異なるパターン"
+        }
+      ],
+      "proposed_solution": {
+        "strategy": "retry_utils.py に共通リトライロジックを集約",
+        "components": [
+          "RetryConfig クラス（設定保持）",
+          "BackoffStrategy 抽象クラス",
+          "ExponentialBackoff 実装",
+          "retry_decorator (非同期用)",
+          "retry_sync (同期用)"
+        ]
+      },
+      "implementation_steps": [
+        {
+          "step_num": 1,
+          "description": "retry_utils.py を作成",
+          "files": ["src/nhk_radio/retry_utils.py (new)"],
+          "estimated_impact": "0 - 新規ファイル"
+        },
+        {
+          "step_num": 2,
+          "description": "http_get_json_async() をリファクタ",
+          "files": ["src/nhk_radio/core.py"],
+          "estimated_impact": "MEDIUM - 約50行削減"
+        },
+        {
+          "step_num": 3,
+          "description": "refresh_episode_list() をリファクタ",
+          "files": ["src/nhk_radio/core.py"],
+          "estimated_impact": "LOW - 約15行削減"
+        }
+      ],
+      "new_file_content_summary": {
+        "file": "src/nhk_radio/retry_utils.py",
+        "outline": "1. RetryConfig - リトライの設定を保持\n2. BackoffStrategy - バックオフアルゴリズムの抽象\n3. ExponentialBackoff - 指数バックオフ実装\n4. retry_decorator(config) - 非同期リトライ関数\n5. retry_sync(config) - 同期リトライ関数\n6. should_retry(exception, attempt) - 再試行判定"
+      }
+    },
+    {
+      "id": 3,
+      "category": "キャッシュ処理の統一",
+      "priority": "MEDIUM",
+      "current_issues": [
+        "cache.py の読み込み/保存パターンが複雑",
+        "_load_json_ttl_cache と _load_dataclass_list が2段階",
+        "TTL チェックロジックが _load_json_ttl_cache に硬く結合",
+        "キャッシュ破損時の処理が一律 None 返却",
+        "スキーマバージョン管理がハードコード"
+      ],
+      "affected_files": [
+        "cache.py (_load_json_ttl_cache, _load_dataclass_list)",
+        "cache.py (load_program_cache, save_program_cache)",
+        "cache.py (load_episode_cache, save_episode_cache)"
+      ],
+      "current_code_examples": [
+        {
+          "file": "cache.py",
+          "line_range": "32-70",
+          "code": "def _load_json_ttl_cache(cache_path: Path, data_key: str, ttl_seconds: int) -> list[dict] | None:\n    if not cache_path.exists():\n        return None\n    try:\n        payload = json.loads(cache_path.read_text(encoding=\"utf-8\"))\n    except OSError as e:\n        logger.debug(f\"キャッシュファイルの読み込みエラー: ...\")\n        return None\n    if payload.get(\"schema_version\") != CACHE_SCHEMA_VERSION:\n        logger.debug(f\"スキーマバージョン不一致...\")\n        return None\n    if time.time() - float(fetched_at) > ttl_seconds:\n        logger.debug(f\"キャッシュが期限切れ...\")\n        return None",
+          "issues": "エラー処理とバリデーションが混在、各チェックが独立"
+        }
+      ],
+      "proposed_solution": {
+        "step1": "CacheStore 抽象クラスの定義",
+        "step2": "JSONCacheStore 実装クラス",
+        "step3": "CacheValidator で TTL・スキーマチェック",
+        "step4": "各キャッシュ関数の簡潔な実装"
+      },
+      "implementation_steps": [
+        {
+          "step_num": 1,
+          "description": "cache_store.py を作成",
+          "files": ["src/nhk_radio/cache_store.py (new)"],
+          "estimated_impact": "0 - 新規ファイル"
+        },
+        {
+          "step_num": 2,
+          "description": "cache.py をリファクタ（store を利用）",
+          "files": ["src/nhk_radio/cache.py"],
+          "estimated_impact": "MEDIUM - 約80行削減、可読性向上"
+        }
+      ],
+      "new_file_content_summary": {
+        "file": "src/nhk_radio/cache_store.py",
+        "outline": "1. CacheEntry[T] - キャッシュエントリの抽象\n2. CacheValidator - TTL・スキーマバージョン検証\n3. JSONCacheStore[T] - JSON ファイルベースのストア\n4. CacheError - キャッシュ固有例外"
+      }
+    },
+    {
+      "id": 4,
+      "category": "ログ処理の改善",
+      "priority": "MEDIUM",
+      "current_issues": [
+        "ログレベルの基準が曖昧（info vs warning vs debug）",
+        "ログメッセージの形式がモジュールごとに異なる",
+        "デバッグログが過度に詳細（N+1 ログ問題）",
+        "ログメッセージの国語が混在（\"HTTPエラー\" vs \"HTTP error\"）",
+        "構造化ログへの移行がない"
+      ],
+      "affected_files": [
+        "core.py (複数の logger.info/debug/warning/error)",
+        "cache.py (複数の logger.debug)",
+        "cli.py (複数の logger.info/error)",
+        "downloads/runner.py (複数の logger.warning/error/debug)"
+      ],
+      "current_code_examples": [
+        {
+          "file": "core.py",
+          "line_range": "165-175",
+          "code": "logger.info(f\"番組一覧をキャッシュから取得: {len(cached)} 件 (ジャンル: {genre or '全て'})\")\n# vs\nlogger.debug(f\"番組キャッシュから読み込み: {len(result)} 件 (ジャンル: {genre or '全て'})\")",
+          "issues": "同じ情報なのに info と debug が混在"
+        },
+        {
+          "file": "cache.py",
+          "line_range": "50-60",
+          "code": "logger.debug(f\"キャッシュファイルの読み込みエラー: {cache_path} ({e})\")\nlogger.debug(f\"キャッシュファイルの JSON デコードエラー: {cache_path} ({e})\")\nlogger.debug(f\"キャッシュペイロードが辞書ではありません: {cache_path}\")",
+          "issues": "エラーを debug で記録、本来は warning か error 相当"
+        }
+      ],
+      "proposed_solution": {
+        "step1": "log_config.py でログレベル基準を定義",
+        "step2": "ログメッセージテンプレートの定義",
+        "step3": "構造化ロギング用ラッパー関数の提供",
+        "step4": "既存ログメッセージの統一"
+      },
+      "log_level_standards": {
+        "DEBUG": "処理の詳細な流れ、変数の値（開発者向け）",
+        "INFO": "重要な処理の開始・完了、ユーザーに通知すべき情報",
+        "WARNING": "望ましくない状況だが処理を継続（キャッシュ破損、フォールバック使用）",
+        "ERROR": "エラーが発生した、処理を中止する必要がある"
+      },
+      "implementation_steps": [
+        {
+          "step_num": 1,
+          "description": "log_config.py を作成",
+          "files": ["src/nhk_radio/log_config.py (new)"],
+          "estimated_impact": "0 - 新規ファイル"
+        },
+        {
+          "step_num": 2,
+          "description": "cache.py のログレベルを修正",
+          "files": ["src/nhk_radio/cache.py"],
+          "estimated_impact": "LOW - 約10行の修正"
+        },
+        {
+          "step_num": 3,
+          "description": "core.py のログメッセージを統一",
+          "files": ["src/nhk_radio/core.py"],
+          "estimated_impact": "LOW - 約15行の修正"
+        },
+        {
+          "step_num": 4,
+          "description": "downloads/runner.py のログレベルを修正",
+          "files": ["src/nhk_radio/downloads/runner.py"],
+          "estimated_impact": "LOW - 約10行の修正"
+        }
+      ],
+      "new_file_content_summary": {
+        "file": "src/nhk_radio/log_config.py",
+        "outline": "1. LEVEL_STANDARDS dict - ログレベルの定義\n2. MESSAGE_TEMPLATES dict - メッセージテンプレート\n3. get_logger(name, level) - 統一設定済みロガー取得\n4. log_operation(logger, op_type, details) - 構造化ログ関数"
+      }
+    },
+    {
+      "id": 5,
+      "category": "コード構造の改善",
+      "priority": "MEDIUM",
+      "current_issues": [
+        "ユーティリティ関数が各モジュールにばらばら",
+        "text.py にテキスト変換関数が集中",
+        "バックオフ計算、URL 検証など汎用関数が core.py に混在",
+        "エラーハンドリングが統一されていない"
+      ],
+      "affected_files": [
+        "core.py",
+        "cache.py",
+        "text.py",
+        "downloads/runner.py"
+      ],
+      "proposed_new_modules": [
+        {
+          "module": "exceptions.py",
+          "purpose": "カスタム例外クラスの定義",
+          "estimated_lines": 40,
+          "depends_on": "なし"
+        },
+        {
+          "module": "retry_utils.py",
+          "purpose": "リトライロジック集約",
+          "estimated_lines": 120,
+          "depends_on": ["constants.py", "exceptions.py", "log_config.py"]
+        },
+        {
+          "module": "cache_store.py",
+          "purpose": "キャッシュ操作の抽象化",
+          "estimated_lines": 150,
+          "depends_on": ["constants.py", "exceptions.py", "log_config.py"]
+        },
+        {
+          "module": "log_config.py",
+          "purpose": "ログ設定の一元管理",
+          "estimated_lines": 60,
+          "depends_on": ["なし"]
+        },
+        {
+          "module": "validation.py",
+          "purpose": "入力値検証（URL、プログラム等）",
+          "estimated_lines": 80,
+          "depends_on": ["exceptions.py", "log_config.py"]
+        }
+      ],
+      "new_module_structure": {
+        "before": "core.py (525行) + cache.py (196行) + text.py (292行) + downloads/runner.py (350行) = 1,363行",
+        "after_distribution": {
+          "core.py": "~450行（API取得に特化）",
+          "cache.py": "~130行（CacheStore利用）",
+          "text.py": "変更なし",
+          "downloads/runner.py": "変更なし",
+          "exceptions.py": "~40行（新規）",
+          "retry_utils.py": "~120行（新規）",
+          "cache_store.py": "~150行（新規）",
+          "log_config.py": "~60行（新規）",
+          "validation.py": "~80行（新規）"
+        },
+        "total_lines_after": "~1,420行（うち新規~450行）",
+        "benefit": "関心事の分離、テスト容易性向上、再利用性向上"
+      }
+    }
+  ],
+  "implementation_timeline": {
+    "phase1_foundation": {
+      "name": "基礎モジュール作成",
+      "duration_days": 2,
+      "tasks": [
+        "exceptions.py 作成",
+        "log_config.py 作成",
+        "validation.py 作成"
+      ],
+      "affected_modules": "新規のみ",
+      "risk_level": "LOW"
+    },
+    "phase2_utilities": {
+      "name": "ユーティリティの共通化",
+      "duration_days": 3,
+      "tasks": [
+        "retry_utils.py 作成",
+        "cache_store.py 作成"
+      ],
+      "affected_modules": "新規のみ（後続フェーズで利用）",
+      "risk_level": "LOW"
+    },
+    "phase3_integration": {
+      "name": "既存コードの統一",
+      "duration_days": 4,
+      "tasks": [
+        "core.py をリファクタ（例外・リトライ・ログ）",
+        "cache.py をリファクタ（store 利用）",
+        "downloads/runner.py をリファクタ（例外・ログ）",
+        "cli.py をリファクタ（例外・ログ）"
+      ],
+      "affected_modules": "core, cache, downloads/runner, cli",
+      "risk_level": "MEDIUM"
+    },
+    "phase4_validation": {
+      "name": "テスト・検証",
+      "duration_days": 2,
+      "tasks": [
+        "単体テスト実行",
+        "統合テスト実行",
+        "マニュアルテスト（GUI・CLI）",
+        "パフォーマンス確認"
+      ],
+      "affected_modules": "全体",
+      "risk_level": "MEDIUM"
+    }
+  },
+  "testing_strategy": {
+    "unit_tests": {
+      "modules": ["exceptions", "retry_utils", "cache_store", "log_config", "validation"],
+      "coverage_target": "90%+",
+      "new_test_files": [
+        "tests/test_exceptions.py",
+        "tests/test_retry_utils.py",
+        "tests/test_cache_store.py",
+        "tests/test_log_config.py",
+        "tests/test_validation.py"
+      ]
+    },
+    "integration_tests": {
+      "scenarios": [
+        "API 取得 + キャッシュ保存",
+        "HTTP リトライと 429 ハンドリング",
+        "キャッシュ破損からのフォールバック",
+        "エピソード取得と yt-dlp エラーハンドリング"
+      ]
+    },
+    "regression_tests": {
+      "coverage": "既存テストスイート全実行",
+      "compatibility": "CLI・GUI の基本操作"
+    }
+  },
+  "migration_notes": {
+    "backwards_compatibility": "新規モジュールのため既存 API は変更されない（内部実装のみ）",
+    "breaking_changes": "なし",
+    "deprecation_path": "なし（新規追加型）",
+    "rollback_strategy": "新規モジュール削除、既存コード復元"
+  },
+  "code_review_checklist": [
+    "例外処理が例外階層に従っているか",
+    "ログレベルが基準に従っているか",
+    "リトライロジックが統一されているか",
+    "キャッシュ操作が CacheStore 経由か",
+    "入力値検証が validation.py 経由か",
+    "新規モジュールのテストカバレッジ >= 90%",
+    "既存テストがすべて通るか",
+    "パフォーマンス回帰がないか"
+  ],
+  "metrics": {
+    "before": {
+      "code_duplication": "HIGH（リトライロジック 3箇所、エラーハンドリング 5箇所）",
+      "test_coverage": "~70%",
+      "cyclomatic_complexity_core.py": "15.3"
+    },
+    "after_expected": {
+      "code_duplication": "LOW（共通化 90%+）",
+      "test_coverage": "~85%",
+      "cyclomatic_complexity_core.py": "11.2"
+    }
+  },
+  "quick_reference": {
+    "exception_hierarchy": {
+      "NHKRadioError": ["NetworkError", "CacheError", "DownloadError", "ValidationError"]
+    },
+    "new_imports": {
+      "from nhk_radio.exceptions import": "NHKRadioError, NetworkError, CacheError, DownloadError, ValidationError",
+      "from nhk_radio.retry_utils import": "retry_decorator, retry_sync, RetryConfig, BackoffStrategy",
+      "from nhk_radio.cache_store import": "JSONCacheStore, CacheEntry, CacheValidator",
+      "from nhk_radio.log_config import": "get_logger, log_operation",
+      "from nhk_radio.validation import": "validate_url, validate_program, validate_episode"
+    },
+    "usage_examples": {
+      "retry_async": "@retry_decorator(config=RetryConfig(max_attempts=3, base_delay=0.5))\nasync def fetch_data(url: str): ...",
+      "cache_store": "store = JSONCacheStore[Program](cache_path, schema_version=1)\nprograms = store.load(key='programs', cls=Program, ttl_seconds=3600)",
+      "exception": "try:\n    ...\nexcept NetworkError as e:\n    logger.error(f\"Network failed: {e}\", extra={\"error_code\": e.error_code})"
+    }
+  },
+  "success_criteria": [
+    "✅ 新規モジュール作成完了、テスト 90%+ カバレッジ",
+    "✅ 既存テストすべて通過（回帰なし）",
+    "✅ コード重複度 60% 以上削減",
+    "✅ ログメッセージ形式統一（100%）",
+    "✅ 例外処理統一（100%）",
+    "✅ リトライロジック統一（100%）",
+    "✅ キャッシュ処理簡潔化（行数 30% 削減）",
+    "✅ 本番環境で 1 週間安定動作"
+  ]
+}

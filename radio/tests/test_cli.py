@@ -468,13 +468,13 @@ class CliInteractiveTest(unittest.TestCase):
             keep_video=False, clear_cache=False, genre=None, verbose=True
         )
         with (
-            patch("nhk_radio.cli.logging.basicConfig") as basicConfig_mock,
+            patch("nhk_radio.cli.setup_logging") as setup_mock,
             patch.object(cli, "interactive_mode")
         ):
             cli.run_cli(args)
-            basicConfig_mock.assert_called_once()
-            call_args = basicConfig_mock.call_args[1]
-            self.assertEqual(call_args["level"], cli.logging.DEBUG)
+            setup_mock.assert_called_once()
+            call_args = setup_mock.call_args
+            self.assertTrue(call_args[1].get("debug"))
 
 
 class CliErrorPathTest(unittest.TestCase):

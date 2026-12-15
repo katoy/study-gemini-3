@@ -23,7 +23,12 @@ class CellSelection:
     entry: ttk.Entry
     copy_button: ttk.Button
 
-    def __init__(self, root: tk.Tk, status_var: tk.StringVar, tree_label: Callable[[ttk.Treeview], str]) -> None:
+    def __init__(
+        self,
+        root: tk.Tk,
+        status_var: tk.StringVar,
+        tree_label: Callable[[ttk.Treeview], str],
+    ) -> None:
         """セルを選んでいない状態で作る。
 
         Args:

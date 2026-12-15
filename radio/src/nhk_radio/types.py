@@ -5,7 +5,9 @@ from dataclasses import dataclass
 from typing import TypedDict
 
 
-def _normalize_string_tuple(values: object, fallback: str | None = None) -> tuple[str, ...]:
+def _normalize_string_tuple(
+    values: object, fallback: str | None = None
+) -> tuple[str, ...]:
     items: list[str] = []
 
     def add(value: object) -> None:
@@ -59,7 +61,9 @@ class Program:
     started_at: str | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "genres", _normalize_string_tuple(self.genres, self.genre))
+        object.__setattr__(
+            self, "genres", _normalize_string_tuple(self.genres, self.genre)
+        )
         object.__setattr__(
             self,
             "genre_labels",

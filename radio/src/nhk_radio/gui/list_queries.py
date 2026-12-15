@@ -91,14 +91,26 @@ def filter_programs(
         条件に合う番組の新しいリスト。元の順序を保つ。
     """
     # 放送日時 (時刻まで) が読めない番組は一覧に出さない
-    filtered = [program for program in programs if _parse_started_at(program.started_at) is not None]
+    filtered = [
+        program
+        for program in programs
+        if _parse_started_at(program.started_at) is not None
+    ]
     if genre_label == FAVORITE_GENRE_LABEL:
-        filtered = [program for program in filtered if program_key(program) in favorite_keys]
+        filtered = [
+            program for program in filtered if program_key(program) in favorite_keys
+        ]
     elif genre_label and genre_label != ALL_GENRES_LABEL:
-        filtered = [program for program in filtered if genre_label in _program_genre_labels(program)]
+        filtered = [
+            program
+            for program in filtered
+            if genre_label in _program_genre_labels(program)
+        ]
     needle = normalized_search_text(search_text)
     if needle:
-        filtered = [program for program in filtered if needle in program_search_target(program)]
+        filtered = [
+            program for program in filtered if needle in program_search_target(program)
+        ]
     return filtered
 
 
@@ -122,9 +134,19 @@ def genre_filter_values(programs: Iterable[Program]) -> list[str]:
             if label != UNCATEGORIZED_GENRE_LABEL
         )
     )
-    ordered = [GENRE_LABELS[genre] for genre in NHK_GENRES if GENRE_LABELS[genre] in seen_labels]
+    ordered = [
+        GENRE_LABELS[genre]
+        for genre in NHK_GENRES
+        if GENRE_LABELS[genre] in seen_labels
+    ]
     remaining = [label for label in seen_labels if label not in ordered]
-    return [ALL_GENRES_LABEL, FAVORITE_GENRE_LABEL, *ordered, *remaining, UNCATEGORIZED_GENRE_LABEL]
+    return [
+        ALL_GENRES_LABEL,
+        FAVORITE_GENRE_LABEL,
+        *ordered,
+        *remaining,
+        UNCATEGORIZED_GENRE_LABEL,
+    ]
 
 
 def sort_programs(
@@ -142,7 +164,11 @@ def sort_programs(
     """
     column, reverse = sort_state
     if column == "no":
-        return sorted(programs, key=lambda program: order_map.get(program_key(program), 0), reverse=reverse)
+        return sorted(
+            programs,
+            key=lambda program: order_map.get(program_key(program), 0),
+            reverse=reverse,
+        )
     if column == "date":
         return sorted(
             programs,
@@ -153,7 +179,11 @@ def sort_programs(
             reverse=reverse,
         )
     if column == "title":
-        return sorted(programs, key=lambda program: program.display_title or program.title, reverse=reverse)
+        return sorted(
+            programs,
+            key=lambda program: program.display_title or program.title,
+            reverse=reverse,
+        )
     return programs
 
 
@@ -211,9 +241,13 @@ def filter_episodes(
     filtered = episodes
     needle = normalized_search_text(search_text)
     if needle:
-        filtered = [episode for episode in filtered if needle in episode_search_target(episode)]
+        filtered = [
+            episode for episode in filtered if needle in episode_search_target(episode)
+        ]
     if saved_only:
-        filtered = [episode for episode in filtered if episode_key(episode) in saved_keys]
+        filtered = [
+            episode for episode in filtered if episode_key(episode) in saved_keys
+        ]
     return filtered
 
 
@@ -226,7 +260,9 @@ def _episode_date_sort_key(episode: Episode) -> tuple[int, float, str]:
     return (day_key[0], float(day_key[1]), episode.broadcast_time or "")
 
 
-def sort_episodes(episodes: list[Episode], sort_state: SortState, saved_keys: Collection[str]) -> list[Episode]:
+def sort_episodes(
+    episodes: list[Episode], sort_state: SortState, saved_keys: Collection[str]
+) -> list[Episode]:
     """エピソードを並べ替える。
 
     Args:

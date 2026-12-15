@@ -8,7 +8,11 @@ from typing import Any
 
 from ..downloads import episode_key as _episode_key
 from ..types import Episode
-from .accessibility import column_width_scale, set_accessible_description, set_accessible_name
+from .accessibility import (
+    column_width_scale,
+    set_accessible_description,
+    set_accessible_name,
+)
 from .toolkit import tk, ttk
 
 # タイトル列の初期幅 (px)。残り幅は stretch で埋まる
@@ -96,16 +100,22 @@ class EpisodeDetailView:
     ) -> None:
         self.filter_summary_var = filter_summary_var
         self.selection_summary_var = selection_summary_var
-        detail = ttk.Frame(parent, style="Card.TFrame", padding=18, width=860, height=300)
+        detail = ttk.Frame(
+            parent, style="Card.TFrame", padding=18, width=860, height=300
+        )
         detail.columnconfigure(0, weight=1)
         detail.rowconfigure(3, weight=1)
 
-        resolved_favorite_var = favorite_var or tk.StringVar(master=detail, value="☆ お気に入り")
+        resolved_favorite_var = favorite_var or tk.StringVar(
+            master=detail, value="☆ お気に入り"
+        )
 
         hero = ttk.Frame(detail, style="Hero.TFrame", padding=16)
         hero.grid(row=0, column=0, sticky="ew")
         hero.columnconfigure(0, weight=1)
-        ttk.Label(hero, textvariable=title_var, style="HeroTitle.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(hero, textvariable=title_var, style="HeroTitle.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
         ttk.Label(hero, textvariable=meta_var, style="HeroMeta.TLabel").grid(
             row=1, column=0, sticky="w", pady=(8, 0)
         )
@@ -129,7 +139,10 @@ class EpisodeDetailView:
         )
         self.open_folder_button.grid(row=0, column=1, sticky="e", padx=(0, 6))
         self.fetch_button = ttk.Button(
-            hero_actions, textvariable=fetch_var, command=callbacks.start_fetch, style="Quiet.TButton"
+            hero_actions,
+            textvariable=fetch_var,
+            command=callbacks.start_fetch,
+            style="Quiet.TButton",
         )
         self.fetch_button.grid(row=0, column=2, sticky="e")
         self.download_button = ttk.Button(
@@ -138,64 +151,87 @@ class EpisodeDetailView:
             command=callbacks.start_download,
             style="Accent.TButton",
         )
-        self.download_button.grid(row=1, column=0, columnspan=3, sticky="e", pady=(8, 0))
+        self.download_button.grid(
+            row=1, column=0, columnspan=3, sticky="e", pady=(8, 0)
+        )
 
         self.episode_title_var = tk.StringVar(value="エピソード一覧")
         section = ttk.Frame(detail, style="CardInner.TFrame")
         section.grid(row=1, column=0, sticky="ew", pady=(16, 10))
         section.columnconfigure(0, weight=1)
-        ttk.Label(section, textvariable=self.episode_title_var, style="CardTitle.TLabel").grid(
-            row=0, column=0, sticky="w"
+        ttk.Label(
+            section, textvariable=self.episode_title_var, style="CardTitle.TLabel"
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Label(section, textvariable=message_var, style="CardMeta.TLabel").grid(
+            row=0, column=1, sticky="e"
         )
-        ttk.Label(section, textvariable=message_var, style="CardMeta.TLabel").grid(row=0, column=1, sticky="e")
         tools = ttk.Frame(section, style="CardInner.TFrame")
         tools.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         tools.columnconfigure(1, weight=1)
-        ttk.Label(tools, text="絞り込み", style="CardMeta.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        ttk.Label(tools, text="絞り込み", style="CardMeta.TLabel").grid(
+            row=0, column=0, sticky="w", padx=(0, 8)
+        )
         self.search_entry = ttk.Entry(tools, textvariable=search_var)
         self.search_entry.grid(row=0, column=1, sticky="ew")
         set_accessible_name(self.search_entry, "エピソードを絞り込み")
         self.search_entry.bind("<Escape>", callbacks.clear_search)
-        ttk.Button(tools, text="クリア", command=callbacks.clear_search, style="Quiet.TButton").grid(
-            row=0, column=2, padx=(8, 0)
-        )
+        ttk.Button(
+            tools, text="クリア", command=callbacks.clear_search, style="Quiet.TButton"
+        ).grid(row=0, column=2, padx=(8, 0))
         self.saved_only_check = ttk.Checkbutton(
-            tools, text="保存済みのみ", variable=saved_only_var, style="Filter.TCheckbutton"
+            tools,
+            text="保存済みのみ",
+            variable=saved_only_var,
+            style="Filter.TCheckbutton",
         )
         self.saved_only_check.grid(row=0, column=3, padx=(12, 0))
         self.select_unsaved_button = ttk.Button(
-            tools, text="未保存を選択", command=callbacks.select_unsaved, style="Quiet.TButton"
+            tools,
+            text="未保存を選択",
+            command=callbacks.select_unsaved,
+            style="Quiet.TButton",
         )
         self.select_unsaved_button.grid(row=0, column=4, padx=(8, 0))
         filter_summary = ttk.Frame(section, style="CardInner.TFrame")
         filter_summary.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         filter_summary.columnconfigure(0, weight=1)
-        ttk.Label(filter_summary, textvariable=filter_summary_var, style="CardMeta.TLabel").grid(
-            row=0, column=0, sticky="w"
-        )
-        ttk.Label(filter_summary, textvariable=selection_summary_var, style="CardMeta.TLabel").grid(
-            row=0, column=1, sticky="e"
-        )
+        ttk.Label(
+            filter_summary, textvariable=filter_summary_var, style="CardMeta.TLabel"
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            filter_summary, textvariable=selection_summary_var, style="CardMeta.TLabel"
+        ).grid(row=0, column=1, sticky="e")
 
         self.error_banner_frame = ttk.Frame(detail, style="ErrorBanner.TFrame")
         self.error_banner_frame.grid(row=2, column=0, sticky="ew", pady=(16, 8))
         self.error_banner_frame.columnconfigure(0, weight=1)
-        self.error_banner_label = ttk.Label(self.error_banner_frame, text="", style="ErrorBanner.TLabel")
+        self.error_banner_label = ttk.Label(
+            self.error_banner_frame, text="", style="ErrorBanner.TLabel"
+        )
         self.error_banner_label.grid(row=0, column=0, sticky="w", padx=(10, 8), pady=6)
         self.error_retry_button = ttk.Button(
-            self.error_banner_frame, text="↺ 再試行", style="Quiet.TButton", command=callbacks.start_fetch
+            self.error_banner_frame,
+            text="↺ 再試行",
+            style="Quiet.TButton",
+            command=callbacks.start_fetch,
         )
         self.error_retry_button.grid(row=0, column=1, padx=(0, 4), pady=4)
         set_accessible_name(self.error_retry_button, "一覧の取得を再試行")
         close_error_button = ttk.Button(
-            self.error_banner_frame, text="✕", style="Quiet.TButton", command=callbacks.hide_error_banner
+            self.error_banner_frame,
+            text="✕",
+            style="Quiet.TButton",
+            command=callbacks.hide_error_banner,
         )
         close_error_button.grid(row=0, column=2, padx=(0, 8), pady=4)
         set_accessible_name(close_error_button, "エラー表示を閉じる")
         self.error_banner_frame.grid_remove()
 
         self.tree = ttk.Treeview(
-            detail, columns=("saved", "date", "duration", "title"), show="headings", selectmode="extended"
+            detail,
+            columns=("saved", "date", "duration", "title"),
+            show="headings",
+            selectmode="extended",
         )
         for column, text, anchor in (
             ("saved", "保存", "center"),
@@ -203,13 +239,32 @@ class EpisodeDetailView:
             ("duration", "長さ", "e"),
             ("title", "タイトル", "w"),
         ):
-            self.tree.heading(column, text=text, anchor=anchor, command=lambda col=column: callbacks.toggle_sort(col))
-        self.tree.column("saved", width=EPISODE_FIXED_COLUMN_WIDTHS["saved"], anchor="center", stretch=False)
-        self.tree.column("date", width=EPISODE_FIXED_COLUMN_WIDTHS["date"], anchor="w", stretch=False)
-        self.tree.column("duration", width=EPISODE_FIXED_COLUMN_WIDTHS["duration"], anchor="e", stretch=False)
+            self.tree.heading(
+                column,
+                text=text,
+                anchor=anchor,
+                command=lambda col=column: callbacks.toggle_sort(col),
+            )
+        self.tree.column(
+            "saved",
+            width=EPISODE_FIXED_COLUMN_WIDTHS["saved"],
+            anchor="center",
+            stretch=False,
+        )
+        self.tree.column(
+            "date", width=EPISODE_FIXED_COLUMN_WIDTHS["date"], anchor="w", stretch=False
+        )
+        self.tree.column(
+            "duration",
+            width=EPISODE_FIXED_COLUMN_WIDTHS["duration"],
+            anchor="e",
+            stretch=False,
+        )
         # 最小ウィンドウ幅でも列合計が一覧幅に収まるよう、伸縮するタイトル列の初期幅は小さくする (L4)
         self.tree.column("title", width=EPISODE_TITLE_COLUMN_WIDTH, anchor="w")
-        self.scrollbar = ttk.Scrollbar(detail, orient="vertical", command=self._on_scroll)
+        self.scrollbar = ttk.Scrollbar(
+            detail, orient="vertical", command=self._on_scroll
+        )
         self.tree.configure(yscrollcommand=self._on_yscroll)
         self.tree.grid(row=3, column=0, sticky="nsew", pady=(8, 0))
         set_accessible_name(self.tree, "エピソード一覧")
@@ -235,8 +290,12 @@ class EpisodeDetailView:
         for sequence in keyboard_menu_sequences(windowing_system):
             self.tree.bind(sequence, callbacks.on_menu_key)
         # ←→ で選択セルの列を動かす。セル単位のコピーをキーボードでもできるようにする (アクセシビリティレビュー C1)
-        self.tree.bind("<Left>", lambda _event: callbacks.move_selected_cell(self.tree, -1))
-        self.tree.bind("<Right>", lambda _event: callbacks.move_selected_cell(self.tree, 1))
+        self.tree.bind(
+            "<Left>", lambda _event: callbacks.move_selected_cell(self.tree, -1)
+        )
+        self.tree.bind(
+            "<Right>", lambda _event: callbacks.move_selected_cell(self.tree, 1)
+        )
 
     def clear(self) -> None:
         """一覧を空にして、番組未表示の状態に戻す。"""
@@ -303,14 +362,18 @@ class EpisodeDetailView:
                 self.tree.focus("")
             else:
                 selected_ids = [
-                    item_id for item_id, episode in self.episodes_by_item.items()
+                    item_id
+                    for item_id, episode in self.episodes_by_item.items()
                     if _episode_key(episode) in preserved_keys
                 ]
                 if selected_ids:
                     self.tree.selection_set(selected_ids)
                     self.tree.focus(selected_ids[0])
                     self.tree.see(selected_ids[0])
-                    selected_keys = tuple(_episode_key(self.episodes_by_item[item_id]) for item_id in selected_ids)
+                    selected_keys = tuple(
+                        _episode_key(self.episodes_by_item[item_id])
+                        for item_id in selected_ids
+                    )
                 else:
                     # 選択行が絞り込みで隠れた場合や初回表示では先頭行を自動選択せず、選択なしにする (H3, H4)
                     self.tree.selection_remove(self.tree.selection())
@@ -341,7 +404,12 @@ class EpisodeDetailView:
             self.tree.column(column, width=round(width * scale))
 
     def update_headings(self, sort_state: tuple[str, bool]) -> None:
-        for column, base in (("saved", "保存"), ("date", "放送日時"), ("duration", "長さ"), ("title", "タイトル")):
+        for column, base in (
+            ("saved", "保存"),
+            ("date", "放送日時"),
+            ("duration", "長さ"),
+            ("title", "タイトル"),
+        ):
             label = base
             if sort_state[0] == column:
                 label += " ▲" if sort_state[1] else " ▼"

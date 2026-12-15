@@ -57,7 +57,9 @@ class DownloadManager:
             cancel_event = threading.Event()
             self.cancel_events[episode_key] = cancel_event
             self.processes[episode_key] = None
-            self.active_program_dirs[episode_key] = program_output_dir(self.output_dir, program)
+            self.active_program_dirs[episode_key] = program_output_dir(
+                self.output_dir, program
+            )
 
         thread = threading.Thread(
             target=self._download_worker,
@@ -135,16 +137,28 @@ class DownloadManager:
             target_dir.mkdir(parents=True, exist_ok=True)
 
             # 上書き時にダウンロード失敗やキャンセルで元ファイルを失わないよう、事前退避 (G4, 2-1)
-            from ..downloads import BACKUP_SUFFIX, find_episode_downloaded_path, is_within_output_dir
+            from ..downloads import (
+                BACKUP_SUFFIX,
+                find_episode_downloaded_path,
+                is_within_output_dir,
+            )
 
-            existing_path = find_episode_downloaded_path(self.output_dir, program, episode, audio_only=self.audio_only)
-            if existing_path and not is_within_output_dir(existing_path, self.output_dir):
+            existing_path = find_episode_downloaded_path(
+                self.output_dir, program, episode, audio_only=self.audio_only
+            )
+            if existing_path and not is_within_output_dir(
+                existing_path, self.output_dir
+            ):
                 # リンクの先 (保存先の外) のファイルを退避で動かしたり、成功時に消したりしない
-                logger.warning(f"保存先の外を指すため、既存ファイルを退避しません: {existing_path}")
+                logger.warning(
+                    f"保存先の外を指すため、既存ファイルを退避しません: {existing_path}"
+                )
                 existing_path = None
             if existing_path and existing_path.exists():
                 try:
-                    backup_path = existing_path.with_name(existing_path.name + BACKUP_SUFFIX)
+                    backup_path = existing_path.with_name(
+                        existing_path.name + BACKUP_SUFFIX
+                    )
                     if backup_path.exists():
                         with suppress(OSError):
                             backup_path.unlink()
@@ -157,10 +171,13 @@ class DownloadManager:
 
             if backup_path:
                 threading.Thread(
-                    target=self._backup_heartbeat, args=(backup_path, heartbeat_stop), daemon=True
+                    target=self._backup_heartbeat,
+                    args=(backup_path, heartbeat_stop),
+                    daemon=True,
                 ).start()
 
             from ..downloads import program_filename_template
+
             filename_template = program_filename_template(program)
 
             cmd = download_episode_command(
@@ -171,9 +188,17 @@ class DownloadManager:
                 force_overwrites=True,
             )
 
-            def on_progress(percent: float | None, eta: str | None, status: str | None) -> None:
+            def on_progress(
+                percent: float | None, eta: str | None, status: str | None
+            ) -> None:
                 if percent is not None:
-                    self.on_result("progress", episode_key, program, episode, (percent, eta or "", status or ""))
+                    self.on_result(
+                        "progress",
+                        episode_key,
+                        program,
+                        episode,
+                        (percent, eta or "", status or ""),
+                    )
 
             def on_proc(p: subprocess.Popen) -> None:
                 with self.process_lock:
@@ -215,14 +240,20 @@ class DownloadManager:
                 if captured_output_path and captured_output_path[-1].exists():
                     actual_path = captured_output_path[-1]
                     from ..downloads import mark_episode_downloaded
-                    mark_episode_downloaded(self.output_dir, program, episode, actual_path)
+
+                    mark_episode_downloaded(
+                        self.output_dir, program, episode, actual_path
+                    )
                     terminal_event_data = actual_path
                 else:
                     # 履歴同期（最大3回試行、指数バックオフ）
                     # 最初は即座、失敗時に 0.1秒・0.2秒 待機
                     for delay in [0, 0.1, 0.2]:
                         terminal_event_data = sync_episode_download_history(
-                            self.output_dir, program, episode, audio_only=self.audio_only
+                            self.output_dir,
+                            program,
+                            episode,
+                            audio_only=self.audio_only,
                         )
                         if terminal_event_data:
                             break
@@ -237,7 +268,9 @@ class DownloadManager:
                     cleanup_partial_episode_files(self.output_dir, program, episode)
                 res_type = "cancelled_one" if cancel_event.is_set() else "failed_one"
                 if res_type == "failed_one":
-                    terminal_event_data = failure_reasons[-1] if failure_reasons else None
+                    terminal_event_data = (
+                        failure_reasons[-1] if failure_reasons else None
+                    )
 
             self.on_result(res_type, episode_key, program, episode, terminal_event_data)
 

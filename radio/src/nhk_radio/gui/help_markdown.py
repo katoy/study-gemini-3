@@ -22,21 +22,28 @@ class HelpSection:
 
 def _plain_heading_text(raw_heading: str) -> str:
     """インライン Markdown 記法を取り除いた見出し文字列を返す。"""
-    return "".join(value for _kind, value in _split_inline_markdown(raw_heading)).strip()
+    return "".join(
+        value for _kind, value in _split_inline_markdown(raw_heading)
+    ).strip()
 
 
 def build_help_markdown(programs: list[Program]) -> str:
-    template = resources.files("nhk_radio").joinpath("help.md").read_text(encoding="utf-8")
+    template = (
+        resources.files("nhk_radio").joinpath("help.md").read_text(encoding="utf-8")
+    )
     return (
-        template.replace("{{GENRE_LIST}}", _render_genre_list_markdown())
-        .replace("{{CORNER_LIST}}", _render_corner_list_markdown(programs))
+        template.replace("{{GENRE_LIST}}", _render_genre_list_markdown()).replace(
+            "{{CORNER_LIST}}", _render_corner_list_markdown(programs)
+        )
         # ショートカットの一覧はステータスバーのヒントと同じ定義から作る (GUI レビュー L6)
         .replace("{{SHORTCUT_LIST}}", render_help_list())
     )
 
 
 def _render_genre_list_markdown() -> str:
-    return "\n".join(f"- `{genre}`: {GENRE_LABELS.get(genre, genre)}" for genre in NHK_GENRES)
+    return "\n".join(
+        f"- `{genre}`: {GENRE_LABELS.get(genre, genre)}" for genre in NHK_GENRES
+    )
 
 
 def _render_corner_list_markdown(programs: list[Program]) -> str:
@@ -101,22 +108,46 @@ def render_help_markdown(
             continue
 
         if stripped.startswith("# "):
-            sections.append(HelpSection(level=1, title=_plain_heading_text(stripped[2:]), index=f"{current_line}.0"))
-            _insert_inline_segments(text_widget, stripped[2:], "h1", "h1_strong", "h1_code")
+            sections.append(
+                HelpSection(
+                    level=1,
+                    title=_plain_heading_text(stripped[2:]),
+                    index=f"{current_line}.0",
+                )
+            )
+            _insert_inline_segments(
+                text_widget, stripped[2:], "h1", "h1_strong", "h1_code"
+            )
             text_widget.insert("end", "\n\n")
             current_line += 2
             index += 1
             continue
         if stripped.startswith("## "):
-            sections.append(HelpSection(level=2, title=_plain_heading_text(stripped[3:]), index=f"{current_line}.0"))
-            _insert_inline_segments(text_widget, stripped[3:], "h2", "h2_strong", "h2_code")
+            sections.append(
+                HelpSection(
+                    level=2,
+                    title=_plain_heading_text(stripped[3:]),
+                    index=f"{current_line}.0",
+                )
+            )
+            _insert_inline_segments(
+                text_widget, stripped[3:], "h2", "h2_strong", "h2_code"
+            )
             text_widget.insert("end", "\n\n")
             current_line += 2
             index += 1
             continue
         if stripped.startswith("### "):
-            sections.append(HelpSection(level=3, title=_plain_heading_text(stripped[4:]), index=f"{current_line}.0"))
-            _insert_inline_segments(text_widget, stripped[4:], "h3", "h3_strong", "h3_code")
+            sections.append(
+                HelpSection(
+                    level=3,
+                    title=_plain_heading_text(stripped[4:]),
+                    index=f"{current_line}.0",
+                )
+            )
+            _insert_inline_segments(
+                text_widget, stripped[4:], "h3", "h3_strong", "h3_code"
+            )
             text_widget.insert("end", "\n")
             current_line += 1
             index += 1
@@ -125,7 +156,13 @@ def render_help_markdown(
         bullet_match = re.match(r"^([-*])\s+(.*)$", stripped)
         if bullet_match:
             text_widget.insert("end", "• ", ("bullet_marker",))
-            _insert_inline_segments(text_widget, bullet_match.group(2), "bullet", "bullet_strong", "bullet_code")
+            _insert_inline_segments(
+                text_widget,
+                bullet_match.group(2),
+                "bullet",
+                "bullet_strong",
+                "bullet_code",
+            )
             text_widget.insert("end", "\n")
             current_line += 1
             index += 1
@@ -133,8 +170,16 @@ def render_help_markdown(
 
         numbered_match = re.match(r"^(\d+)\.\s+(.*)$", stripped)
         if numbered_match:
-            text_widget.insert("end", f"{numbered_match.group(1)}. ", ("bullet_marker",))
-            _insert_inline_segments(text_widget, numbered_match.group(2), "bullet", "bullet_strong", "bullet_code")
+            text_widget.insert(
+                "end", f"{numbered_match.group(1)}. ", ("bullet_marker",)
+            )
+            _insert_inline_segments(
+                text_widget,
+                numbered_match.group(2),
+                "bullet",
+                "bullet_strong",
+                "bullet_code",
+            )
             text_widget.insert("end", "\n")
             current_line += 1
             index += 1
@@ -144,11 +189,17 @@ def render_help_markdown(
         index += 1
         while index < len(lines):
             next_line = lines[index].strip()
-            if not next_line or next_line.startswith(("#", "```")) or re.match(r"^([-*]|\d+\.)\s+", next_line):
+            if (
+                not next_line
+                or next_line.startswith(("#", "```"))
+                or re.match(r"^([-*]|\d+\.)\s+", next_line)
+            ):
                 break
             paragraph_lines.append(next_line)
             index += 1
-        _insert_inline_segments(text_widget, " ".join(paragraph_lines), "body", "strong", "inline_code")
+        _insert_inline_segments(
+            text_widget, " ".join(paragraph_lines), "body", "strong", "inline_code"
+        )
         text_widget.insert("end", "\n\n")
         current_line += 2
 
@@ -156,7 +207,9 @@ def render_help_markdown(
     return sections
 
 
-def _configure_help_tags(text_widget, palette: dict[str, str], fonts: dict[str, tuple]) -> None:
+def _configure_help_tags(
+    text_widget, palette: dict[str, str], fonts: dict[str, tuple]
+) -> None:
     text_widget.configure(
         wrap="word",
         relief="flat",
@@ -177,32 +230,69 @@ def _configure_help_tags(text_widget, palette: dict[str, str], fonts: dict[str, 
         cursor="arrow",
     )
     text_widget.tag_configure(
-        "body", font=fonts["body"], foreground=palette["text"], lmargin1=0, lmargin2=0, spacing3=6
+        "body",
+        font=fonts["body"],
+        foreground=palette["text"],
+        lmargin1=0,
+        lmargin2=0,
+        spacing3=6,
     )
-    text_widget.tag_configure("strong", font=fonts["strong"], foreground=palette["text"])
     text_widget.tag_configure(
-        "inline_code", font=fonts["mono"], foreground=palette["accent_dark"], background=palette["accent_soft"]
+        "strong", font=fonts["strong"], foreground=palette["text"]
     )
-    text_widget.tag_configure("h1", font=fonts["h1"], foreground=palette["text"], spacing1=6, spacing3=8)
-    text_widget.tag_configure("h2", font=fonts["h2"], foreground=palette["accent"], spacing1=6, spacing3=6)
-    text_widget.tag_configure("h3", font=fonts["h3"], foreground=palette["text"], spacing1=4, spacing3=4)
+    text_widget.tag_configure(
+        "inline_code",
+        font=fonts["mono"],
+        foreground=palette["accent_dark"],
+        background=palette["accent_soft"],
+    )
+    text_widget.tag_configure(
+        "h1", font=fonts["h1"], foreground=palette["text"], spacing1=6, spacing3=8
+    )
+    text_widget.tag_configure(
+        "h2", font=fonts["h2"], foreground=palette["accent"], spacing1=6, spacing3=6
+    )
+    text_widget.tag_configure(
+        "h3", font=fonts["h3"], foreground=palette["text"], spacing1=4, spacing3=4
+    )
     text_widget.tag_configure("h1_strong", font=fonts["h1"], foreground=palette["text"])
-    text_widget.tag_configure("h2_strong", font=fonts["h2"], foreground=palette["accent"])
+    text_widget.tag_configure(
+        "h2_strong", font=fonts["h2"], foreground=palette["accent"]
+    )
     text_widget.tag_configure("h3_strong", font=fonts["h3"], foreground=palette["text"])
     text_widget.tag_configure(
-        "h1_code", font=fonts["mono"], foreground=palette["accent_dark"], background=palette["accent_soft"]
+        "h1_code",
+        font=fonts["mono"],
+        foreground=palette["accent_dark"],
+        background=palette["accent_soft"],
     )
     text_widget.tag_configure(
-        "h2_code", font=fonts["mono"], foreground=palette["accent_dark"], background=palette["accent_soft"]
+        "h2_code",
+        font=fonts["mono"],
+        foreground=palette["accent_dark"],
+        background=palette["accent_soft"],
     )
     text_widget.tag_configure(
-        "h3_code", font=fonts["mono"], foreground=palette["accent_dark"], background=palette["accent_soft"]
+        "h3_code",
+        font=fonts["mono"],
+        foreground=palette["accent_dark"],
+        background=palette["accent_soft"],
     )
     text_widget.tag_configure(
-        "bullet", font=fonts["body"], foreground=palette["text"], lmargin1=24, lmargin2=24, spacing1=2, spacing3=2
+        "bullet",
+        font=fonts["body"],
+        foreground=palette["text"],
+        lmargin1=24,
+        lmargin2=24,
+        spacing1=2,
+        spacing3=2,
     )
     text_widget.tag_configure(
-        "bullet_strong", font=fonts["strong"], foreground=palette["text"], lmargin1=24, lmargin2=24
+        "bullet_strong",
+        font=fonts["strong"],
+        foreground=palette["text"],
+        lmargin1=24,
+        lmargin2=24,
     )
     text_widget.tag_configure(
         "bullet_code",
@@ -213,7 +303,11 @@ def _configure_help_tags(text_widget, palette: dict[str, str], fonts: dict[str, 
         lmargin2=24,
     )
     text_widget.tag_configure(
-        "bullet_marker", font=fonts["strong"], foreground=palette["accent"], lmargin1=8, lmargin2=24
+        "bullet_marker",
+        font=fonts["strong"],
+        foreground=palette["accent"],
+        lmargin1=8,
+        lmargin2=24,
     )
     text_widget.tag_configure(
         "codeblock",
@@ -226,7 +320,9 @@ def _configure_help_tags(text_widget, palette: dict[str, str], fonts: dict[str, 
         spacing1=4,
         spacing3=8,
     )
-    text_widget.tag_configure("search_match", background=palette["accent_soft"], foreground=palette["text"])
+    text_widget.tag_configure(
+        "search_match", background=palette["accent_soft"], foreground=palette["text"]
+    )
     text_widget.tag_configure(
         "search_current",
         background=palette["accent"],
@@ -275,7 +371,9 @@ def apply_help_search_highlights(
     return cur_start, cur_end
 
 
-def _insert_inline_segments(text_widget, text: str, base_tag: str, strong_tag: str, code_tag: str) -> None:
+def _insert_inline_segments(
+    text_widget, text: str, base_tag: str, strong_tag: str, code_tag: str
+) -> None:
     for kind, value in _split_inline_markdown(text):
         if kind == "strong":
             text_widget.insert("end", value, (strong_tag,))

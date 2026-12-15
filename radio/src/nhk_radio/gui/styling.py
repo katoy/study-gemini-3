@@ -52,7 +52,6 @@ class GuiStylingMixin(MixinBase):
         self.program_view.scale_columns(self.ui_settings.font_size)
         self.episode_view.scale_columns(self.ui_settings.font_size)
 
-
     def _save_ui_settings_from_screen(self):
         """表示中の設定を保存する。破棄したときの戻り先も保存した値になる。"""
         self.theme_manager.save_settings(self.program_search_history)
@@ -109,5 +108,6 @@ class GuiStylingMixin(MixinBase):
         self.settings_button_var.set("表示設定")
         settings = self.ui_settings
         self.settings_view.update(settings.theme, settings.font_size, settings.dirty)
+
 
 __all__ = ["GuiStylingMixin"]
