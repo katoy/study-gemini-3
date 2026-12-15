@@ -330,6 +330,222 @@ response = model.generate_content(
 print(response.text)
 ```
 
+---
+
+#### **GitHub Copilot**
+
+GitHub Copilot で MCP サーバーを統合します。
+
+**セットアップ:**
+
+```bash
+# GitHub Copilot CLI をインストール
+npm install -g @github/copilot-cli
+
+# または Copilot コマンドラインツール
+pip install github-copilot
+```
+
+**VSCode での設定 (`.vscode/settings.json`):**
+
+```json
+{
+  "github.copilot.advanced": {
+    "debug.overrideChatApiProxyUrl": "http://localhost:3000",
+    "debug.useCustomHeaders": false,
+    "language-server.disabled": false
+  },
+  "copilot.advanced": {
+    "mcp_servers": {
+      "nhk-radio": {
+        "command": "python",
+        "args": ["-m", "nhk_radio.mcp"],
+        "disabled": false
+      }
+    }
+  }
+}
+```
+
+**Copilot CLI での設定 (`~/.copilot/config.json`):**
+
+```json
+{
+  "mcp_servers": {
+    "nhk-radio": {
+      "command": "python",
+      "args": ["-m", "nhk_radio.mcp"],
+      "description": "NHK ラジオダウンローダー MCP サーバー",
+      "disabled": false
+    }
+  },
+  "chat": {
+    "model": "gpt-4",
+    "temperature": 0.7
+  }
+}
+```
+
+**Copilot Chat での使用:**
+
+VSCode で Copilot Chat を開いて以下のように入力：
+
+```
+@nhk-radio NHK ラジオの全番組を表示して
+
+または
+
+/nhk-radio list_programs
+```
+
+**Copilot CLI での使用:**
+
+```bash
+# コマンドラインから直接使用
+copilot chat "NHK ラジオの番組を検索して：朝ドラ"
+
+# プロンプトファイルから実行
+copilot chat -f prompt.txt
+
+# MCP ツールを明示的に指定
+copilot chat --mcp nhk-radio "利用可能な全番組を表示"
+```
+
+**プロンプトファイル例 (`prompt.txt`):**
+
+```
+You are an NHK Radio assistant with access to the nhk-radio MCP server.
+
+User Request: Show me all available NHK radio programs
+
+Available Tools:
+- list_programs: List all available programs
+- search_programs: Search programs by keyword
+- get_program_info: Get detailed program information
+- download_program: Download a program
+
+Please use the appropriate tool and provide a helpful response.
+```
+
+**GitHub Copilot in JetBrains IDE での設定:**
+
+JetBrains IDE (IntelliJ IDEA, PyCharm など) では、プラグイン設定ファイルで MCP を設定：
+
+```xml
+<!-- ~/.config/JetBrains/[IDE-Name]/copilot-mcp.xml -->
+<?xml version="1.0" encoding="UTF-8"?>
+<CopilotMCPServers>
+  <Server>
+    <Name>nhk-radio</Name>
+    <Command>python</Command>
+    <Args>
+      <Arg>-m</Arg>
+      <Arg>nhk_radio.mcp</Arg>
+    </Args>
+    <Description>NHK ラジオダウンローダー MCP サーバー</Description>
+    <Enabled>true</Enabled>
+  </Server>
+</CopilotMCPServers>
+```
+
+**GitHub.com (Web) での Copilot の設定:**
+
+[GitHub Settings - Copilot](https://github.com/settings/copilot) で：
+
+1. **Copilot** セクションに移動
+2. **Tools** タブをクリック
+3. **MCP Servers** で **Add Server** をクリック
+4. 以下の情報を入力：
+
+```
+Name: nhk-radio
+Type: Custom
+Command: python -m nhk_radio.mcp
+Enabled: ON
+```
+
+**Python スクリプトから GitHub Copilot を利用:**
+
+```python
+#!/usr/bin/env python3
+"""GitHub Copilot CLI と MCP の統合"""
+
+import json
+import subprocess
+from typing import Optional
+
+
+def run_copilot_with_mcp(query: str, server_name: str = "nhk-radio") -> str:
+    """
+    GitHub Copilot CLI を通じて MCP サーバーを利用
+
+    Args:
+        query: Copilot に送信するクエリ
+        server_name: 使用する MCP サーバー名
+
+    Returns:
+        Copilot の応答
+    """
+    cmd = [
+        "copilot",
+        "chat",
+        "--mcp",
+        server_name,
+        query,
+    ]
+
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return result.stdout.strip()
+    except subprocess.CalledProcessError as e:
+        return f"Error: {e.stderr}"
+
+
+def main():
+    # NHK ラジオ番組を検索
+    query = "朝ドラの最新エピソード情報を取得して"
+    response = run_copilot_with_mcp(query)
+
+    print("Query:", query)
+    print("Response:", response)
+    print()
+
+    # 別のクエリも試す
+    query2 = "全ての利用可能な NHK ラジオ番組を表示"
+    response2 = run_copilot_with_mcp(query2)
+
+    print("Query:", query2)
+    print("Response:", response2)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+**トラブルシューティング (GitHub Copilot):**
+
+```bash
+# Copilot CLI のバージョン確認
+copilot --version
+
+# MCP サーバーの状態確認
+copilot mcp status
+
+# MCP サーバーの再起動
+copilot mcp restart nhk-radio
+
+# ログの確認
+copilot logs --mcp nhk-radio
+
+# デバッグモードで実行
+COPILOT_DEBUG=1 copilot chat "test query"
+```
+
 ## 利用可能なツール
 
 ### 1. `list_programs`
