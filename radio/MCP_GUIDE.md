@@ -710,3 +710,204 @@ mcp-inspector python -m nhk_radio.mcp
 - [MCP 公式ドキュメント](https://modelcontextprotocol.io/)
 - [Claude Desktop 設定ガイド](https://claude.ai/resources/claude-desktop)
 - [NHK ラジオ聞き逃し API ドキュメント](https://www.nhk.or.jp/)
+
+---
+
+## 日本語プロンプト例
+
+### Claude Desktop での使用例
+
+**例 1: 全番組の一覧を取得**
+```
+「NHK ラジオの全番組を表示して」
+
+応答:
+MCP サーバーが list_programs ツールを実行し、
+利用可能な番組の一覧をリストアップします。
+```
+
+**例 2: キーワード検索**
+```
+「『朝ドラ』に関連する NHK ラジオ番組を検索してください」
+
+応答:
+search_programs ツールが "朝ドラ" をキーワードに
+マッチングする番組を検索して返します。
+```
+
+**例 3: 特定番組の詳細情報**
+```
+「NHK G1 の人気番組の詳細情報を教えてください」
+
+応答:
+人気番組の詳細情報（放送日時、説明、ジャンルなど）
+を取得して表示します。
+```
+
+**例 4: ダウンロード要求**
+```
+「NHK ラジオの『朝ドラ』最新回をダウンロードして」
+
+応答:
+MCP サーバーがダウンロードプロセスを開始し、
+進捗状況をリアルタイムで報告します。
+```
+
+---
+
+### GitHub Copilot での使用例
+
+**VSCode Copilot Chat:**
+
+```
+@nhk-radio NHK ラジオの今週の人気番組TOP5を表示してください
+
+@nhk-radio 教育系の NHK ラジオ番組を全て表示して
+
+@nhk-radio 「語学プログラム」という検索ワードで番組を探して
+
+@nhk-radio g1 サービスから全ての番組情報を取得してください
+```
+
+**Copilot CLI コマンド:**
+
+```bash
+copilot chat "NHK ラジオの全番組を教えてください"
+
+copilot chat "『大河ドラマ』関連の NHK ラジオ番組を検索"
+
+copilot chat "NHK G2 サービスの今月のおすすめ番組は？"
+
+copilot chat --mcp nhk-radio "エンターテインメント系の番組を探してください"
+```
+
+---
+
+### Google Gemini での使用例
+
+**Python スクリプト:**
+
+```python
+from anthropic import Anthropic
+
+client = Anthropic()
+
+# Gemini Agent にリクエスト
+messages = [
+    {
+        "role": "user",
+        "content": "NHK ラジオダウンローダーの MCP ツールを使って、"
+                   "『朝ドラ』関連の番組を全て検索してください。"
+    }
+]
+
+response = client.messages.create(
+    model="claude-opus-5",
+    max_tokens=2048,
+    system="You are an NHK Radio assistant with access to MCP tools.",
+    messages=messages,
+)
+
+print(response.content[0].text)
+```
+
+---
+
+### OpenAI Codex での使用例
+
+**プロンプト:**
+
+```
+NHK ラジオダウンローダーの MCP ツールを使用して、
+以下の要求を処理してください：
+
+1. NHK G1 と G2 の全番組を取得
+2. 「教養」というキーワードで検索
+3. 最初の3つの番組の詳細情報を表示
+
+ツール:
+- list_programs: 全番組取得
+- search_programs: キーワード検索
+- get_program_info: 詳細情報取得
+```
+
+**Wrapper.py スクリプトでの実行:**
+
+```bash
+python wrapper.py "NHK ラジオの全番組を詳細情報付きで表示してください"
+```
+
+---
+
+### 実践的なプロンプトテンプレート
+
+**番組検索テンプレート:**
+```
+「NHK ラジオで{ジャンル}に関連する番組を探してください。
+特に{キーワード}に関心があります。
+見つかった番組の詳細情報も提示してください。」
+
+例：
+「NHK ラジオで"語学学習"に関連する番組を探してください。
+特に"中国語"に関心があります。
+見つかった番組の詳細情報も提示してください。」
+```
+
+**ダウンロード要求テンプレート:**
+```
+「NHK ラジオの{番組名}を{出力先}にダウンロードしてください。
+ダウンロード完了後、以下の情報を確認してください：
+- ファイルサイズ
+- ダウンロード時間
+- 保存場所」
+
+例：
+「NHK ラジオの'朝ドラ'を~/downloads にダウンロードしてください。
+ダウンロード完了後、以下の情報を確認してください：
+- ファイルサイズ
+- ダウンロード時間
+- 保存場所」
+```
+
+**複合操作テンプレート:**
+```
+「以下の手順で NHK ラジオコンテンツを管理してください：
+
+1. '{検索ワード}' で番組を検索
+2. 見つかった番組の中から{条件}を満たすもを選択
+3. 選択した番組の詳細情報を表示
+4. 確認後、{出力先}にダウンロード
+5. 完了時にレポートを作成」
+
+例：
+「以下の手順で NHK ラジオコンテンツを管理してください：
+
+1. '教養番組' で番組を検索
+2. 見つかった番組の中から'毎日放送'を満たすものを選択
+3. 選択した番組の詳細情報を表示
+4. 確認後、~/nhk_downloads にダウンロード
+5. 完了時にダウンロードレポートを作成」
+```
+
+---
+
+### 多言語プロンプト例
+
+**英語版:**
+```
+"Show me all NHK Radio programs available in English learning category.
+Please provide detailed information for each program."
+
+"Search for NHK Radio programs related to '朝ドラ' and list the top 5 results."
+
+"Download the latest episode of NHK Radio 'Asadora' to ~/downloads directory."
+```
+
+**中国語版:**
+```
+「显示所有 NHK 广播节目，特别是中文学习相关的节目」
+
+「搜索与'晨间短剧'相关的 NHK 广播节目，并显示详细信息」
+
+「将最新的 NHK 广播节目下载到我的下载文件夹」
+```
