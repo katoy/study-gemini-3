@@ -12,10 +12,12 @@ dependencies = [
     "httpx>=0.28.1",
     "pycryptodomex>=3.23.0",
     "yt-dlp>=2026.3.17",
+    "mcp>=0.1.0",
 ]
 
 [project.scripts]
 nhk-radio = "nhk_radio.cli:main"
+nhk-radio-mcp = "nhk_radio.mcp:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

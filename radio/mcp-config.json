@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "nhk-radio": {
+      "command": "python",
+      "args": ["-m", "nhk_radio.mcp"],
+      "description": "NHK ラジオダウンローダー MCP サーバー"
+    }
+  }
+}
