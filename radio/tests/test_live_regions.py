@@ -3,7 +3,11 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from nhk_radio.gui.accessibility import announce_to_screen_reader, announce_table_update
+from nhk_radio.gui.accessibility import (
+    announce_to_screen_reader,
+    announce_table_update,
+    set_explicit_focus_order,
+)
 
 
 class AnnounceToScreenReaderTest(unittest.TestCase):
@@ -124,6 +128,59 @@ class AnnounceTableUpdateTest(unittest.TestCase):
         self.assertIn("75", message)
         # Should contain selection count (3)
         self.assertIn("3", message)
+
+
+class SetExplicitFocusOrderTest(unittest.TestCase):
+    """Test explicit tab order setting for accessibility."""
+
+    def setUp(self):
+        """Create mock parent and widgets."""
+        self.mock_parent = MagicMock()
+        self.mock_parent.tk = MagicMock()
+        self.mock_widgets = [MagicMock() for _ in range(3)]
+
+    def test_set_focus_order_with_valid_widgets(self):
+        """Should call tk.focus for each widget in order."""
+        set_explicit_focus_order(self.mock_parent, self.mock_widgets)
+        self.assertEqual(self.mock_parent.tk.call.call_count, 3)
+
+    def test_set_focus_order_ignores_none_widgets(self):
+        """Should handle None widgets gracefully."""
+        widgets = [self.mock_widgets[0], None, self.mock_widgets[1]]
+        set_explicit_focus_order(self.mock_parent, widgets)
+        # Should still call tk.focus, but handle None gracefully
+        self.assertGreater(self.mock_parent.tk.call.call_count, 0)
+
+    def test_set_focus_order_with_empty_list(self):
+        """Should handle empty widget list."""
+        set_explicit_focus_order(self.mock_parent, [])
+        # Should not call tk.focus
+        self.mock_parent.tk.call.assert_not_called()
+
+    def test_set_focus_order_with_single_widget(self):
+        """Should handle single widget (focus on itself)."""
+        set_explicit_focus_order(self.mock_parent, [self.mock_widgets[0]])
+        self.assertEqual(self.mock_parent.tk.call.call_count, 1)
+
+    def test_set_focus_order_handles_tcl_error(self):
+        """Should handle TclError gracefully."""
+        from nhk_radio.gui.toolkit import tk
+
+        self.mock_parent.tk.call.side_effect = tk.TclError("focus failed")
+        # Should not raise
+        set_explicit_focus_order(self.mock_parent, self.mock_widgets)
+        self.assertGreater(self.mock_parent.tk.call.call_count, 0)
+
+    def test_set_focus_order_logs_completion(self):
+        """Should log the number of widgets processed."""
+        with patch("nhk_radio.gui.accessibility.logger") as mock_logger:
+            set_explicit_focus_order(self.mock_parent, self.mock_widgets)
+            # Check that debug logging was called with count
+            debug_calls = [
+                call for call in mock_logger.debug.call_args_list
+                if "タブオーダー設定完了" in str(call)
+            ]
+            self.assertTrue(len(debug_calls) > 0)
 
 
 if __name__ == "__main__":

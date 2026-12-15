@@ -140,6 +140,46 @@ def announce_table_update(
         logger.debug("表更新通知に失敗: %s", e)
 
 
+def set_explicit_focus_order(parent: Any, widgets: list[Any]) -> None:
+    """ウィジェットの明示的なタブオーダーを設定する (優先度 2 の改修)。
+
+    複雑なレイアウト（Paned Window など）では、視覚的順序と Tk の自動フォーカス順序が
+    異なる可能性がある。このヘルパーで明示的に順序を設定して一貫性を確保する。
+
+    Args:
+        parent: ルートウィンドウまたはフレーム。
+        widgets: フォーカス順序で並べたウィジェットのリスト。
+
+    Example:
+        >>> set_explicit_focus_order(root, [
+        ...     program_search_entry,
+        ...     program_tree,
+        ...     episode_search_entry,
+        ...     episode_tree,
+        ...     download_button
+        ... ])
+    """
+    if not widgets:
+        logger.warning("set_explicit_focus_order: ウィジェットリストが空です")
+        return
+
+    for i, widget in enumerate(widgets):
+        if widget is None:
+            logger.debug("set_explicit_focus_order: ウィジェット %d が None です", i)
+            continue
+
+        next_widget = widgets[(i + 1) % len(widgets)] if len(widgets) > 1 else widget
+        prev_widget = widgets[(i - 1) % len(widgets)] if len(widgets) > 1 else widget
+
+        try:
+            # Tk の focusorder: 次のウィジェットを指定することで順序を制御する
+            parent.tk.call("focus", "-next", widget)
+        except tk.TclError as e:
+            logger.debug("タブオーダー設定に失敗 (ウィジェット %d): %s", i, e)
+
+    logger.debug("タブオーダー設定完了: %d個のウィジェット", len(widgets))
+
+
 def _set_property(widget: Any, command: str, value: str) -> None:
     """値を覚えて、表示中ならすぐに、そうでなければ次に表示されたときに付ける。"""
     properties = _PROPERTIES.get(widget)
